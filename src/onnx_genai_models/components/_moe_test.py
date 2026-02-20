@@ -10,25 +10,58 @@ from onnx_genai_models._testing import (
     create_test_input,
     make_config,
 )
-from onnx_genai_models.components._moe import MoEGate, MoELayer
+from onnx_genai_models.components._moe import MoELayer, SparseMixerGate, TopKGate
 
 
-class TestMoEGate:
+class TestTopKGate:
     def test_gate_has_weight_parameter(self):
-        gate = MoEGate(hidden_size=64, num_experts=4, top_k=2)
+        gate = TopKGate(hidden_size=64, num_experts=4, top_k=2)
         param_names = [n for n, _ in gate.named_parameters()]
         assert "weight" in param_names
 
     def test_gate_weight_shape(self):
-        gate = MoEGate(hidden_size=64, num_experts=4, top_k=2)
+        gate = TopKGate(hidden_size=64, num_experts=4, top_k=2)
         assert gate.weight.shape == ir.Shape([4, 64])
 
     def test_gate_forward_produces_outputs(self):
-        gate = MoEGate(hidden_size=64, num_experts=4, top_k=2)
+        gate = TopKGate(hidden_size=64, num_experts=4, top_k=2)
         builder, op, graph = create_test_builder()
         hidden = create_test_input(builder, "hidden", [1, 8, 64])
-        routing_weights, selected_experts, router_logits = gate(op, hidden)
-        builder._adapt_outputs([routing_weights, selected_experts, router_logits])
+        routing_weights, selected_experts = gate(op, hidden)
+        builder._adapt_outputs([routing_weights, selected_experts])
+        assert graph.num_nodes() > 0
+
+
+class TestSparseMixerGate:
+    def test_gate_has_weight_parameter(self):
+        gate = SparseMixerGate(hidden_size=64, num_experts=4, top_k=2)
+        param_names = [n for n, _ in gate.named_parameters()]
+        assert "weight" in param_names
+
+    def test_gate_weight_shape(self):
+        gate = SparseMixerGate(hidden_size=64, num_experts=4, top_k=2)
+        assert gate.weight.shape == ir.Shape([4, 64])
+
+    def test_gate_forward_produces_outputs(self):
+        gate = SparseMixerGate(hidden_size=64, num_experts=4, top_k=2)
+        builder, op, graph = create_test_builder()
+        hidden = create_test_input(builder, "hidden", [1, 8, 64])
+        routing_weights, selected_experts = gate(op, hidden)
+        builder._adapt_outputs([routing_weights, selected_experts])
+        assert graph.num_nodes() > 0
+
+    def test_gate_custom_jitter_eps(self):
+        gate = SparseMixerGate(
+            hidden_size=64, num_experts=4, top_k=2, jitter_eps=0.05
+        )
+        assert gate.jitter_eps == pytest.approx(0.05)
+
+    def test_gate_top_k_1(self):
+        gate = SparseMixerGate(hidden_size=64, num_experts=4, top_k=1)
+        builder, op, graph = create_test_builder()
+        hidden = create_test_input(builder, "hidden", [1, 8, 64])
+        routing_weights, selected_experts = gate(op, hidden)
+        builder._adapt_outputs([routing_weights, selected_experts])
         assert graph.num_nodes() > 0
 
 
@@ -64,3 +97,23 @@ class TestMoELayer:
         config = make_config()  # No MoE config
         with pytest.raises(AssertionError):
             MoELayer(config)
+
+    def test_moe_layer_with_custom_gate(self):
+        config = make_config(num_local_experts=4, num_experts_per_tok=2)
+        gate = SparseMixerGate(
+            config.hidden_size, config.num_local_experts, config.num_experts_per_tok
+        )
+        layer = MoELayer(config, gate=gate)
+        assert isinstance(layer.gate, SparseMixerGate)
+
+    def test_moe_layer_forward_with_sparse_mixer_gate(self):
+        config = make_config(num_local_experts=4, num_experts_per_tok=2)
+        gate = SparseMixerGate(
+            config.hidden_size, config.num_local_experts, config.num_experts_per_tok
+        )
+        layer = MoELayer(config, gate=gate)
+        builder, op, graph = create_test_builder()
+        hidden = create_test_input(builder, "hidden", [1, 8, 64])
+        result = layer(op, hidden)
+        builder._adapt_outputs([result])
+        assert graph.num_nodes() > 0

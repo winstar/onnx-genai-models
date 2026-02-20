@@ -9,11 +9,11 @@ from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components._mlp import MLP
 
 
-class MoEGate(nn.Module):
-    """Top-k expert routing gate.
+class TopKGate(nn.Module):
+    """Standard top-k expert routing gate.
 
-    Projects hidden states to expert logits, selects top-k experts per token,
-    and returns normalized routing weights.
+    Selects top-k experts by logit value and normalizes routing weights
+    with softmax over the selected experts.
     """
 
     def __init__(self, hidden_size: int, num_experts: int, top_k: int):
@@ -23,15 +23,81 @@ class MoEGate(nn.Module):
         self.weight = nn.Parameter([num_experts, hidden_size], name="weight")
 
     def forward(self, op: builder.OpBuilder, hidden_states):
-        # router_logits: [batch, seq, num_experts]
         weight_t = op.Transpose(self.weight, perm=[1, 0])
         router_logits = op.MatMul(hidden_states, weight_t)
-        # Select top-k experts
+        k = op.Constant(value_ints=[self.top_k])
         routing_weights, selected_experts = op.TopK(
-            router_logits, self.top_k, axis=-1, _outputs=2
+            router_logits, k, axis=-1, _outputs=2
         )
         routing_weights = op.Softmax(routing_weights, axis=-1)
-        return routing_weights, selected_experts, router_logits
+        return routing_weights, selected_experts
+
+
+class SparseMixerGate(nn.Module):
+    """Sparsemixer-style routing gate (used by PhiMoE).
+
+    Implements the inference-mode routing from HuggingFace PhiMoE:
+    experts are selected sequentially with a threshold mask that filters
+    out experts whose logits are relatively far from the maximum. For
+    each round, softmax is computed over the non-masked experts, and the
+    weight of the selected expert is its softmax probability.
+    """
+
+    def __init__(
+        self,
+        hidden_size: int,
+        num_experts: int,
+        top_k: int,
+        jitter_eps: float = 0.01,
+    ):
+        super().__init__()
+        self.num_experts = num_experts
+        self.top_k = top_k
+        self.jitter_eps = jitter_eps
+        self.weight = nn.Parameter([num_experts, hidden_size], name="weight")
+
+    def _threshold_mask_and_select(self, op, scores, jitter_eps):
+        """Apply threshold mask and select the top expert."""
+        max_score = op.ReduceMax(scores, [-1], keepdims=True)
+        abs_scores = op.Abs(scores)
+        factor = op.Max(abs_scores, max_score)
+        diff = op.Sub(max_score, scores)
+        ratio = op.Div(diff, factor)
+        threshold = op.Constant(value_float=2.0 * jitter_eps)
+        mask = op.Greater(ratio, threshold)
+        neg_inf = op.Constant(value_float=-1e30)
+        masked_scores = op.Where(mask, neg_inf, scores)
+        weights = op.Softmax(masked_scores, axis=-1)
+        k_one = op.Constant(value_ints=[1])
+        _top_val, expert_idx = op.TopK(masked_scores, k_one, axis=-1, _outputs=2)
+        expert_weight = op.GatherElements(weights, expert_idx, axis=-1)
+        return expert_weight, expert_idx
+
+    def forward(self, op: builder.OpBuilder, hidden_states):
+        weight_t = op.Transpose(self.weight, perm=[1, 0])
+        router_logits = op.MatMul(hidden_states, weight_t)
+
+        all_weights = []
+        all_experts = []
+        current_scores = router_logits
+
+        for _k in range(self.top_k):
+            weight_k, expert_k = self._threshold_mask_and_select(
+                op, current_scores, self.jitter_eps
+            )
+            all_weights.append(weight_k)
+            all_experts.append(expert_k)
+            neg_inf = op.Constant(value_float=-1e30)
+            current_scores = op.ScatterElements(
+                current_scores,
+                expert_k,
+                op.Expand(neg_inf, op.Shape(expert_k)),
+                axis=-1,
+            )
+
+        routing_weights = op.Concat(*all_weights, axis=-1)
+        selected_experts = op.Concat(*all_experts, axis=-1)
+        return routing_weights, selected_experts
 
 
 class MoELayer(nn.Module):
@@ -41,17 +107,21 @@ class MoELayer(nn.Module):
     each expert MLP, and accumulates weighted results.
 
     Uses loop-over-experts dispatch: each expert processes all tokens,
-    then results are masked and weighted. This produces a correct ONNX
-    graph with proper weight names for all experts.
+    then results are masked and weighted.
     """
 
-    def __init__(self, config: ArchitectureConfig):
+    def __init__(self, config: ArchitectureConfig, gate: nn.Module | None = None):
         super().__init__()
         assert config.num_local_experts is not None
         assert config.num_experts_per_tok is not None
         self.num_experts = config.num_local_experts
         self.top_k = config.num_experts_per_tok
-        self.gate = MoEGate(config.hidden_size, self.num_experts, self.top_k)
+        if gate is not None:
+            self.gate = gate
+        else:
+            self.gate = TopKGate(
+                config.hidden_size, self.num_experts, self.top_k
+            )
         self.experts: list[MLP] = []
         for i in range(self.num_experts):
             expert = MLP(config)
@@ -59,28 +129,16 @@ class MoELayer(nn.Module):
             self.experts.append(expert)
 
     def forward(self, op: builder.OpBuilder, hidden_states):
-        # Route tokens to experts
-        # routing_weights: [batch, seq, top_k]
-        # selected_experts: [batch, seq, top_k] (expert indices)
-        routing_weights, selected_experts, _ = self.gate(op, hidden_states)
+        routing_weights, selected_experts = self.gate(op, hidden_states)
 
-        # Loop-over-experts dispatch:
-        # For each expert, compute its MLP output for all tokens, then
-        # accumulate weighted by the routing weight where this expert
-        # was selected.
         result = None
         for expert_idx, expert in enumerate(self.experts):
             expert_output = expert(op, hidden_states)
-            # Build a mask: 1 where selected_experts == expert_idx, 0 otherwise
             expert_id = op.Constant(value_int=expert_idx)
-            # match: [batch, seq, top_k] bool
             match = op.Equal(selected_experts, expert_id)
             match_float = op.Cast(match, to=1)  # FLOAT
-            # weight for this expert: sum of routing_weights where matched
-            # [batch, seq, top_k] * [batch, seq, top_k] → sum → [batch, seq]
             weighted = op.Mul(routing_weights, match_float)
             weight = op.ReduceSum(weighted, [-1], keepdims=False)
-            # [batch, seq, 1] for broadcast
             weight = op.Unsqueeze(weight, [-1])
             contribution = op.Mul(expert_output, weight)
             if result is None:

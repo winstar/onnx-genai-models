@@ -3,12 +3,15 @@ __all__ = [
     "DecoderLayer",
     "Embedding",
     "InputMixer",
+    "LayerNorm",
     "Linear",
     "MLP",
     "MoELayer",
     "MultiModalProjector",
     "PatchEmbedding",
     "RMSNorm",
+    "SparseMixerGate",
+    "TopKGate",
     "VisionAttention",
     "VisionEncoder",
     "VisionEncoderLayer",
@@ -23,12 +26,13 @@ from onnx_genai_models.components._activations import get_activation
 from onnx_genai_models.components._attention import Attention
 from onnx_genai_models.components._common import (
     Embedding,
+    LayerNorm,
     Linear,
     create_attention_bias,
 )
 from onnx_genai_models.components._decoder import DecoderLayer
 from onnx_genai_models.components._mlp import MLP
-from onnx_genai_models.components._moe import MoELayer
+from onnx_genai_models.components._moe import MoELayer, SparseMixerGate, TopKGate
 from onnx_genai_models.components._multimodal import InputMixer, MultiModalProjector
 from onnx_genai_models.components._rms_norm import RMSNorm, apply_rms_norm
 from onnx_genai_models.components._rotary_embedding import initialize_rope

@@ -43,6 +43,25 @@ class Embedding(nn.Module):
         return op.Gather(self.weight, input_ids)
 
 
+class LayerNorm(nn.Module):
+    """Layer Normalization using ONNX LayerNormalization op."""
+
+    def __init__(self, hidden_size: int, eps: float = 1e-6):
+        super().__init__()
+        self.weight = nn.Parameter([hidden_size])
+        self.bias = nn.Parameter([hidden_size])
+        self.eps = eps
+
+    def forward(self, op: builder.OpBuilder, hidden_states):
+        return op.LayerNormalization(
+            hidden_states,
+            self.weight,
+            self.bias,
+            epsilon=self.eps,
+            axis=-1,
+        )
+
+
 def create_attention_bias(
     op: builder.OpBuilder,
     input_ids,

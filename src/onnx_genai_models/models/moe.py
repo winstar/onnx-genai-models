@@ -8,9 +8,10 @@ from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components import (
     Attention,
     Embedding,
+    LayerNorm,
     Linear,
     MoELayer,
-    RMSNorm,
+    SparseMixerGate,
     create_attention_bias,
     initialize_rope,
 )
@@ -20,12 +21,12 @@ from onnx_genai_models.models.base import CausalLMModel
 class MoEDecoderLayer(nn.Module):
     """Decoder layer with MoE replacing the standard MLP."""
 
-    def __init__(self, config: ArchitectureConfig):
+    def __init__(self, config: ArchitectureConfig, gate: nn.Module | None = None):
         super().__init__()
         self.self_attn = Attention(config)
-        self.block_sparse_moe = MoELayer(config)
-        self.input_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
-        self.post_attention_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.block_sparse_moe = MoELayer(config, gate=gate)
+        self.input_layernorm = LayerNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.post_attention_layernorm = LayerNorm(config.hidden_size, eps=config.rms_norm_eps)
 
     def forward(
         self,
@@ -58,15 +59,30 @@ class MoEDecoderLayer(nn.Module):
 class MoETextModel(nn.Module):
     """Text model using MoE decoder layers instead of standard MLP layers."""
 
-    def __init__(self, config: ArchitectureConfig):
+    def __init__(
+        self,
+        config: ArchitectureConfig,
+        gate_factory: type[nn.Module] | None = None,
+    ):
         super().__init__()
         self.embed_tokens = Embedding(
             config.vocab_size, config.hidden_size, config.pad_token_id
         )
-        self.layers = [MoEDecoderLayer(config) for _ in range(config.num_hidden_layers)]
+
+        def _make_gate():
+            if gate_factory is None:
+                return None
+            return gate_factory(
+                config.hidden_size, config.num_local_experts, config.num_experts_per_tok
+            )
+
+        self.layers = [
+            MoEDecoderLayer(config, gate=_make_gate())
+            for _ in range(config.num_hidden_layers)
+        ]
         for i, layer in enumerate(self.layers):
             setattr(self, f"layers.{i}", layer)
-        self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.norm = LayerNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
 
     def forward(
@@ -112,12 +128,13 @@ class Phi3MoECausalLMModel(CausalLMModel):
     def __init__(self, config: ArchitectureConfig):
         nn.Module.__init__(self)
         self.config = config
-        self.model = MoETextModel(config)
-        self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=False)
+        self.model = MoETextModel(config, gate_factory=SparseMixerGate)
+        self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=True)
 
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
+        state_dict = _rename_moe_expert_weights(state_dict)
         return super().preprocess_weights(state_dict)
 
 
@@ -137,4 +154,30 @@ class GPTOSSCausalLMModel(CausalLMModel):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
+        state_dict = _rename_moe_expert_weights(state_dict)
         return super().preprocess_weights(state_dict)
+
+
+def _rename_moe_expert_weights(
+    state_dict: dict[str, torch.Tensor],
+) -> dict[str, torch.Tensor]:
+    """Rename HuggingFace MoE expert weights to match our naming convention.
+
+    HF uses ``w1/w2/w3`` for expert MLPs while our model uses
+    ``gate_proj/down_proj/up_proj``.
+
+    Mapping:
+        - ``w1`` → ``gate_proj`` (gated projection with activation)
+        - ``w2`` → ``down_proj`` (output projection)
+        - ``w3`` → ``up_proj`` (second input projection)
+    """
+    rename_map = {".w1.": ".gate_proj.", ".w2.": ".down_proj.", ".w3.": ".up_proj."}
+    renamed: dict[str, torch.Tensor] = {}
+    for name, tensor in state_dict.items():
+        new_name = name
+        for old, new in rename_map.items():
+            if old in name:
+                new_name = name.replace(old, new)
+                break
+        renamed[new_name] = tensor
+    return renamed
