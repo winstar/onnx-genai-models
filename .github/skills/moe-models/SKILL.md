@@ -1,3 +1,12 @@
+---
+name: moe-models
+description: >
+  How to represent Mixture-of-Experts models in onnx-genai-models. Covers gate
+  variants (TopKGate, SparseMixerGate), MoELayer composition, expert weight
+  naming conventions, and preprocess_weights mappings. Use this skill when
+  adding or modifying a model that uses MoE layers.
+---
+
 # Skill: Mixture-of-Experts (MoE) Models
 
 ## When to use

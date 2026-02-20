@@ -1,3 +1,13 @@
+---
+name: reusable-components
+description: >
+  Guide to the onnx-genai-models component library and how to create or extend
+  reusable building blocks (Attention, MLP, RMSNorm, RoPE, etc.). Covers
+  parameter naming, ONNX op patterns, design principles (subclass over flags,
+  model-agnostic components). Use this skill when creating new components or
+  understanding the component architecture.
+---
+
 # Skill: Reusable Components
 
 ## When to use

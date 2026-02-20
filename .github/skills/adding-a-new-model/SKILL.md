@@ -1,3 +1,12 @@
+---
+name: adding-a-new-model
+description: >
+  Step-by-step guide for adding a new HuggingFace model architecture to the
+  onnx-genai-models package. Covers config extraction, model class creation,
+  registry registration, weight preprocessing, and testing. Use this skill
+  when the user wants to add support for a new LLM architecture.
+---
+
 # Skill: Adding a New Model
 
 ## When to use

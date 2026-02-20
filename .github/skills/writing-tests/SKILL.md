@@ -1,3 +1,12 @@
+---
+name: writing-tests
+description: >
+  Patterns and conventions for writing tests in onnx-genai-models. Covers unit
+  tests (component and model level), integration tests (numerical parity with
+  HuggingFace), generation tests, testing utilities, and tolerance guidelines.
+  Use this skill when adding tests for new or modified models and components.
+---
+
 # Skill: Writing Tests
 
 ## When to use

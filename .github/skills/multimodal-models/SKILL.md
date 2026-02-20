@@ -1,3 +1,13 @@
+---
+name: multimodal-models
+description: >
+  How to add multimodal (vision + language) models to onnx-genai-models.
+  Covers projector variants (Gemma3, MLP, Linear), the VisionModel encoder,
+  InputMixer, VisionLanguageTask, image token handling, and weight name
+  mappings. Use this skill when adding a model that processes both images and
+  text.
+---
+
 # Skill: Multimodal (Vision + Language) Models
 
 ## When to use
