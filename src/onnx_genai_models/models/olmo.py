@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import onnx_ir as ir
-
 import numpy as np
+import onnx_ir as ir
 
 from onnx_genai_models.models.base import CausalLMModel
 

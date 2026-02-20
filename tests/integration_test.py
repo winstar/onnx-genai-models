@@ -5,6 +5,7 @@ They require network access and significant memory. Run with::
 
     pytest tests/integration_test.py -m integration
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -48,9 +49,7 @@ class TestForwardNumerical:
         position_ids = np.arange(seq_len, dtype=np.int64)[np.newaxis, :]
 
         # Run PyTorch forward
-        torch_logits, _ = torch_forward(
-            torch_model, input_ids, attention_mask, position_ids
-        )
+        torch_logits, _ = torch_forward(torch_model, input_ids, attention_mask, position_ids)
 
         # Run ONNX forward
         session = OnnxModelSession(onnx_model)
@@ -137,9 +136,7 @@ class TestForwardNumerical:
         onnx_out_2 = session.run(decode_feeds)
         session.close()
 
-        assert_logits_close(
-            onnx_out_2["logits"], torch_logits_2, rtol=1e-3, atol=1e-3
-        )
+        assert_logits_close(onnx_out_2["logits"], torch_logits_2, rtol=1e-3, atol=1e-3)
 
 
 def _get_config(model_id: str):

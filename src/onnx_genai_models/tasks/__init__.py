@@ -327,7 +327,5 @@ def get_task(task: str | ModelTask) -> ModelTask:
     if isinstance(task, ModelTask):
         return task
     if task not in TASK_REGISTRY:
-        raise ValueError(
-            f"Unknown task '{task}'. Available tasks: {sorted(TASK_REGISTRY)}"
-        )
+        raise ValueError(f"Unknown task '{task}'. Available tasks: {sorted(TASK_REGISTRY)}")
     return TASK_REGISTRY[task]()

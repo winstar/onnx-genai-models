@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import onnx_ir as ir
-
 from onnxscript import nn
 from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models.components import Attention, Linear, MLP, RMSNorm
+from onnx_genai_models.components import MLP, Attention, RMSNorm
 from onnx_genai_models.models.base import CausalLMModel
 
 
@@ -17,12 +16,8 @@ class GraniteDecoderLayer(nn.Module):
         super().__init__()
         self.self_attn = Attention(config)
         self.mlp = MLP(config)
-        self.input_layernorm = RMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
-        self.post_attention_layernorm = RMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
+        self.input_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.post_attention_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.residual_scale = residual_scale
 
     def forward(

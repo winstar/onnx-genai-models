@@ -6,9 +6,9 @@ Provides modules for connecting vision encoder outputs to text model inputs:
 - InputMixer: Merges vision embeddings into text embeddings at
   placeholder token positions
 """
+
 from __future__ import annotations
 
-import onnx_ir as ir
 from onnxscript import nn
 from onnxscript._internal import builder
 
@@ -31,9 +31,7 @@ class MultiModalProjector(nn.Module):
         super().__init__()
         self.norm = RMSNorm(vision_hidden_size, eps=eps)
         self.pool_kernel = pool_kernel
-        self.projection = nn.Parameter(
-            [vision_hidden_size, text_hidden_size], name="weight"
-        )
+        self.projection = nn.Parameter([vision_hidden_size, text_hidden_size], name="weight")
 
     def forward(self, op: builder.OpBuilder, vision_features):
         # vision_features: [batch, num_patches, vision_hidden_size]

@@ -4,16 +4,14 @@ import copy
 
 import numpy as np
 import onnx_ir as ir
-
 from onnxscript import nn
 from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components import (
+    MLP,
     Attention,
     Embedding,
-    Linear,
-    MLP,
     RMSNorm,
     apply_rms_norm,
     create_attention_bias,
@@ -28,9 +26,7 @@ class Gemma3RMSNorm(RMSNorm):
     def forward(self, op: builder.OpBuilder, hidden_states):
         # Gemma3 adds 1.0 to weights before normalization
         weight_plus_one = op.Add(self.weight, 1.0)
-        return apply_rms_norm(
-            op, hidden_states, weight_plus_one, self.eps_param
-        )
+        return apply_rms_norm(op, hidden_states, weight_plus_one, self.eps_param)
 
 
 class Gemma3TextScaledWordEmbedding(Embedding):
@@ -58,9 +54,7 @@ class Gemma3DecoderLayer(nn.Module):
         super().__init__()
         self.self_attn = Attention(config, rms_norm_class=Gemma3RMSNorm)
         self.mlp = MLP(config)
-        self.input_layernorm = Gemma3RMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
+        self.input_layernorm = Gemma3RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.post_attention_layernorm = Gemma3RMSNorm(
             config.hidden_size, eps=config.rms_norm_eps
         )
@@ -107,27 +101,20 @@ class Gemma3TextModel(nn.Module):
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
 
-        embed_scale = float(
-            np.float16(config.hidden_size**0.5)
-        )
+        embed_scale = float(np.float16(config.hidden_size**0.5))
         self.embed_tokens = Gemma3TextScaledWordEmbedding(
             config.vocab_size,
             config.hidden_size,
             config.pad_token_id,
             embed_scale=embed_scale,
         )
-        self.layers = [
-            Gemma3DecoderLayer(config)
-            for _ in range(config.num_hidden_layers)
-        ]
+        self.layers = [Gemma3DecoderLayer(config) for _ in range(config.num_hidden_layers)]
         for i, layer in enumerate(self.layers):
             setattr(self, f"layers.{i}", layer)
         self.layer_types = config.layer_types
         self.sliding_window = config.sliding_window
 
-        self.norm = Gemma3RMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
+        self.norm = Gemma3RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
 
         # Local RoPE for sliding window layers
@@ -168,9 +155,7 @@ class Gemma3TextModel(nn.Module):
 
         present_key_values = []
         past_kvs = past_key_values or [None] * len(self.layers)
-        for layer, layer_type, past_kv in zip(
-            self.layers, self.layer_types, past_kvs
-        ):
+        for layer, layer_type, past_kv in zip(self.layers, self.layer_types, past_kvs):
             hidden_states, present_kv = layer(
                 op,
                 hidden_states=hidden_states,

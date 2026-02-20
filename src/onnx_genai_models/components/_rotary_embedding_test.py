@@ -1,4 +1,5 @@
 """Tests for rotary embeddings."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -163,9 +164,7 @@ class TestApplyRotaryPosEmb:
         cos = create_test_input(builder, "cos", [2, 4, 8])
         sin = create_test_input(builder, "sin", [2, 4, 8])
 
-        result = apply_rotary_pos_emb(
-            op, x, (cos, sin), num_heads=4, rotary_embedding_dim=0
-        )
+        result = apply_rotary_pos_emb(op, x, (cos, sin), num_heads=4, rotary_embedding_dim=0)
         assert result is not None
         assert graph.num_nodes() > 0
 

@@ -1,4 +1,5 @@
 """Tests for Linear, Embedding, and attention bias utilities."""
+
 from __future__ import annotations
 
 import onnx_ir as ir
@@ -54,9 +55,7 @@ class TestEmbedding:
 
     def test_embedding_forward(self):
         builder, op, graph = create_test_builder()
-        input_ids = create_test_input(
-            builder, "input_ids", [2, 4], dtype=ir.DataType.INT64
-        )
+        input_ids = create_test_input(builder, "input_ids", [2, 4], dtype=ir.DataType.INT64)
         emb = Embedding(1000, 64)
         result = emb(op, input_ids)
         assert result is not None
@@ -70,9 +69,7 @@ class TestEmbedding:
 class TestCreateAttentionBias:
     def test_creates_bias(self):
         builder, op, graph = create_test_builder()
-        input_ids = create_test_input(
-            builder, "input_ids", [2, 4], dtype=ir.DataType.INT64
-        )
+        input_ids = create_test_input(builder, "input_ids", [2, 4], dtype=ir.DataType.INT64)
         attention_mask = create_test_input(
             builder, "attention_mask", [2, 8], dtype=ir.DataType.INT64
         )
@@ -82,14 +79,10 @@ class TestCreateAttentionBias:
 
     def test_creates_bias_with_sliding_window(self):
         builder, op, graph = create_test_builder()
-        input_ids = create_test_input(
-            builder, "input_ids", [2, 4], dtype=ir.DataType.INT64
-        )
+        input_ids = create_test_input(builder, "input_ids", [2, 4], dtype=ir.DataType.INT64)
         attention_mask = create_test_input(
             builder, "attention_mask", [2, 8], dtype=ir.DataType.INT64
         )
-        bias = create_attention_bias(
-            op, input_ids, attention_mask, sliding_window=4
-        )
+        bias = create_attention_bias(op, input_ids, attention_mask, sliding_window=4)
         assert bias is not None
         assert count_op_type(graph, "Less") >= 1

@@ -1,4 +1,5 @@
 """Tests for RMSNorm component."""
+
 from __future__ import annotations
 
 import onnx_ir as ir

@@ -1,18 +1,18 @@
 """Tests for ModelTask and CausalLMTask."""
+
 from __future__ import annotations
 
 import onnx_ir as ir
 import pytest
-from onnxscript import nn
 
 from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models._testing import make_config
 from onnx_genai_models.models.base import CausalLMModel
 from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
 from onnx_genai_models.tasks import (
+    TASK_REGISTRY,
     CausalLMTask,
     ModelTask,
-    TASK_REGISTRY,
     VisionLanguageTask,
     get_task,
 )
@@ -104,7 +104,8 @@ class TestCustomModuleWithTask:
 
     def test_custom_module_with_causal_lm_task(self):
         """A user-defined module should work with CausalLMTask if it
-        follows the expected forward signature."""
+        follows the expected forward signature.
+        """
         config = make_config()
 
         # Re-use CausalLMModel as a "custom" module — it has the right signature

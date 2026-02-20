@@ -4,22 +4,21 @@ Combines a SigLIP vision encoder with the Gemma3 text model via a
 multimodal projector and input mixer. Produces a ModelPackage with
 separate vision_encoder and text_decoder components.
 """
+
 from __future__ import annotations
 
 import onnx_ir as ir
-
 from onnxscript import nn
 from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components import (
     InputMixer,
-    Linear,
     MultiModalProjector,
     VisionModel,
     create_attention_bias,
 )
-from onnx_genai_models.models.gemma3_text import Gemma3CausalLMModel, Gemma3TextModel
+from onnx_genai_models.models.gemma3_text import Gemma3CausalLMModel
 
 
 class Gemma3MultiModalModel(nn.Module):
@@ -67,9 +66,7 @@ class Gemma3MultiModalModel(nn.Module):
         text_embeddings = self.language_model.model.embed_tokens(op, input_ids)
 
         # Mix vision into text at placeholder positions
-        mixed_embeddings = self.input_mixer(
-            op, text_embeddings, vision_embeddings, input_ids
-        )
+        mixed_embeddings = self.input_mixer(op, text_embeddings, vision_embeddings, input_ids)
 
         # Run text model from embeddings (bypass embed_tokens)
         position_embeddings_dict = {

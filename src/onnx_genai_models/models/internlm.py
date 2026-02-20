@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import onnx_ir as ir
-
 import numpy as np
+import onnx_ir as ir
 
 from onnx_genai_models.models.base import CausalLMModel
 
@@ -27,9 +26,7 @@ class InternLM2CausalLMModel(CausalLMModel):
 
         q_size = self.config.num_attention_heads * self.config.head_dim
         kv_size = self.config.num_key_value_heads * self.config.head_dim
-        num_kv_groups = (
-            self.config.num_attention_heads // self.config.num_key_value_heads
-        )
+        num_kv_groups = self.config.num_attention_heads // self.config.num_key_value_heads
         group_size = num_kv_groups + 2
 
         for key in list(state_dict.keys()):
@@ -67,12 +64,8 @@ class InternLM2CausalLMModel(CausalLMModel):
                 q_weight = wqkv_grouped[:, :num_kv_groups, :, :].reshape(
                     q_size, self.config.hidden_size
                 )
-                k_weight = wqkv_grouped[:, -2, :, :].reshape(
-                    kv_size, self.config.hidden_size
-                )
-                v_weight = wqkv_grouped[:, -1, :, :].reshape(
-                    kv_size, self.config.hidden_size
-                )
+                k_weight = wqkv_grouped[:, -2, :, :].reshape(kv_size, self.config.hidden_size)
+                v_weight = wqkv_grouped[:, -1, :, :].reshape(kv_size, self.config.hidden_size)
 
                 prefix = key.replace("wqkv.weight", "")
                 state_dict[f"{prefix}q_proj.weight"] = ir.tensor(q_weight)

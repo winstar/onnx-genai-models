@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import onnx_ir as ir
-
 from onnxscript import nn
 from onnxscript._internal import builder
 
@@ -25,12 +24,8 @@ class MoEDecoderLayer(nn.Module):
         super().__init__()
         self.self_attn = Attention(config)
         self.block_sparse_moe = MoELayer(config)
-        self.input_layernorm = RMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
-        self.post_attention_layernorm = RMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
+        self.input_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.post_attention_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
 
     def forward(
         self,
@@ -68,9 +63,7 @@ class MoETextModel(nn.Module):
         self.embed_tokens = Embedding(
             config.vocab_size, config.hidden_size, config.pad_token_id
         )
-        self.layers = [
-            MoEDecoderLayer(config) for _ in range(config.num_hidden_layers)
-        ]
+        self.layers = [MoEDecoderLayer(config) for _ in range(config.num_hidden_layers)]
         for i, layer in enumerate(self.layers):
             setattr(self, f"layers.{i}", layer)
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)

@@ -4,7 +4,7 @@ from onnxscript import nn
 from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models.components import Attention, Linear, MLP, RMSNorm, get_activation
+from onnx_genai_models.components import Linear, get_activation
 from onnx_genai_models.models.base import CausalLMModel
 
 

@@ -5,6 +5,7 @@ the HuggingFace model when using greedy decoding. Run with::
 
     pytest tests/generation_test.py -m integration
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -95,9 +96,7 @@ class TestGreedyGeneration:
         onnx_text = tokenizer.decode(onnx_ids[0], skip_special_tokens=True)
         torch_text = tokenizer.decode(torch_ids[0], skip_special_tokens=True)
         assert onnx_text == torch_text, (
-            f"Generated text differs:\n"
-            f"  ONNX:  {onnx_text!r}\n"
-            f"  Torch: {torch_text!r}"
+            f"Generated text differs:\n  ONNX:  {onnx_text!r}\n  Torch: {torch_text!r}"
         )
 
 

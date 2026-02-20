@@ -1,4 +1,5 @@
 """Tests for multimodal components."""
+
 from __future__ import annotations
 
 import onnx_ir as ir
@@ -18,9 +19,7 @@ class TestMultiModalProjector:
         assert any("projection" in n for n in param_names)
 
     def test_forward(self):
-        proj = MultiModalProjector(
-            vision_hidden_size=64, text_hidden_size=128, pool_kernel=2
-        )
+        proj = MultiModalProjector(vision_hidden_size=64, text_hidden_size=128, pool_kernel=2)
         b, op, graph = create_test_builder()
         features = create_test_input(b, "features", [1, 16, 64])
         result = proj(op, features)
@@ -28,9 +27,7 @@ class TestMultiModalProjector:
         assert graph.num_nodes() > 0
 
     def test_forward_no_pooling(self):
-        proj = MultiModalProjector(
-            vision_hidden_size=64, text_hidden_size=128, pool_kernel=1
-        )
+        proj = MultiModalProjector(vision_hidden_size=64, text_hidden_size=128, pool_kernel=1)
         b, op, graph = create_test_builder()
         features = create_test_input(b, "features", [1, 16, 64])
         result = proj(op, features)
@@ -44,9 +41,7 @@ class TestInputMixer:
         b, op, graph = create_test_builder()
         text_emb = create_test_input(b, "text_emb", [1, 10, 64])
         vision_emb = create_test_input(b, "vision_emb", [1, 4, 64])
-        input_ids = create_test_input(
-            b, "input_ids", [1, 10], dtype=ir.DataType.INT64
-        )
+        input_ids = create_test_input(b, "input_ids", [1, 10], dtype=ir.DataType.INT64)
         result = mixer(op, text_emb, vision_emb, input_ids)
         b._adapt_outputs([result])
         assert graph.num_nodes() > 0

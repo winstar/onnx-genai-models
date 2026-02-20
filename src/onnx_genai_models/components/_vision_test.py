@@ -1,7 +1,7 @@
 """Tests for vision encoder components."""
+
 from __future__ import annotations
 
-import onnx_ir as ir
 import pytest
 
 from onnx_genai_models._testing import (
@@ -96,9 +96,7 @@ class TestVisionLayerNorm:
 
 class TestVisionEncoderLayer:
     def test_forward(self):
-        layer = VisionEncoderLayer(
-            hidden_size=64, intermediate_size=128, num_heads=4
-        )
+        layer = VisionEncoderLayer(hidden_size=64, intermediate_size=128, num_heads=4)
         b, op, graph = create_test_builder()
         hidden = create_test_input(b, "hidden", [1, 16, 64])
         result = layer(op, hidden)
@@ -106,9 +104,7 @@ class TestVisionEncoderLayer:
         assert graph.num_nodes() > 0
 
     def test_has_attn_and_mlp(self):
-        layer = VisionEncoderLayer(
-            hidden_size=64, intermediate_size=128, num_heads=4
-        )
+        layer = VisionEncoderLayer(hidden_size=64, intermediate_size=128, num_heads=4)
         param_names = [n for n, _ in layer.named_parameters()]
         assert any("self_attn" in n for n in param_names)
         assert any("mlp" in n for n in param_names)
@@ -118,15 +114,11 @@ class TestVisionEncoderLayer:
 
 class TestVisionEncoder:
     def test_num_layers(self):
-        enc = VisionEncoder(
-            num_layers=3, hidden_size=64, intermediate_size=128, num_heads=4
-        )
+        enc = VisionEncoder(num_layers=3, hidden_size=64, intermediate_size=128, num_heads=4)
         assert len(enc.layers) == 3
 
     def test_forward(self):
-        enc = VisionEncoder(
-            num_layers=2, hidden_size=64, intermediate_size=128, num_heads=4
-        )
+        enc = VisionEncoder(num_layers=2, hidden_size=64, intermediate_size=128, num_heads=4)
         b, op, graph = create_test_builder()
         hidden = create_test_input(b, "hidden", [1, 16, 64])
         result = enc(op, hidden)

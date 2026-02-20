@@ -1,4 +1,5 @@
 """Tests for the build API (build, build_from_module, registry)."""
+
 from __future__ import annotations
 
 import logging
@@ -7,7 +8,6 @@ import numpy as np
 import onnx_ir as ir
 import pytest
 
-from onnx_genai_models._testing import make_config
 from onnx_genai_models._exporter import (
     MODEL_MAP,
     ModelRegistry,
@@ -15,8 +15,9 @@ from onnx_genai_models._exporter import (
     build_from_module,
     registry,
 )
-from onnx_genai_models.tasks import CausalLMTask, ModelTask
+from onnx_genai_models._testing import make_config
 from onnx_genai_models.models.base import CausalLMModel
+from onnx_genai_models.tasks import CausalLMTask, ModelTask
 
 
 class TestBuildFromModule:
@@ -87,7 +88,9 @@ class TestApplyWeights:
         model = build_from_module(module, config)
 
         with caplog.at_level(logging.WARNING):
-            apply_weights(model, {"nonexistent.weight": ir.tensor(np.zeros(1, dtype=np.float32))})
+            apply_weights(
+                model, {"nonexistent.weight": ir.tensor(np.zeros(1, dtype=np.float32))}
+            )
         assert "not found in the model" in caplog.text
 
 

@@ -1,4 +1,5 @@
 """Numerical comparison utilities for integration testing."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -25,7 +26,10 @@ def assert_logits_close(
         f"Shape mismatch: ONNX {actual.shape} vs reference {expected.shape}"
     )
     np.testing.assert_allclose(
-        actual, expected, rtol=rtol, atol=atol,
+        actual,
+        expected,
+        rtol=rtol,
+        atol=atol,
         err_msg="Logits differ between ONNX and reference model",
     )
 
@@ -46,7 +50,5 @@ def assert_generation_match(
     actual = list(actual_ids) if not isinstance(actual_ids, list) else actual_ids
     expected = list(expected_ids) if not isinstance(expected_ids, list) else expected_ids
     assert actual == expected, (
-        f"Generated tokens differ:\n"
-        f"  ONNX:      {actual}\n"
-        f"  Reference:  {expected}"
+        f"Generated tokens differ:\n  ONNX:      {actual}\n  Reference:  {expected}"
     )

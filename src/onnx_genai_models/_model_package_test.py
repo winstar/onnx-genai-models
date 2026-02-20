@@ -1,13 +1,13 @@
 """Tests for ModelPackage."""
+
 from __future__ import annotations
 
 import numpy as np
 import onnx_ir as ir
-import pytest
 
+from onnx_genai_models._exporter import build_from_module, build_package_from_module
 from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models._testing import make_config
-from onnx_genai_models._exporter import build_from_module, build_package_from_module
 from onnx_genai_models.models.base import CausalLMModel
 from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
 from onnx_genai_models.tasks import CausalLMTask, VisionLanguageTask
@@ -73,10 +73,12 @@ class TestModelPackageDict:
 
 class TestModelPackageSaveLoad:
     def test_save_creates_files(self, tmp_path):
-        pkg = ModelPackage({
-            "text_decoder": _make_simple_model("decoder"),
-            "vision_encoder": _make_simple_model("encoder"),
-        })
+        pkg = ModelPackage(
+            {
+                "text_decoder": _make_simple_model("decoder"),
+                "vision_encoder": _make_simple_model("encoder"),
+            }
+        )
         pkg.save(str(tmp_path))
         assert (tmp_path / "text_decoder.onnx").exists()
         assert (tmp_path / "vision_encoder.onnx").exists()
@@ -95,10 +97,12 @@ class TestModelPackageSaveLoad:
         assert loaded["model"].graph.num_nodes() == model.graph.num_nodes()
 
     def test_load_multiple(self, tmp_path):
-        pkg = ModelPackage({
-            "a": _make_simple_model("a"),
-            "b": _make_simple_model("b"),
-        })
+        pkg = ModelPackage(
+            {
+                "a": _make_simple_model("a"),
+                "b": _make_simple_model("b"),
+            }
+        )
         pkg.save(str(tmp_path))
         loaded = ModelPackage.load(str(tmp_path))
         assert sorted(loaded) == ["a", "b"]

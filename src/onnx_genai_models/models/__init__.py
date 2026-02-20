@@ -44,8 +44,8 @@ from onnx_genai_models.models.phi import (
 )
 from onnx_genai_models.models.phi3 import Phi3CausalLMModel
 from onnx_genai_models.models.qwen import (
-    Qwen25VLCausalLMModel,
     Qwen3CausalLMModel,
+    Qwen25VLCausalLMModel,
     QwenCausalLMModel,
 )
 from onnx_genai_models.models.smollm import SmolLM3CausalLMModel

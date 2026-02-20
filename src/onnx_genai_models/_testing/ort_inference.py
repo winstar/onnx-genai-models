@@ -1,4 +1,5 @@
 """ONNX Runtime inference session wrapper for ir.Model objects."""
+
 from __future__ import annotations
 
 import tempfile
@@ -37,9 +38,7 @@ class OnnxModelSession:
         if providers is None:
             providers = ["CPUExecutionProvider"]
 
-        self._session = ort.InferenceSession(
-            self._model_path, providers=providers
-        )
+        self._session = ort.InferenceSession(self._model_path, providers=providers)
         self._input_names = [inp.name for inp in self._session.get_inputs()]
         self._output_names = [out.name for out in self._session.get_outputs()]
 

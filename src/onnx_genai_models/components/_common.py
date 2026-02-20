@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import onnx_ir as ir
-
 from onnxscript import nn
 from onnxscript._internal import builder
-
-from onnx_genai_models._configs import ArchitectureConfig
 
 
 class Linear(nn.Module):
@@ -82,7 +79,9 @@ def create_attention_bias(
     total_length = op.Gather(op.Shape(attention_mask), 1)  # scalar
     start = op.Sub(total_length, query_length)
     # q_indices_2d: (batch_size, query_length)
-    q_indices_2d = op.Slice(all_indices, op.Reshape(start, [1]), op.Reshape(total_length, [1]), [1])
+    q_indices_2d = op.Slice(
+        all_indices, op.Reshape(start, [1]), op.Reshape(total_length, [1]), [1]
+    )
     # q_indices: (batch_size, query_length, 1)
     q_indices = op.Unsqueeze(q_indices_2d, [2])
 
@@ -96,9 +95,7 @@ def create_attention_bias(
         full_mask = op.And(full_mask, within_window)
 
     # Combine with attention_mask
-    attn_mask_bool = op.Cast(
-        op.Unsqueeze(attention_mask, [1]), to=ir.DataType.BOOL
-    )
+    attn_mask_bool = op.Cast(op.Unsqueeze(attention_mask, [1]), to=ir.DataType.BOOL)
     full_mask = op.And(attn_mask_bool, full_mask)
 
     # Convert to float: 0 where True, -inf where False

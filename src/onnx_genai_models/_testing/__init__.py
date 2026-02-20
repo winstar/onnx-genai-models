@@ -1,4 +1,5 @@
 """Shared test utilities for onnx_genai_models tests."""
+
 from __future__ import annotations
 
 import onnx_ir as ir

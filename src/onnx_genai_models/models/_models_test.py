@@ -1,14 +1,20 @@
 """Tests for model building — end-to-end graph construction for all architectures."""
+
 from __future__ import annotations
 
 import numpy as np
 import onnx_ir as ir
 import pytest
 
+from onnx_genai_models._exporter import (
+    MODEL_MAP,
+    ModelRegistry,
+    build_from_module,
+    registry,
+)
 from onnx_genai_models._testing import make_config
-from onnx_genai_models._exporter import MODEL_MAP, ModelRegistry, apply_weights, build_from_module, registry
-from onnx_genai_models.tasks import CausalLMTask, VisionLanguageTask
 from onnx_genai_models.models.base import CausalLMModel, TextModel
+from onnx_genai_models.tasks import CausalLMTask, VisionLanguageTask
 
 
 class TestTextModel:

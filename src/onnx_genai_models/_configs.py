@@ -110,9 +110,7 @@ class ArchitectureConfig:
             num_hidden_layers=config.num_hidden_layers,
             vocab_size=config.vocab_size,
             hidden_size=config.hidden_size,
-            intermediate_size=(
-                getattr(config, "intermediate_size", 4 * config.hidden_size)
-            ),
+            intermediate_size=(getattr(config, "intermediate_size", 4 * config.hidden_size)),
             hidden_act=(
                 getattr(config, "hidden_act", None)
                 or getattr(config, "hidden_activation", None)
@@ -131,17 +129,11 @@ class ArchitectureConfig:
             attn_o_bias=(getattr(config, "attention_bias", False)),
             attn_qk_norm=(config.model_type in ("gemma3_text", "qwen3")),
             mlp_bias=(getattr(config, "use_mlp_bias", False)),
-            rope_type=rope_scaling.get(
-                "rope_type", rope_scaling.get("type", "default")
-            ),
+            rope_type=rope_scaling.get("rope_type", rope_scaling.get("type", "default")),
             rope_theta=(getattr(config, "rope_theta", 10_000.0)),
             rope_scaling=(rope_scaling or None),
-            partial_rotary_factor=(
-                getattr(config, "partial_rotary_factor", 1.0)
-            ),
-            rope_local_base_freq=(
-                getattr(config, "rope_local_base_freq", None)
-            ),
+            partial_rotary_factor=(getattr(config, "partial_rotary_factor", 1.0)),
+            rope_local_base_freq=(getattr(config, "rope_local_base_freq", None)),
             original_max_position_embeddings=(
                 getattr(
                     config,
@@ -150,22 +142,20 @@ class ArchitectureConfig:
                 )
             ),
             max_position_embeddings=config.max_position_embeddings,
-            tie_word_embeddings=(
-                getattr(config, "tie_word_embeddings", False)
-            ),
+            tie_word_embeddings=(getattr(config, "tie_word_embeddings", False)),
             # MoE
-            num_local_experts=(
-                getattr(config, "num_local_experts", None)
-            ),
-            num_experts_per_tok=(
-                getattr(config, "num_experts_per_tok", None)
-            ),
+            num_local_experts=(getattr(config, "num_local_experts", None)),
+            num_experts_per_tok=(getattr(config, "num_experts_per_tok", None)),
         )
 
         # Vision config (from multimodal models)
         vision_config = getattr(config, "vision_config", None)
         if vision_config is not None:
-            vc = vision_config if not isinstance(vision_config, dict) else type("VC", (), vision_config)()
+            vc = (
+                vision_config
+                if not isinstance(vision_config, dict)
+                else type("VC", (), vision_config)()
+            )
             options.update(
                 vision_hidden_size=getattr(vc, "hidden_size", None),
                 vision_intermediate_size=getattr(vc, "intermediate_size", None),

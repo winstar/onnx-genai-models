@@ -8,6 +8,7 @@ Provides modules for vision encoding in multimodal models:
 - VisionEncoder: Stack of VisionEncoderLayers
 - VisionModel: Full vision model (embeddings + encoder + final norm)
 """
+
 from __future__ import annotations
 
 from onnxscript import nn
@@ -38,9 +39,7 @@ class PatchEmbedding(nn.Module):
             [hidden_size, num_channels, patch_size, patch_size],
             name="weight",
         )
-        self.patch_embedding_bias = nn.Parameter(
-            [hidden_size], name="bias"
-        )
+        self.patch_embedding_bias = nn.Parameter([hidden_size], name="bias")
         # Learnable position embeddings
         self.position_embedding = nn.Parameter(
             [1, self.num_patches, hidden_size],
@@ -154,7 +153,10 @@ class VisionLayerNorm(nn.Module):
 
     def forward(self, op: builder.OpBuilder, hidden_states):
         return op.LayerNormalization(
-            hidden_states, self.weight, self.bias, epsilon=self.eps,
+            hidden_states,
+            self.weight,
+            self.bias,
+            epsilon=self.eps,
             axis=-1,
         )
 
@@ -205,9 +207,7 @@ class VisionEncoder(nn.Module):
         super().__init__()
         self.layers = []
         for i in range(num_layers):
-            layer = VisionEncoderLayer(
-                hidden_size, intermediate_size, num_heads, norm_eps
-            )
+            layer = VisionEncoderLayer(hidden_size, intermediate_size, num_heads, norm_eps)
             setattr(self, f"layers.{i}", layer)
             self.layers.append(layer)
 

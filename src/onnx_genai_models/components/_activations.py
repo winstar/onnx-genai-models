@@ -84,6 +84,5 @@ def get_activation(activation_string: str):
     if activation_string in ACT2FN:
         return ACT2FN[activation_string]
     raise KeyError(
-        f"function {activation_string} not found in ACT2FN mapping "
-        f"{list(ACT2FN.keys())}"
+        f"function {activation_string} not found in ACT2FN mapping {list(ACT2FN.keys())}"
     )

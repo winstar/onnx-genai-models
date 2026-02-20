@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import onnx_ir as ir
-
 from onnxscript import nn
 from onnxscript._internal import builder
 
@@ -24,10 +23,7 @@ class TextModel(nn.Module):
         self.embed_tokens = Embedding(
             config.vocab_size, config.hidden_size, config.pad_token_id
         )
-        self.layers = [
-            DecoderLayer(config)
-            for _ in range(config.num_hidden_layers)
-        ]
+        self.layers = [DecoderLayer(config) for _ in range(config.num_hidden_layers)]
         # Register layers as numbered child modules
         for i, layer in enumerate(self.layers):
             setattr(self, f"layers.{i}", layer)
@@ -100,11 +96,7 @@ class CausalLMModel(nn.Module):
         """Preprocess the state_dict to match the model's expected keys."""
         if self.config.tie_word_embeddings:
             if "lm_head.weight" in state_dict:
-                state_dict["model.embed_tokens.weight"] = state_dict[
-                    "lm_head.weight"
-                ]
+                state_dict["model.embed_tokens.weight"] = state_dict["lm_head.weight"]
             elif "model.embed_tokens.weight" in state_dict:
-                state_dict["lm_head.weight"] = state_dict[
-                    "model.embed_tokens.weight"
-                ]
+                state_dict["lm_head.weight"] = state_dict["model.embed_tokens.weight"]
         return state_dict

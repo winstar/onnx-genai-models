@@ -3,6 +3,7 @@
 Provides a self-contained generation loop with KV cache management,
 without depending on onnxruntime-genai.
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -74,12 +75,10 @@ class OnnxGenerator:
             cur_seq_len = cur_input_ids.shape[1]
             total_seq_len = past_seq_len + cur_seq_len
 
-            attention_mask = np.ones(
-                (batch_size, total_seq_len), dtype=np.int64
-            )
-            position_ids = np.arange(
-                past_seq_len, total_seq_len, dtype=np.int64
-            )[np.newaxis, :].repeat(batch_size, axis=0)
+            attention_mask = np.ones((batch_size, total_seq_len), dtype=np.int64)
+            position_ids = np.arange(past_seq_len, total_seq_len, dtype=np.int64)[
+                np.newaxis, :
+            ].repeat(batch_size, axis=0)
 
             feeds = {
                 "input_ids": cur_input_ids,

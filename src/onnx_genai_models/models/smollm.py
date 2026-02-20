@@ -1,22 +1,17 @@
 from __future__ import annotations
 
-import copy
-
 from onnxscript import nn
 from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components import (
-    Attention,
     DecoderLayer,
     Embedding,
-    Linear,
-    MLP,
     RMSNorm,
     create_attention_bias,
     initialize_rope,
 )
-from onnx_genai_models.models.base import CausalLMModel, TextModel
+from onnx_genai_models.models.base import CausalLMModel
 
 
 class SmolLM3TextModel(nn.Module):
@@ -33,9 +28,7 @@ class SmolLM3TextModel(nn.Module):
         self.embed_tokens = Embedding(
             config.vocab_size, config.hidden_size, config.pad_token_id
         )
-        self.layers = [
-            DecoderLayer(config) for _ in range(config.num_hidden_layers)
-        ]
+        self.layers = [DecoderLayer(config) for _ in range(config.num_hidden_layers)]
         for i, layer in enumerate(self.layers):
             setattr(self, f"layers.{i}", layer)
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
@@ -67,13 +60,9 @@ class SmolLM3TextModel(nn.Module):
         present_key_values = []
         past_kvs = past_key_values or [None] * len(self.layers)
         for i, (layer, past_kv) in enumerate(zip(self.layers, past_kvs)):
-            layer_type = (
-                self.layer_types[i] if self.layer_types else "full_attention"
-            )
+            layer_type = self.layer_types[i] if self.layer_types else "full_attention"
             attn_bias = (
-                sliding_attn_bias
-                if layer_type == "sliding_attention"
-                else full_attn_bias
+                sliding_attn_bias if layer_type == "sliding_attention" else full_attn_bias
             )
 
             hidden_states, present_kv = layer(

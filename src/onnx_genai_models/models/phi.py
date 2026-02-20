@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import onnx_ir as ir
-
 import numpy as np
+import onnx_ir as ir
 
 from onnx_genai_models.models.phi3 import Phi3CausalLMModel
 
@@ -54,9 +53,7 @@ class Phi3SmallCausalLMModel(Phi3CausalLMModel):
         state_dict = super().preprocess_weights(state_dict)
         q_size = self.config.num_attention_heads * self.config.head_dim
         kv_size = self.config.num_key_value_heads * self.config.head_dim
-        num_kv_groups = (
-            self.config.num_attention_heads // self.config.num_key_value_heads
-        )
+        num_kv_groups = self.config.num_attention_heads // self.config.num_key_value_heads
         group_size = num_kv_groups + 2
 
         for key in list(state_dict.keys()):
@@ -73,19 +70,13 @@ class Phi3SmallCausalLMModel(Phi3CausalLMModel):
                     ),
                 )
                 q_weight = np.transpose(
-                    wqkv[:, :, :num_kv_groups, :].reshape(
-                        self.config.hidden_size, q_size
-                    )
+                    wqkv[:, :, :num_kv_groups, :].reshape(self.config.hidden_size, q_size)
                 )
                 k_weight = np.transpose(
-                    wqkv[:, :, [-2], :].reshape(
-                        self.config.hidden_size, kv_size
-                    )
+                    wqkv[:, :, [-2], :].reshape(self.config.hidden_size, kv_size)
                 )
                 v_weight = np.transpose(
-                    wqkv[:, :, [-1], :].reshape(
-                        self.config.hidden_size, kv_size
-                    )
+                    wqkv[:, :, [-1], :].reshape(self.config.hidden_size, kv_size)
                 )
 
                 prefix = key.replace("query_key_value.weight", "")

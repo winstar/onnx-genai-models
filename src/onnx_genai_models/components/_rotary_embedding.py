@@ -3,21 +3,16 @@ from __future__ import annotations
 import math
 
 import numpy as np
-
+import onnx_ir as ir
 from onnxscript import nn
 from onnxscript._internal import builder
-
-import onnx_ir as ir
 
 from onnx_genai_models._configs import ArchitectureConfig
 
 
 def _get_default_inv_freq(config: ArchitectureConfig) -> np.ndarray:
     dim = int(config.head_dim * config.partial_rotary_factor)
-    return 1.0 / (
-        config.rope_theta
-        ** (np.arange(0, dim, 2, dtype=np.float32) / dim)
-    )
+    return 1.0 / (config.rope_theta ** (np.arange(0, dim, 2, dtype=np.float32) / dim))
 
 
 def _get_cos_sin_cache(
@@ -80,9 +75,7 @@ def apply_rotary_pos_emb(
     else:
         # Split into rotary and pass-through parts
         # x_rot: (..., rotary_embedding_dim), x_pass: (..., head_dim - rotary_embedding_dim)
-        x_rot, x_pass = op.Split(
-            x_4d, [rotary_embedding_dim, -1], axis=-1, _outputs=2
-        )
+        x_rot, x_pass = op.Split(x_4d, [rotary_embedding_dim, -1], axis=-1, _outputs=2)
 
     cos, sin = position_embeddings
     # Unsqueeze to (batch_size, seq_length, 1, rotary_dim)
@@ -126,17 +119,13 @@ class BaseRope(nn.Module):
         )
 
     def forward(self, op: builder.OpBuilder, position_ids):
-        return get_rotary_pos_emb(
-            op, position_ids, self.cos_cache, self.sin_cache
-        )
+        return get_rotary_pos_emb(op, position_ids, self.cos_cache, self.sin_cache)
 
 
 class DefaultRope(BaseRope):
     def __init__(self, config: ArchitectureConfig):
         inv_freq = _get_default_inv_freq(config)
-        cos_cache, sin_cache = _get_cos_sin_cache(
-            config.max_position_embeddings, inv_freq
-        )
+        cos_cache, sin_cache = _get_cos_sin_cache(config.max_position_embeddings, inv_freq)
         super().__init__(cos_cache, sin_cache)
 
 
@@ -144,9 +133,7 @@ class LinearRope(BaseRope):
     def __init__(self, config: ArchitectureConfig):
         inv_freq = _get_default_inv_freq(config)
         inv_freq = inv_freq / config.rope_scaling["factor"]
-        cos_cache, sin_cache = _get_cos_sin_cache(
-            config.max_position_embeddings, inv_freq
-        )
+        cos_cache, sin_cache = _get_cos_sin_cache(config.max_position_embeddings, inv_freq)
         super().__init__(cos_cache, sin_cache)
 
 
@@ -163,22 +150,15 @@ class Llama3Rope(BaseRope):
         high_freq_wavelen = old_context_len / high_freq_factor
 
         wavelen = 2 * math.pi / inv_freq
-        inv_freq_llama = np.where(
-            wavelen > low_freq_wavelen, inv_freq / factor, inv_freq
-        )
+        inv_freq_llama = np.where(wavelen > low_freq_wavelen, inv_freq / factor, inv_freq)
         smooth_factor = (old_context_len / wavelen - low_freq_factor) / (
             high_freq_factor - low_freq_factor
         )
         smoothed_inv_freq = (
-            (1 - smooth_factor) * inv_freq_llama / factor
-            + smooth_factor * inv_freq_llama
-        )
-        is_medium_freq = ~(wavelen < high_freq_wavelen) & ~(
-            wavelen > low_freq_wavelen
-        )
-        inv_freq_llama = np.where(
-            is_medium_freq, smoothed_inv_freq, inv_freq_llama
-        )
+            1 - smooth_factor
+        ) * inv_freq_llama / factor + smooth_factor * inv_freq_llama
+        is_medium_freq = ~(wavelen < high_freq_wavelen) & ~(wavelen > low_freq_wavelen)
+        inv_freq_llama = np.where(is_medium_freq, smoothed_inv_freq, inv_freq_llama)
 
         cos_cache, sin_cache = _get_cos_sin_cache(
             config.max_position_embeddings, inv_freq_llama
@@ -194,21 +174,16 @@ class LongRope(BaseRope):
         short_factor = np.array(config.rope_scaling["short_factor"])
 
         original_max_pos = (
-            config.original_max_position_embeddings
-            or config.max_position_embeddings
+            config.original_max_position_embeddings or config.max_position_embeddings
         )
         factor = config.max_position_embeddings / original_max_pos
         if factor <= 1.0:
             attention_factor = 1.0
         else:
-            attention_factor = math.sqrt(
-                1 + math.log(factor) / math.log(original_max_pos)
-            )
+            attention_factor = math.sqrt(1 + math.log(factor) / math.log(original_max_pos))
 
         self.original_max_position_embeddings = original_max_pos
-        self.has_long_cache = (
-            original_max_pos != config.max_position_embeddings
-        )
+        self.has_long_cache = original_max_pos != config.max_position_embeddings
 
         short_cos, short_sin = _get_cos_sin_cache(
             original_max_pos, inv_freq / short_factor, attention_factor
@@ -230,16 +205,12 @@ class LongRope(BaseRope):
         if self.has_long_cache:
             max_pos = op.ReduceMax(position_ids, keepdims=False)
             use_long = op.Cast(
-                op.Greater(
-                    max_pos, self.original_max_position_embeddings - 1
-                ),
+                op.Greater(max_pos, self.original_max_position_embeddings - 1),
                 to=ir.DataType.INT64,
             )
             offset = op.Mul(use_long, self.original_max_position_embeddings)
             position_ids = op.Add(position_ids, offset)
-        return get_rotary_pos_emb(
-            op, position_ids, self.cos_cache, self.sin_cache
-        )
+        return get_rotary_pos_emb(op, position_ids, self.cos_cache, self.sin_cache)
 
 
 def initialize_rope(config: ArchitectureConfig) -> nn.Module:

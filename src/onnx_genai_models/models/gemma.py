@@ -1,18 +1,14 @@
 from __future__ import annotations
 
-import copy
-
 import numpy as np
-
 from onnxscript import nn
 from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components import (
+    MLP,
     Attention,
     Embedding,
-    Linear,
-    MLP,
     RMSNorm,
     apply_rms_norm,
     create_attention_bias,
@@ -26,9 +22,7 @@ class GemmaRMSNorm(RMSNorm):
 
     def forward(self, op: builder.OpBuilder, hidden_states):
         weight_plus_one = op.Add(self.weight, 1.0)
-        return apply_rms_norm(
-            op, hidden_states, weight_plus_one, self.eps_param
-        )
+        return apply_rms_norm(op, hidden_states, weight_plus_one, self.eps_param)
 
 
 class GemmaScaledWordEmbedding(Embedding):
@@ -56,9 +50,7 @@ class GemmaDecoderLayer(nn.Module):
         super().__init__()
         self.self_attn = Attention(config, rms_norm_class=GemmaRMSNorm)
         self.mlp = MLP(config)
-        self.input_layernorm = GemmaRMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
+        self.input_layernorm = GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.post_attention_layernorm = GemmaRMSNorm(
             config.hidden_size, eps=config.rms_norm_eps
         )
@@ -103,15 +95,10 @@ class GemmaTextModel(nn.Module):
             config.pad_token_id,
             embed_scale=embed_scale,
         )
-        self.layers = [
-            GemmaDecoderLayer(config)
-            for _ in range(config.num_hidden_layers)
-        ]
+        self.layers = [GemmaDecoderLayer(config) for _ in range(config.num_hidden_layers)]
         for i, layer in enumerate(self.layers):
             setattr(self, f"layers.{i}", layer)
-        self.norm = GemmaRMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
+        self.norm = GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
 
     def forward(
@@ -159,9 +146,7 @@ class Gemma2DecoderLayer(nn.Module):
         super().__init__()
         self.self_attn = Attention(config, rms_norm_class=GemmaRMSNorm)
         self.mlp = MLP(config)
-        self.input_layernorm = GemmaRMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
+        self.input_layernorm = GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.post_attention_layernorm = GemmaRMSNorm(
             config.hidden_size, eps=config.rms_norm_eps
         )
@@ -214,16 +199,11 @@ class Gemma2TextModel(nn.Module):
             config.pad_token_id,
             embed_scale=embed_scale,
         )
-        self.layers = [
-            Gemma2DecoderLayer(config)
-            for _ in range(config.num_hidden_layers)
-        ]
+        self.layers = [Gemma2DecoderLayer(config) for _ in range(config.num_hidden_layers)]
         for i, layer in enumerate(self.layers):
             setattr(self, f"layers.{i}", layer)
         self.sliding_window = config.sliding_window
-        self.norm = GemmaRMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
+        self.norm = GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
 
     def _is_local(self, layer_id: int) -> bool:
@@ -254,9 +234,7 @@ class Gemma2TextModel(nn.Module):
         present_key_values = []
         past_kvs = past_key_values or [None] * len(self.layers)
         for i, (layer, past_kv) in enumerate(zip(self.layers, past_kvs)):
-            attn_bias = (
-                sliding_attn_bias if self._is_local(i) else full_attn_bias
-            )
+            attn_bias = sliding_attn_bias if self._is_local(i) else full_attn_bias
             hidden_states, present_kv = layer(
                 op,
                 hidden_states=hidden_states,

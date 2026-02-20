@@ -46,7 +46,7 @@ from onnxscript import nn
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._model_package import ModelPackage
-from onnx_genai_models.tasks import CausalLMTask, ModelTask, get_task
+from onnx_genai_models.tasks import ModelTask, get_task
 
 logger = logging.getLogger(__name__)
 
@@ -132,8 +132,8 @@ def _create_default_registry() -> ModelRegistry:
         Phi3VCausalLMModel,
         Phi4MMCausalLMModel,
         PhiCausalLMModel,
-        Qwen25VLCausalLMModel,
         Qwen3CausalLMModel,
+        Qwen25VLCausalLMModel,
         QwenCausalLMModel,
         SmolLM3CausalLMModel,
     )
@@ -191,9 +191,7 @@ def apply_weights(model: ir.Model, state_dict: dict[str, ir.TensorProtocol]) -> 
     """
     for name, tensor in state_dict.items():
         if name not in model.graph.initializers:
-            logger.warning(
-                "Weight '%s' not found in the model. Skipped applying.", name
-            )
+            logger.warning("Weight '%s' not found in the model. Skipped applying.", name)
             continue
 
         onnx_dtype = model.graph.initializers[name].dtype
@@ -305,9 +303,7 @@ def build(
         module_class = registry.get(hf_config.model_type)
 
     model_module = module_class(config)
-    onnx_model = build_from_module(
-        model_module, config, task, opset_version=opset_version
-    )
+    onnx_model = build_from_module(model_module, config, task, opset_version=opset_version)
     onnx_model.graph.name = model_id
 
     if load_weights:
@@ -387,9 +383,7 @@ def build_package(
         module_class = registry.get(hf_config.model_type)
 
     model_module = module_class(config)
-    pkg = build_package_from_module(
-        model_module, config, task, opset_version=opset_version
-    )
+    pkg = build_package_from_module(model_module, config, task, opset_version=opset_version)
 
     # Set graph names
     for name, model in pkg.items():

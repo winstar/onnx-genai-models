@@ -145,9 +145,7 @@ class ModelPackage:
             return
 
         # Route by prefix
-        routed: dict[str, dict[str, ir.TensorProtocol]] = {
-            name: {} for name in self._models
-        }
+        routed: dict[str, dict[str, ir.TensorProtocol]] = {name: {} for name in self._models}
         unmatched: dict[str, ir.TensorProtocol] = {}
 
         for weight_name, tensor in state_dict.items():
@@ -171,9 +169,7 @@ class ModelPackage:
                 _apply_weights_to_model(model, unmatched)
 
 
-def _apply_weights_to_model(
-    model: ir.Model, state_dict: dict[str, ir.TensorProtocol]
-) -> None:
+def _apply_weights_to_model(model: ir.Model, state_dict: dict[str, ir.TensorProtocol]) -> None:
     """Apply weights to a single model (internal helper)."""
     for name, tensor in state_dict.items():
         if name not in model.graph.initializers:

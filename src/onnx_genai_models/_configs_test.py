@@ -1,4 +1,5 @@
 """Tests for ArchitectureConfig."""
+
 from __future__ import annotations
 
 import dataclasses
@@ -59,13 +60,32 @@ class TestArchitectureConfig:
 
     def test_supported_architectures_includes_all_ort_models(self):
         expected = {
-            "chatglm", "ernie4_5", "gemma", "gemma2", "gemma3",
-            "gemma3_text", "gptoss", "granite", "internlm2", "llama",
-            "mistral", "nemotron", "olmo", "phi", "phi3", "phi3small",
-            "phi3v", "phi4mm", "phimoe", "qwen", "qwen2", "qwen3",
-            "qwen2_5_vl", "smollm3",
+            "chatglm",
+            "ernie4_5",
+            "gemma",
+            "gemma2",
+            "gemma3",
+            "gemma3_text",
+            "gptoss",
+            "granite",
+            "internlm2",
+            "llama",
+            "mistral",
+            "nemotron",
+            "olmo",
+            "phi",
+            "phi3",
+            "phi3small",
+            "phi3v",
+            "phi4mm",
+            "phimoe",
+            "qwen",
+            "qwen2",
+            "qwen3",
+            "qwen2_5_vl",
+            "smollm3",
         }
-        assert SUPPORTED_ARCHITECTURES == expected
+        assert expected == SUPPORTED_ARCHITECTURES
 
     def test_from_transformers_unsupported_raises(self):
         class FakeConfig:

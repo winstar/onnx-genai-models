@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import onnx_ir as ir
-
 from onnxscript import nn
 from onnxscript._internal import builder
 
@@ -13,14 +12,10 @@ class RMSNorm(nn.Module):
         super().__init__()
         self.weight = nn.Parameter([hidden_size])
         self.variance_epsilon = eps
-        self.eps_param = nn.Parameter(
-            [], name="eps", data=ir.tensor(eps)
-        )
+        self.eps_param = nn.Parameter([], name="eps", data=ir.tensor(eps))
 
     def forward(self, op: builder.OpBuilder, hidden_states):
-        return apply_rms_norm(
-            op, hidden_states, self.weight, self.eps_param
-        )
+        return apply_rms_norm(op, hidden_states, self.weight, self.eps_param)
 
 
 def apply_rms_norm(op: builder.OpBuilder, x, weight, eps):
