@@ -130,7 +130,10 @@ class ArchitectureConfig:
             attn_qk_norm=(config.model_type in ("gemma3_text", "qwen3")),
             mlp_bias=(getattr(config, "use_mlp_bias", False)),
             rope_type=rope_scaling.get("rope_type", rope_scaling.get("type", "default")),
-            rope_theta=(getattr(config, "rope_theta", 10_000.0)),
+            rope_theta=(
+                getattr(config, "rope_theta", None)
+                or rope_scaling.get("rope_theta", 10_000.0)
+            ),
             rope_scaling=(rope_scaling or None),
             partial_rotary_factor=(getattr(config, "partial_rotary_factor", 1.0)),
             rope_local_base_freq=(getattr(config, "rope_local_base_freq", None)),

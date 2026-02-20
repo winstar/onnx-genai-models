@@ -60,11 +60,18 @@ class OnnxModelSession:
             Dict mapping output names to numpy arrays.
         """
         # Filter to only inputs the model expects and convert to OrtValues
-        ort_feeds = {
-            k: ort_easy.ort_value(v)
-            for k, v in feeds.items()
-            if k in self._input_names
-        }
+        ort_feeds = {}
+        for k, v in feeds.items():
+            if k not in self._input_names:
+                continue
+            arr = np.ascontiguousarray(v)
+            try:
+                ort_feeds[k] = ort_easy.ort_value(arr)
+            except RuntimeError:
+                # Fall back for zero-size dims where DLPack fails
+                import onnxruntime as ort
+
+                ort_feeds[k] = ort.OrtValue.ortvalue_from_numpy(arr)
         raw_outputs = self._session(**ort_feeds)
         return dict(zip(self._output_names, (o.numpy() for o in raw_outputs)))
 

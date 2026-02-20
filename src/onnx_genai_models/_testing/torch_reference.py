@@ -88,9 +88,9 @@ def torch_forward(
 
     present_kv = []
     cache = outputs.past_key_values
-    for layer_idx in range(len(cache)):
-        k = cache.key_cache[layer_idx].cpu().numpy()
-        v = cache.value_cache[layer_idx].cpu().numpy()
+    for layer_idx in range(len(cache.layers)):
+        k = cache.layers[layer_idx].keys.cpu().numpy()
+        v = cache.layers[layer_idx].values.cpu().numpy()
         present_kv.append((k, v))
 
     return logits, present_kv

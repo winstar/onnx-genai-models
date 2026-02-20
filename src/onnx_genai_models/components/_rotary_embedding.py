@@ -87,7 +87,7 @@ def apply_rotary_pos_emb(
     if half_dim is not None:
         x1, x2 = op.Split(x_rot, [half_dim, half_dim], axis=-1, _outputs=2)
     else:
-        x1, x2 = op.Split(x_rot, 2, axis=-1, _outputs=2)
+        x1, x2 = op.Split(x_rot, axis=-1, num_outputs=2, _outputs=2)
 
     # Apply rotation: [cos*x1 - sin*x2, sin*x1 + cos*x2]
     real = op.Sub(op.Mul(cos, x1), op.Mul(sin, x2))
