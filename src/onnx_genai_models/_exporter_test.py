@@ -76,7 +76,7 @@ class TestApplyWeights:
         assert len(init_names) > 0
         name = init_names[0]
         shape = list(model.graph.initializers[name].shape)
-        weight = np.ones(shape, dtype=np.float32)
+        weight = ir.tensor(np.ones(shape, dtype=np.float32))
 
         apply_weights(model, {name: weight})
         assert model.graph.initializers[name].const_value is not None
@@ -87,7 +87,7 @@ class TestApplyWeights:
         model = build_from_module(module, config)
 
         with caplog.at_level(logging.WARNING):
-            apply_weights(model, {"nonexistent.weight": np.zeros(1, dtype=np.float32)})
+            apply_weights(model, {"nonexistent.weight": ir.tensor(np.zeros(1, dtype=np.float32))})
         assert "not found in the model" in caplog.text
 
 

@@ -24,11 +24,11 @@ class OLMoCausalLMModel(CausalLMModel):
             if name not in state_dict:
                 if "layernorm" in name or "norm" in name:
                     if "weight" in name:
-                        state_dict[name] = np.ones(
-                            list(param.shape), dtype=np.float32
+                        state_dict[name] = ir.tensor(
+                            np.ones(list(param.shape), dtype=np.float32)
                         )
                     elif "bias" in name:
-                        state_dict[name] = np.zeros(
-                            list(param.shape), dtype=np.float32
+                        state_dict[name] = ir.tensor(
+                            np.zeros(list(param.shape), dtype=np.float32)
                         )
         return state_dict

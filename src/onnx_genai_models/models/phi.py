@@ -62,8 +62,7 @@ class Phi3SmallCausalLMModel(Phi3CausalLMModel):
         for key in list(state_dict.keys()):
             # Handle combined query_key_value projection
             if "query_key_value.weight" in key:
-                weight = state_dict.pop(key)
-                # Transpose and reshape
+                weight = state_dict.pop(key).numpy()
                 wqkv = np.reshape(
                     np.transpose(weight),
                     (
@@ -90,12 +89,12 @@ class Phi3SmallCausalLMModel(Phi3CausalLMModel):
                 )
 
                 prefix = key.replace("query_key_value.weight", "")
-                state_dict[f"{prefix}q_proj.weight"] = q_weight
-                state_dict[f"{prefix}k_proj.weight"] = k_weight
-                state_dict[f"{prefix}v_proj.weight"] = v_weight
+                state_dict[f"{prefix}q_proj.weight"] = ir.tensor(q_weight)
+                state_dict[f"{prefix}k_proj.weight"] = ir.tensor(k_weight)
+                state_dict[f"{prefix}v_proj.weight"] = ir.tensor(v_weight)
 
             elif "query_key_value.bias" in key:
-                bias = state_dict.pop(key)
+                bias = state_dict.pop(key).numpy()
                 bias_grouped = np.reshape(
                     bias,
                     (
@@ -109,8 +108,8 @@ class Phi3SmallCausalLMModel(Phi3CausalLMModel):
                 v_bias = bias_grouped[:, [-1], :].reshape(kv_size)
 
                 prefix = key.replace("query_key_value.bias", "")
-                state_dict[f"{prefix}q_proj.bias"] = q_bias
-                state_dict[f"{prefix}k_proj.bias"] = k_bias
-                state_dict[f"{prefix}v_proj.bias"] = v_bias
+                state_dict[f"{prefix}q_proj.bias"] = ir.tensor(q_bias)
+                state_dict[f"{prefix}k_proj.bias"] = ir.tensor(k_bias)
+                state_dict[f"{prefix}v_proj.bias"] = ir.tensor(v_bias)
 
         return state_dict

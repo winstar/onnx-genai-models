@@ -430,7 +430,8 @@ def _download_weights(model_id: str) -> dict[str, ir.TensorProtocol]:
 
     state_dict: dict[str, ir.TensorProtocol] = {}
     for path in tqdm.tqdm(paths, desc="Loading weights"):
-        state_dict.update(safetensors.torch.load_file(path))
+        for name, tensor in safetensors.torch.load_file(path).items():
+            state_dict[name] = ir.tensor(tensor)
     return state_dict
 
 
