@@ -9,7 +9,8 @@ from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models._testing import make_config
 from onnx_genai_models._exporter import build_from_module, build_package_from_module
 from onnx_genai_models.models.base import CausalLMModel
-from onnx_genai_models.tasks import CausalLMTask
+from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
+from onnx_genai_models.tasks import CausalLMTask, VisionLanguageTask
 
 
 def _make_simple_model(name: str = "test") -> ir.Model:
@@ -213,9 +214,6 @@ class TestMultiModalPackageIntegration:
         )
 
     def test_build_multimodal_package(self):
-        from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
-        from onnx_genai_models.tasks import VisionLanguageTask
-
         config = self._make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
@@ -225,9 +223,6 @@ class TestMultiModalPackageIntegration:
         assert pkg["model"].graph.num_nodes() > 0
 
     def test_multimodal_package_save_load(self, tmp_path):
-        from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
-        from onnx_genai_models.tasks import VisionLanguageTask
-
         config = self._make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
@@ -239,9 +234,6 @@ class TestMultiModalPackageIntegration:
         assert loaded["model"].graph.num_nodes() == pkg["model"].graph.num_nodes()
 
     def test_multimodal_model_has_vision_params(self):
-        from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
-        from onnx_genai_models.tasks import VisionLanguageTask
-
         config = self._make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()

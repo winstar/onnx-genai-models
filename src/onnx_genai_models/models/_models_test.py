@@ -1,12 +1,13 @@
 """Tests for model building — end-to-end graph construction for all architectures."""
 from __future__ import annotations
 
+import numpy as np
 import onnx_ir as ir
 import pytest
 
 from onnx_genai_models._testing import make_config
-from onnx_genai_models._exporter import MODEL_MAP, apply_weights, build_from_module, registry
-from onnx_genai_models.tasks import CausalLMTask
+from onnx_genai_models._exporter import MODEL_MAP, ModelRegistry, apply_weights, build_from_module, registry
+from onnx_genai_models.tasks import CausalLMTask, VisionLanguageTask
 from onnx_genai_models.models.base import CausalLMModel, TextModel
 
 
@@ -35,7 +36,6 @@ class TestCausalLMModel:
     def test_preprocess_weights_tied_embeddings(self):
         config = make_config(tie_word_embeddings=True)
         model = CausalLMModel(config)
-        import numpy as np
 
         weight = np.zeros((100, 64), dtype=np.float32)
         sd = {"lm_head.weight": weight}
@@ -229,8 +229,6 @@ def test_build_moe_model_architecture(arch):
 
 def test_build_gemma3_multimodal_model():
     """Test Gemma3 multimodal model with vision+text."""
-    from onnx_genai_models.tasks import VisionLanguageTask
-
     config = make_config(
         sliding_window=8,
         layer_types=["full_attention", "sliding_attention"],
@@ -270,16 +268,12 @@ class TestModelRegistry:
             assert callable(cls), f"registry['{name}'] is not callable"
 
     def test_register_custom_architecture(self):
-        from onnx_genai_models._exporter import ModelRegistry
-
         reg = ModelRegistry()
         reg.register("test_arch", CausalLMModel)
         assert "test_arch" in reg
         assert reg.get("test_arch") is CausalLMModel
 
     def test_get_unknown_raises(self):
-        from onnx_genai_models._exporter import ModelRegistry
-
         reg = ModelRegistry()
         with pytest.raises(KeyError, match="not registered"):
             reg.get("nonexistent")

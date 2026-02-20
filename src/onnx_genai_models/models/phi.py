@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import numpy as np
+
 from onnx_genai_models.models.phi3 import Phi3CausalLMModel
 
 
@@ -58,8 +60,6 @@ class Phi3SmallCausalLMModel(Phi3CausalLMModel):
         for key in list(state_dict.keys()):
             # Handle combined query_key_value projection
             if "query_key_value.weight" in key:
-                import numpy as np
-
                 weight = state_dict.pop(key)
                 # Transpose and reshape
                 wqkv = np.reshape(
@@ -93,8 +93,6 @@ class Phi3SmallCausalLMModel(Phi3CausalLMModel):
                 state_dict[f"{prefix}v_proj.weight"] = v_weight
 
             elif "query_key_value.bias" in key:
-                import numpy as np
-
                 bias = state_dict.pop(key)
                 bias_grouped = np.reshape(
                     bias,

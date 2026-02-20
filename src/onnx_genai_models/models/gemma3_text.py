@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 
+import numpy as np
 import onnx_ir as ir
 
 from onnxscript import nn
@@ -105,7 +106,6 @@ class Gemma3TextModel(nn.Module):
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
-        import numpy as np
 
         embed_scale = float(
             np.float16(config.hidden_size**0.5)

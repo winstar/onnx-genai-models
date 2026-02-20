@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import onnx_ir as ir
+import pytest
 
 from onnx_genai_models._testing import (
     create_test_builder,
@@ -155,6 +156,5 @@ class TestVisionModel:
 
     def test_requires_vision_config(self):
         config = make_config()  # No vision config
-        import pytest
         with pytest.raises(AssertionError):
             VisionModel(config)

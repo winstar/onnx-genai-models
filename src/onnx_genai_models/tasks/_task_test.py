@@ -5,7 +5,10 @@ import onnx_ir as ir
 import pytest
 from onnxscript import nn
 
+from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models._testing import make_config
+from onnx_genai_models.models.base import CausalLMModel
+from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
 from onnx_genai_models.tasks import (
     CausalLMTask,
     ModelTask,
@@ -13,7 +16,6 @@ from onnx_genai_models.tasks import (
     VisionLanguageTask,
     get_task,
 )
-from onnx_genai_models.models.base import CausalLMModel
 
 
 class TestGetTask:
@@ -141,8 +143,6 @@ class TestVisionLanguageTask:
         assert isinstance(task, VisionLanguageTask)
 
     def test_build_graph_returns_model(self):
-        from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
-
         config = _make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
@@ -150,8 +150,6 @@ class TestVisionLanguageTask:
         assert isinstance(model, ir.Model)
 
     def test_build_graph_has_pixel_values_input(self):
-        from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
-
         config = _make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
@@ -163,8 +161,6 @@ class TestVisionLanguageTask:
         assert "position_ids" in input_names
 
     def test_build_graph_has_kv_cache_inputs(self):
-        from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
-
         config = _make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
@@ -174,8 +170,6 @@ class TestVisionLanguageTask:
         assert "past_key_values.0.value" in input_names
 
     def test_build_graph_outputs(self):
-        from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
-
         config = _make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
@@ -185,9 +179,6 @@ class TestVisionLanguageTask:
         assert "present.0.key" in output_names
 
     def test_build_package_returns_package(self):
-        from onnx_genai_models._model_package import ModelPackage
-        from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
-
         config = _make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
@@ -196,8 +187,6 @@ class TestVisionLanguageTask:
         assert "model" in pkg
 
     def test_build_graph_producer_info(self):
-        from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
-
         config = _make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()

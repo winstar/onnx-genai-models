@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import numpy as np
+
 from onnx_genai_models.models.base import CausalLMModel
 
 
@@ -13,8 +15,6 @@ class OLMoCausalLMModel(CausalLMModel):
     def preprocess_weights(
         self, state_dict: dict[str, object]
     ) -> dict[str, object]:
-        import numpy as np
-
         state_dict = super().preprocess_weights(state_dict)
 
         # Initialize missing layernorm weights to ones and biases to zeros

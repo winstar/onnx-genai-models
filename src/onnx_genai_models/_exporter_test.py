@@ -1,6 +1,9 @@
 """Tests for the build API (build, build_from_module, registry)."""
 from __future__ import annotations
 
+import logging
+
+import numpy as np
 import onnx_ir as ir
 import pytest
 
@@ -64,8 +67,6 @@ class TestBuildFromModule:
 
 class TestApplyWeights:
     def test_apply_weights(self):
-        import numpy as np
-
         config = make_config()
         module = CausalLMModel(config)
         model = build_from_module(module, config)
@@ -81,8 +82,6 @@ class TestApplyWeights:
         assert model.graph.initializers[name].const_value is not None
 
     def test_apply_weights_unknown_key_warns(self, caplog):
-        import logging
-
         config = make_config()
         module = CausalLMModel(config)
         model = build_from_module(module, config)

@@ -76,6 +76,10 @@ Within the `components/` package itself, private cross-imports
 - Use [ruff](https://docs.astral.sh/ruff/) for linting and formatting.
 - Prefer type annotations for function signatures.
 - Only comment code that needs clarification; avoid obvious comments.
+- **Move all imports to the top of the module.** Inline/local imports are only
+  acceptable for: (a) avoiding circular dependencies, (b) optional dependencies
+  that may not be installed (e.g. `transformers`, `safetensors`), or
+  (c) docstring examples.
 
 ### Model architecture modules
 

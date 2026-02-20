@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import numpy as np
+
 from onnx_genai_models.models.base import CausalLMModel
 
 
@@ -50,8 +52,6 @@ class InternLM2CausalLMModel(CausalLMModel):
 
             # Handle combined wqkv projection
             if "self_attn.wqkv.weight" in key:
-                import numpy as np
-
                 weight = state_dict.pop(key)
                 wqkv_grouped = np.reshape(
                     weight,
@@ -78,8 +78,6 @@ class InternLM2CausalLMModel(CausalLMModel):
                 state_dict[f"{prefix}v_proj.weight"] = v_weight
 
             elif "self_attn.wqkv.bias" in key:
-                import numpy as np
-
                 bias = state_dict.pop(key)
                 bias_grouped = np.reshape(
                     bias,

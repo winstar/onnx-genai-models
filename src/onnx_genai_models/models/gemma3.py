@@ -15,6 +15,7 @@ from onnx_genai_models.components import (
     Linear,
     MultiModalProjector,
     VisionModel,
+    create_attention_bias,
 )
 from onnx_genai_models.models.gemma3_text import Gemma3CausalLMModel, Gemma3TextModel
 
@@ -73,8 +74,6 @@ class Gemma3MultiModalModel(nn.Module):
             "full_attention": self.language_model.model.rotary_emb(op, position_ids),
             "sliding_attention": self.language_model.model.rotary_emb_local(op, position_ids),
         }
-
-        from onnx_genai_models.components import create_attention_bias
 
         attention_bias_dict = {
             "full_attention": create_attention_bias(

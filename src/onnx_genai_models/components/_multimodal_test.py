@@ -1,6 +1,8 @@
 """Tests for multimodal components."""
 from __future__ import annotations
 
+import onnx_ir as ir
+
 from onnx_genai_models._testing import (
     create_test_builder,
     create_test_input,
@@ -40,7 +42,6 @@ class TestInputMixer:
     def test_forward(self):
         mixer = InputMixer(image_token_id=999)
         b, op, graph = create_test_builder()
-        import onnx_ir as ir
         text_emb = create_test_input(b, "text_emb", [1, 10, 64])
         vision_emb = create_test_input(b, "vision_emb", [1, 4, 64])
         input_ids = create_test_input(
