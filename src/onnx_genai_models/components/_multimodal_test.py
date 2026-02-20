@@ -8,26 +8,79 @@ from onnx_genai_models._testing import (
     create_test_builder,
     create_test_input,
 )
-from onnx_genai_models.components._multimodal import InputMixer, MultiModalProjector
+from onnx_genai_models.components._multimodal import (
+    Gemma3MultiModalProjector,
+    InputMixer,
+    LinearMultiModalProjector,
+    MLPMultiModalProjector,
+)
 
 
-class TestMultiModalProjector:
+class TestGemma3MultiModalProjector:
     def test_has_norm_and_projection(self):
-        proj = MultiModalProjector(vision_hidden_size=64, text_hidden_size=128)
+        proj = Gemma3MultiModalProjector(
+            vision_hidden_size=64, text_hidden_size=128,
+            patches_per_image=4, tokens_per_image=4,
+        )
         param_names = [n for n, _ in proj.named_parameters()]
         assert any("norm" in n for n in param_names)
         assert any("projection" in n for n in param_names)
 
     def test_forward(self):
-        proj = MultiModalProjector(vision_hidden_size=64, text_hidden_size=128, pool_kernel=2)
+        proj = Gemma3MultiModalProjector(
+            vision_hidden_size=64, text_hidden_size=128,
+            patches_per_image=4, tokens_per_image=4,
+        )
         b, op, graph = create_test_builder()
         features = create_test_input(b, "features", [1, 16, 64])
         result = proj(op, features)
         b._adapt_outputs([result])
         assert graph.num_nodes() > 0
 
-    def test_forward_no_pooling(self):
-        proj = MultiModalProjector(vision_hidden_size=64, text_hidden_size=128, pool_kernel=1)
+    def test_forward_with_pooling(self):
+        proj = Gemma3MultiModalProjector(
+            vision_hidden_size=64, text_hidden_size=128,
+            patches_per_image=8, tokens_per_image=4,
+        )
+        b, op, graph = create_test_builder()
+        features = create_test_input(b, "features", [1, 64, 64])
+        result = proj(op, features)
+        b._adapt_outputs([result])
+        assert graph.num_nodes() > 0
+
+
+class TestMLPMultiModalProjector:
+    def test_has_two_linear_layers(self):
+        proj = MLPMultiModalProjector(
+            vision_hidden_size=64, text_hidden_size=128,
+        )
+        param_names = [n for n, _ in proj.named_parameters()]
+        assert any("linear_1" in n for n in param_names)
+        assert any("linear_2" in n for n in param_names)
+
+    def test_forward(self):
+        proj = MLPMultiModalProjector(
+            vision_hidden_size=64, text_hidden_size=128,
+        )
+        b, op, graph = create_test_builder()
+        features = create_test_input(b, "features", [1, 16, 64])
+        result = proj(op, features)
+        b._adapt_outputs([result])
+        assert graph.num_nodes() > 0
+
+
+class TestLinearMultiModalProjector:
+    def test_has_linear_layer(self):
+        proj = LinearMultiModalProjector(
+            vision_hidden_size=64, text_hidden_size=128,
+        )
+        param_names = [n for n, _ in proj.named_parameters()]
+        assert any("linear" in n for n in param_names)
+
+    def test_forward(self):
+        proj = LinearMultiModalProjector(
+            vision_hidden_size=64, text_hidden_size=128,
+        )
         b, op, graph = create_test_builder()
         features = create_test_input(b, "features", [1, 16, 64])
         result = proj(op, features)

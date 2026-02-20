@@ -13,12 +13,12 @@ from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components import (
+    Gemma3MultiModalProjector,
     InputMixer,
-    MultiModalProjector,
     VisionModel,
     create_attention_bias,
 )
-from onnx_genai_models.models.gemma3_text import Gemma3CausalLMModel
+from onnx_genai_models.models.gemma3_text import Gemma3CausalLMModel, Gemma3RMSNorm
 
 
 class Gemma3MultiModalModel(nn.Module):
@@ -38,11 +38,16 @@ class Gemma3MultiModalModel(nn.Module):
         super().__init__()
         self.config = config
         self.vision_tower = VisionModel(config)
-        self.multi_modal_projector = MultiModalProjector(
+        patches_per_image = config.vision_image_size // config.vision_patch_size
+        self.multi_modal_projector = Gemma3MultiModalProjector(
             vision_hidden_size=config.vision_hidden_size,
             text_hidden_size=config.hidden_size,
-            pool_kernel=2,
-            eps=config.rms_norm_eps,
+            patches_per_image=patches_per_image,
+            tokens_per_image=config.mm_tokens_per_image or patches_per_image**2,
+            norm=Gemma3RMSNorm(
+                config.vision_hidden_size,
+                eps=getattr(config, "vision_norm_eps", config.rms_norm_eps),
+            ),
         )
         self.language_model = Gemma3CausalLMModel(config)
         self.input_mixer = InputMixer(
@@ -112,4 +117,33 @@ class Gemma3MultiModalModel(nn.Module):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        return state_dict
+        """Rename HuggingFace weight keys to match our model's naming.
+
+        Mappings:
+        - ``language_model.model.X`` → ``X``
+        - ``vision_tower.vision_model.X`` → ``vision_tower.X``
+        - ``multi_modal_projector.mm_input_projection_weight`` →
+          ``multi_modal_projector.weight``
+        - ``multi_modal_projector.mm_soft_emb_norm.X`` →
+          ``multi_modal_projector.norm.X``
+        """
+        renamed: dict[str, torch.Tensor] = {}
+        for key, value in state_dict.items():
+            new_key = key
+            if new_key.startswith("language_model.model."):
+                new_key = new_key[len("language_model.model."):]
+            elif new_key.startswith("vision_tower.vision_model."):
+                new_key = "vision_tower." + new_key[len("vision_tower.vision_model."):]
+            if new_key == "multi_modal_projector.mm_input_projection_weight":
+                new_key = "multi_modal_projector.weight"
+            elif new_key.startswith("multi_modal_projector.mm_soft_emb_norm."):
+                new_key = new_key.replace(
+                    "multi_modal_projector.mm_soft_emb_norm.",
+                    "multi_modal_projector.norm.",
+                )
+            renamed[new_key] = value
+        # Handle weight tying
+        if self.config.tie_word_embeddings:
+            if "lm_head.weight" not in renamed and "embed_tokens.weight" in renamed:
+                renamed["lm_head.weight"] = renamed["embed_tokens.weight"]
+        return renamed

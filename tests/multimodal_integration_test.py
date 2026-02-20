@@ -110,9 +110,12 @@ class TestMultimodalForwardNumerical:
         tokens = tokenizer(prompt, return_tensors="np")
         input_ids = tokens["input_ids"].astype(np.int64)
 
-        # Insert image token at position 1 (after BOS)
+        # Insert image tokens at position 1 (after BOS).
+        # The vision encoder produces mm_tokens_per_image features, so the
+        # input must contain exactly that many image_token_id tokens.
+        mm_tokens = getattr(config, "mm_tokens_per_image", None) or 1
         if image_token_id is not None:
-            img_tokens = np.full((1, 1), image_token_id, dtype=np.int64)
+            img_tokens = np.full((1, mm_tokens), image_token_id, dtype=np.int64)
             input_ids = np.concatenate(
                 [input_ids[:, :1], img_tokens, input_ids[:, 1:]], axis=1
             )
@@ -161,8 +164,9 @@ class TestMultimodalForwardNumerical:
         input_ids = tokens["input_ids"].astype(np.int64)
 
         image_token_id = config.image_token_id
+        mm_tokens = getattr(config, "mm_tokens_per_image", None) or 1
         if image_token_id is not None:
-            img_tokens = np.full((1, 1), image_token_id, dtype=np.int64)
+            img_tokens = np.full((1, mm_tokens), image_token_id, dtype=np.int64)
             input_ids = np.concatenate(
                 [input_ids[:, :1], img_tokens, input_ids[:, 1:]], axis=1
             )

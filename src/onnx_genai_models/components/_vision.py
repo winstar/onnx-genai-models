@@ -37,13 +37,15 @@ class PatchEmbedding(nn.Module):
         # Conv2d weight: [out_channels, in_channels, kH, kW]
         self.patch_embedding = nn.Parameter(
             [hidden_size, num_channels, patch_size, patch_size],
-            name="weight",
+            name="patch_embedding.weight",
         )
-        self.patch_embedding_bias = nn.Parameter([hidden_size], name="bias")
+        self.patch_embedding_bias = nn.Parameter(
+            [hidden_size], name="patch_embedding.bias"
+        )
         # Learnable position embeddings
         self.position_embedding = nn.Parameter(
             [1, self.num_patches, hidden_size],
-            name="weight",
+            name="position_embedding.weight",
         )
 
     def forward(self, op: builder.OpBuilder, pixel_values):

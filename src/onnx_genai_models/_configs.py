@@ -34,6 +34,42 @@ SUPPORTED_ARCHITECTURES = {
 DEFAULT_INT = -42
 
 
+def _nested_rope_theta(rope_scaling: dict, key: str) -> float | None:
+    """Extract rope_theta from a nested rope_scaling dict (e.g. Gemma3)."""
+    sub = rope_scaling.get(key)
+    if isinstance(sub, dict):
+        return sub.get("rope_theta")
+    return None
+
+
+def _nested_rope_type(rope_scaling: dict, key: str) -> str | None:
+    """Extract rope_type from a nested rope_scaling dict (e.g. Gemma3)."""
+    sub = rope_scaling.get(key)
+    if isinstance(sub, dict):
+        return sub.get("rope_type")
+    return None
+
+
+def _normalize_rope_scaling(rope_scaling: dict) -> dict:
+    """Flatten nested rope_scaling dicts (e.g. Gemma3).
+
+    Gemma3 stores per-attention-type configs::
+
+        {"full_attention": {"rope_type": "linear", "factor": 8.0, ...},
+         "sliding_attention": {"rope_type": "default", ...}}
+
+    This normalizes to the ``full_attention`` sub-dict so downstream
+    code (e.g. ``LinearRope``) can find ``rope_scaling["factor"]``.
+    """
+    if not rope_scaling:
+        return rope_scaling
+    if "full_attention" in rope_scaling and isinstance(
+        rope_scaling["full_attention"], dict
+    ):
+        return rope_scaling["full_attention"]
+    return rope_scaling
+
+
 @dataclasses.dataclass
 class ArchitectureConfig:
     """Configuration for model architecture."""
@@ -129,14 +165,24 @@ class ArchitectureConfig:
             attn_o_bias=(getattr(config, "attention_bias", False)),
             attn_qk_norm=(config.model_type in ("gemma3_text", "qwen3")),
             mlp_bias=(getattr(config, "use_mlp_bias", False)),
-            rope_type=rope_scaling.get("rope_type", rope_scaling.get("type", "default")),
+            rope_type=(
+                rope_scaling.get("rope_type", None)
+                or rope_scaling.get("type", None)
+                or _nested_rope_type(rope_scaling, "full_attention")
+                or "default"
+            ),
             rope_theta=(
                 getattr(config, "rope_theta", None)
-                or rope_scaling.get("rope_theta", 10_000.0)
+                or rope_scaling.get("rope_theta", None)
+                or _nested_rope_theta(rope_scaling, "full_attention")
+                or 10_000.0
             ),
-            rope_scaling=(rope_scaling or None),
+            rope_scaling=(_normalize_rope_scaling(rope_scaling) or None),
             partial_rotary_factor=(getattr(config, "partial_rotary_factor", 1.0)),
-            rope_local_base_freq=(getattr(config, "rope_local_base_freq", None)),
+            rope_local_base_freq=(
+                getattr(config, "rope_local_base_freq", None)
+                or _nested_rope_theta(rope_scaling, "sliding_attention")
+            ),
             original_max_position_embeddings=(
                 getattr(
                     config,
