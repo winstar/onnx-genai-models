@@ -185,6 +185,10 @@ MODEL_MAP = registry._map
 def apply_weights(model: ir.Model, state_dict: dict[str, ir.TensorProtocol]) -> None:
     """Apply weights from a state dict to an ONNX model.
 
+    When the weight dtype differs from the initializer's declared type
+    (e.g. bfloat16 weights into a float32 graph), the initializer type
+    is updated to match the weight dtype.
+
     Args:
         model: The ONNX IR model.
         state_dict: Mapping of parameter names to tensor data.
@@ -194,10 +198,12 @@ def apply_weights(model: ir.Model, state_dict: dict[str, ir.TensorProtocol]) -> 
             logger.warning("Weight '%s' not found in the model. Skipped applying.", name)
             continue
 
-        onnx_dtype = model.graph.initializers[name].dtype
-        assert onnx_dtype is not None
+        initializer = model.graph.initializers[name]
         ir_tensor = ir.tensor(tensor, name=name)
-        model.graph.initializers[name].const_value = ir_tensor
+        initializer.const_value = ir_tensor
+        # Update type annotation to match actual weight dtype
+        if ir_tensor.dtype is not None and initializer.dtype != ir_tensor.dtype:
+            initializer.type = ir.TensorType(ir_tensor.dtype)
 
 
 # ---------------------------------------------------------------------------

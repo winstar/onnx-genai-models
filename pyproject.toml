@@ -23,7 +23,7 @@ testing = ["onnxruntime-easy", "torch", "transformers", "safetensors"]
 where = ["src"]
 
 [tool.pytest.ini_options]
-addopts = "--tb=short --color=yes -m 'not integration'"
+addopts = "--tb=short --color=yes"
 testpaths = ["src", "tests"]
 python_files = ["*_test.py"]
 markers = [

@@ -35,8 +35,7 @@ class OnnxModelSession:
     ):
         self._tmpdir = tempfile.TemporaryDirectory()
         self._model_path = str(Path(self._tmpdir.name) / "model.onnx")
-        external_data_path = str(Path(self._tmpdir.name) / "model.onnx.data")
-        ir.save(model, self._model_path, external_data=external_data_path)
+        ir.save(model, self._model_path, external_data="model.onnx.data")
 
         self._session = ort_easy.load(self._model_path)
         self._input_names = [inp.name for inp in self._session.get_inputs()]
