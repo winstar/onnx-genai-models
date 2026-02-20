@@ -57,6 +57,17 @@ class TestVisionAttention:
         b._adapt_outputs([result])
         assert graph.num_nodes() > 0
 
+    def test_uses_attention_op(self):
+        """Verify that VisionAttention uses the ONNX Attention op, not decomposed SDPA."""
+        from onnx_genai_models._testing import count_op_type
+
+        attn = VisionAttention(hidden_size=64, num_heads=4)
+        b, op, graph = create_test_builder()
+        hidden = create_test_input(b, "hidden", [1, 16, 64])
+        result = attn(op, hidden)
+        b._adapt_outputs([result])
+        assert count_op_type(graph, "Attention") == 1
+
 
 class TestVisionMLP:
     def test_forward(self):

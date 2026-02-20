@@ -72,6 +72,21 @@ class TestAttention:
         assert attn.num_attention_heads == 8
         assert attn.num_key_value_heads == 2
 
+    def test_attention_uses_attention_op(self):
+        """Verify that Attention uses the ONNX Attention op, not decomposed SDPA."""
+        config = make_config()
+        attn = Attention(config)
+        builder, op, graph = create_test_builder()
+        hidden_states = create_test_input(builder, "h", [2, 4, 64])
+        attn_bias = create_test_input(builder, "bias", [2, 1, 4, 8])
+        cos = create_test_input(builder, "cos", [2, 4, 8])
+        sin = create_test_input(builder, "sin", [2, 4, 8])
+        past_key = create_test_input(builder, "pk", [2, 2, 4, 16])
+        past_value = create_test_input(builder, "pv", [2, 2, 4, 16])
+
+        attn(op, hidden_states, attn_bias, (cos, sin), (past_key, past_value))
+        assert count_op_type(graph, "Attention") == 1
+
 
 class TestMLP:
     def test_mlp_params(self):

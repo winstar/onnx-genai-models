@@ -10,7 +10,6 @@ Provides modules for vision encoding in multimodal models:
 """
 from __future__ import annotations
 
-import onnx_ir as ir
 from onnxscript import nn
 from onnxscript._internal import builder
 
@@ -81,18 +80,15 @@ class PatchEmbedding(nn.Module):
 class VisionAttention(nn.Module):
     """Bidirectional multi-head attention for vision encoders.
 
-    Unlike text attention, this has no causal mask and no KV cache.
+    Uses the ONNX Attention op (opset 23). Unlike text attention,
+    this has no causal mask and no KV cache.
     """
 
     def __init__(self, hidden_size: int, num_heads: int):
         super().__init__()
         self.num_heads = num_heads
         self.head_dim = hidden_size // num_heads
-        self.scale = nn.Parameter(
-            [], name="scale", data=ir.tensor(
-                1.0 / (self.head_dim ** 0.5)
-            ),
-        )
+        self.scale = self.head_dim**-0.5
         self.q_proj = _VisionLinear(hidden_size, hidden_size)
         self.k_proj = _VisionLinear(hidden_size, hidden_size)
         self.v_proj = _VisionLinear(hidden_size, hidden_size)
@@ -104,39 +100,21 @@ class VisionAttention(nn.Module):
         k = self.k_proj(op, hidden_states)
         v = self.v_proj(op, hidden_states)
 
-        # Reshape to [batch, num_heads, seq_len, head_dim]
-        batch_size = op.Gather(op.Shape(hidden_states), [0], axis=0)
-        seq_len = op.Gather(op.Shape(hidden_states), [1], axis=0)
-        head_shape = op.Concat(
-            batch_size,
-            seq_len,
-            op.Constant(value_ints=[self.num_heads, self.head_dim]),
-            axis=0,
+        # op.Attention expects [batch, seq_len, num_heads * head_dim]
+        # No mask, no past KV for vision (bidirectional)
+        attn_output, _, _ = op.Attention(
+            q,
+            k,
+            v,
+            None,  # no attention bias
+            None,  # no past key
+            None,  # no past value
+            kv_num_heads=self.num_heads,
+            q_num_heads=self.num_heads,
+            scale=self.scale,
+            _outputs=3,
         )
-        q = op.Reshape(q, head_shape)
-        k = op.Reshape(k, head_shape)
-        v = op.Reshape(v, head_shape)
-        # [batch, seq, heads, head_dim] → [batch, heads, seq, head_dim]
-        q = op.Transpose(q, perm=[0, 2, 1, 3])
-        k = op.Transpose(k, perm=[0, 2, 1, 3])
-        v = op.Transpose(v, perm=[0, 2, 1, 3])
 
-        # Scaled dot-product attention (no causal mask)
-        k_t = op.Transpose(k, perm=[0, 1, 3, 2])
-        attn_weights = op.MatMul(q, k_t)
-        attn_weights = op.Mul(attn_weights, self.scale)
-        attn_weights = op.Softmax(attn_weights, axis=-1)
-        attn_output = op.MatMul(attn_weights, v)
-
-        # [batch, heads, seq, head_dim] → [batch, seq, hidden_size]
-        attn_output = op.Transpose(attn_output, perm=[0, 2, 1, 3])
-        output_shape = op.Concat(
-            batch_size,
-            seq_len,
-            op.Constant(value_ints=[self.num_heads * self.head_dim]),
-            axis=0,
-        )
-        attn_output = op.Reshape(attn_output, output_shape)
         return self.out_proj(op, attn_output)
 
 
