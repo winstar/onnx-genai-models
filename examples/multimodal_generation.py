@@ -2,8 +2,11 @@
 """Multimodal generation example — image captioning with Gemma 3.
 
 Demonstrates a HuggingFace-pipeline-style API for generating text from an
-image using an ONNX multimodal model.  Downloads a cat image, builds (or
-loads) a Gemma-3-4B ONNX model, and generates a description.
+image using an ONNX multimodal model.  Text is streamed to stdout as each
+token is decoded — just like a chat interface.
+
+Downloads a cat image, builds (or loads) a Gemma-3-4B ONNX model, and
+generates a description with streaming output.
 
 Usage::
 
@@ -19,11 +22,18 @@ Usage::
 from __future__ import annotations
 
 import argparse
-import sys
-from pathlib import Path
+import urllib.request
+from io import BytesIO
 
 import numpy as np
+import transformers
+from PIL import Image
 
+from onnx_genai_models import ArchitectureConfig, apply_weights, build_from_module
+from onnx_genai_models._exporter import _download_weights
+from onnx_genai_models._testing.ort_inference import OnnxModelSession
+from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
+from onnx_genai_models.tasks import VisionLanguageTask
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -82,6 +92,9 @@ class MultimodalPipeline:
     ) -> str:
         """Generate text for an image + text prompt.
 
+        Tokens are printed to stdout as soon as they are decoded, giving a
+        streaming feel.
+
         Args:
             image: URL or local file path to an image.
             text: Text prompt.  Use ``<start_of_image>`` to control where the
@@ -89,7 +102,7 @@ class MultimodalPipeline:
             max_new_tokens: Override the default generation length.
 
         Returns:
-            The generated text (prompt excluded).
+            The full generated text (prompt excluded).
         """
         max_new_tokens = max_new_tokens or self.max_new_tokens
 
@@ -103,20 +116,28 @@ class MultimodalPipeline:
             self._config,
         )
 
-        # 3. Generate
-        output_ids = _generate(
+        # 3. Stream-generate: decode and print each token as it arrives
+        generated_text = ""
+        prev_text = ""
+        for token_id in _generate_tokens(
             self._session,
             self._config,
             input_ids,
             pixel_values,
             max_new_tokens=max_new_tokens,
             eos_token_id=self._tokenizer.eos_token_id,
-        )
+        ):
+            generated_text = self._tokenizer.decode(
+                token_id, skip_special_tokens=True
+            )
+            # Print only the new characters since the last decode
+            new_chars = generated_text[len(prev_text):]
+            if new_chars:
+                print(new_chars, end="", flush=True)
+            prev_text = generated_text
 
-        # 4. Decode only the new tokens
-        prompt_len = input_ids.shape[1]
-        new_ids = output_ids[0, prompt_len:]
-        return self._tokenizer.decode(new_ids, skip_special_tokens=True)
+        print()  # Final newline
+        return generated_text
 
 
 # ---------------------------------------------------------------------------
@@ -126,14 +147,6 @@ class MultimodalPipeline:
 
 def _load_model(model_id: str):
     """Build the ONNX multimodal model and return session + helpers."""
-    import transformers
-
-    from onnx_genai_models import ArchitectureConfig, apply_weights, build_from_module
-    from onnx_genai_models._exporter import _download_weights
-    from onnx_genai_models._testing.ort_inference import OnnxModelSession
-    from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
-    from onnx_genai_models.tasks import VisionLanguageTask
-
     # Config
     hf_config = transformers.AutoConfig.from_pretrained(model_id)
     text_config = hf_config.text_config
@@ -184,12 +197,7 @@ def _load_image(source: str, image_processor) -> np.ndarray:
     Returns:
         pixel_values as ``[1, 3, H, W]`` float32 numpy array.
     """
-    from PIL import Image
-
     if source.startswith(("http://", "https://")):
-        import urllib.request
-        from io import BytesIO
-
         print(f"Downloading image from {source} …")
         with urllib.request.urlopen(source) as resp:
             data = resp.read()
@@ -251,22 +259,23 @@ def _prepare_input_ids(
 # ---------------------------------------------------------------------------
 
 
-def _generate(
+def _generate_tokens(
     session,
     config,
     input_ids: np.ndarray,
     pixel_values: np.ndarray,
     max_new_tokens: int = 64,
     eos_token_id: int | None = None,
-) -> np.ndarray:
-    """Greedy autoregressive generation with multimodal inputs.
+):
+    """Yield generated token IDs one at a time (streaming).
 
     The first (prefill) step includes ``pixel_values``.  Subsequent decode
     steps pass zero-valued pixel_values since the vision features are already
     in the KV cache via the text embeddings.
 
-    Returns:
-        ``[1, prompt_len + generated_len]`` int64 numpy array.
+    Yields:
+        A growing ``list[int]`` of all generated token IDs so far.  The
+        caller can incrementally decode to produce streaming text.
     """
     batch_size = 1
     num_layers = config.num_hidden_layers
@@ -283,11 +292,10 @@ def _generate(
             (batch_size, num_kv_heads, 0, head_dim), dtype=np.float32
         )
 
-    all_ids = input_ids.copy()
     cur_input_ids = input_ids
     past_seq_len = 0
-    # Zero pixel_values for decode steps (vision is only used at prefill)
     zero_pixels = np.zeros_like(pixel_values)
+    generated_ids: list[int] = []
 
     for step in range(max_new_tokens):
         cur_seq_len = cur_input_ids.shape[1]
@@ -308,12 +316,13 @@ def _generate(
         # Greedy: pick the highest-probability token
         logits = outputs["logits"]
         next_token = np.argmax(logits[:, -1, :], axis=-1, keepdims=True)
-        all_ids = np.concatenate([all_ids, next_token], axis=1)
+        token_id = int(next_token[0, 0])
+        generated_ids.append(token_id)
 
-        if step % 5 == 0:
-            print(f"  step {step}: generated token {next_token[0, 0]}")
+        # Yield the growing list so the caller can decode incrementally
+        yield generated_ids
 
-        if eos_token_id is not None and np.all(next_token == eos_token_id):
+        if eos_token_id is not None and token_id == eos_token_id:
             break
 
         # Update KV cache
@@ -323,8 +332,6 @@ def _generate(
 
         cur_input_ids = next_token.astype(np.int64)
         past_seq_len = total_seq_len
-
-    return all_ids
 
 
 # ---------------------------------------------------------------------------
@@ -361,13 +368,12 @@ def main():
 
     # Pipeline-style usage
     pipe = MultimodalPipeline(args.model, max_new_tokens=args.max_new_tokens)
-    result = pipe(args.image, text=args.text)
 
     print()
     print("=" * 60)
-    print("Generated text:")
+    print(f"Prompt: {args.text}")
     print("=" * 60)
-    print(result)
+    pipe(args.image, text=args.text)
     print("=" * 60)
 
 
