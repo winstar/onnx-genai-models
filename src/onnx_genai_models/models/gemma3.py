@@ -55,9 +55,6 @@ class Gemma3MultiModalModel(nn.Module):
         self.input_mixer = InputMixer(
             image_token_id=config.image_token_id or 0,
         )
-        # Convenience aliases (not stored as sub-modules)
-        self._text_model = self.language_model.model
-        self._lm_head = self.language_model.lm_head
 
     def forward(
         self,
@@ -73,15 +70,15 @@ class Gemma3MultiModalModel(nn.Module):
         vision_embeddings = self.multi_modal_projector(op, vision_features)
 
         # Get text embeddings
-        text_embeddings = self._text_model.embed_tokens(op, input_ids)
+        text_embeddings = self.language_model.model.embed_tokens(op, input_ids)
 
         # Mix vision into text at placeholder positions
         mixed_embeddings = self.input_mixer(op, text_embeddings, vision_embeddings, input_ids)
 
         # Run text model from embeddings (bypass embed_tokens)
         position_embeddings_dict = {
-            "full_attention": self._text_model.rotary_emb(op, position_ids),
-            "sliding_attention": self._text_model.rotary_emb_local(op, position_ids),
+            "full_attention": self.language_model.model.rotary_emb(op, position_ids),
+            "sliding_attention": self.language_model.model.rotary_emb_local(op, position_ids),
         }
 
         attention_bias_dict = {
@@ -94,16 +91,16 @@ class Gemma3MultiModalModel(nn.Module):
                 op,
                 input_ids=input_ids,
                 attention_mask=attention_mask,
-                sliding_window=self._text_model.sliding_window,
+                sliding_window=self.language_model.model.sliding_window,
             ),
         }
 
         hidden_states = mixed_embeddings
         present_key_values = []
-        past_kvs = past_key_values or [None] * len(self._text_model.layers)
+        past_kvs = past_key_values or [None] * len(self.language_model.model.layers)
         for layer, layer_type, past_kv in zip(
-            self._text_model.layers,
-            self._text_model.layer_types,
+            self.language_model.model.layers,
+            self.language_model.model.layer_types,
             past_kvs,
         ):
             hidden_states, present_kv = layer(
@@ -115,8 +112,8 @@ class Gemma3MultiModalModel(nn.Module):
             )
             present_key_values.append(present_kv)
 
-        hidden_states = self._text_model.norm(op, hidden_states)
-        logits = self._lm_head(op, hidden_states)
+        hidden_states = self.language_model.model.norm(op, hidden_states)
+        logits = self.language_model.lm_head(op, hidden_states)
         return logits, present_key_values
 
     def preprocess_weights(
