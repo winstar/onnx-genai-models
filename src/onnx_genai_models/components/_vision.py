@@ -102,17 +102,14 @@ class VisionAttention(nn.Module):
 
         # op.Attention expects [batch, seq_len, num_heads * head_dim]
         # No mask, no past KV for vision (bidirectional)
-        attn_output, _, _ = op.Attention(
+        attn_output = op.Attention(
             q,
             k,
             v,
-            None,  # no attention bias
-            None,  # no past key
-            None,  # no past value
             kv_num_heads=self.num_heads,
             q_num_heads=self.num_heads,
             scale=self.scale,
-            _outputs=3,
+            _outputs=1,
         )
 
         return self.out_proj(op, attn_output)
