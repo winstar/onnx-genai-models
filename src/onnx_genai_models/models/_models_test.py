@@ -6,7 +6,7 @@ import pytest
 
 from onnx_genai_models._testing import make_config
 from onnx_genai_models._exporter import MODEL_MAP, apply_weights, build_from_module, registry
-from onnx_genai_models._task import CausalLMTask
+from onnx_genai_models.tasks import CausalLMTask
 from onnx_genai_models.models.base import CausalLMModel, TextModel
 
 

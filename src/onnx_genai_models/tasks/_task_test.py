@@ -6,7 +6,7 @@ import pytest
 from onnxscript import nn
 
 from onnx_genai_models._testing import make_config
-from onnx_genai_models._task import CausalLMTask, ModelTask, TASK_REGISTRY, get_task
+from onnx_genai_models.tasks import CausalLMTask, ModelTask, TASK_REGISTRY, get_task
 from onnx_genai_models.models.base import CausalLMModel
 
 

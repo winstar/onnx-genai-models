@@ -6,7 +6,8 @@ the outputs. Different tasks produce models with different I/O contracts.
 
 Example::
 
-    from onnx_genai_models import CausalLMTask, build_from_module
+    from onnx_genai_models.tasks import CausalLMTask
+    from onnx_genai_models import build_from_module
 
     task = CausalLMTask()
     model = build_from_module(my_module, config, task=task)
@@ -14,7 +15,7 @@ Example::
 
 from __future__ import annotations
 
-__all__ = ["ModelTask", "CausalLMTask", "get_task"]
+__all__ = ["CausalLMTask", "ModelTask", "TASK_REGISTRY", "get_task"]
 
 from abc import ABC, abstractmethod
 

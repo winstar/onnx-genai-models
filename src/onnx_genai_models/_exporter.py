@@ -43,7 +43,7 @@ import tqdm
 from onnxscript import nn
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models._task import CausalLMTask, ModelTask, get_task
+from onnx_genai_models.tasks import CausalLMTask, ModelTask, get_task
 
 logger = logging.getLogger(__name__)
 

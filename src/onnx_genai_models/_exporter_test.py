@@ -12,7 +12,7 @@ from onnx_genai_models._exporter import (
     build_from_module,
     registry,
 )
-from onnx_genai_models._task import CausalLMTask, ModelTask
+from onnx_genai_models.tasks import CausalLMTask, ModelTask
 from onnx_genai_models.models.base import CausalLMModel
 
 

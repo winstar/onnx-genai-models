@@ -11,9 +11,10 @@ __all__ = [
     "components",
     "models",
     "registry",
+    "tasks",
 ]
 
-from onnx_genai_models import components, models
+from onnx_genai_models import components, models, tasks
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._exporter import (
     ModelRegistry,
@@ -22,4 +23,4 @@ from onnx_genai_models._exporter import (
     build_from_module,
     registry,
 )
-from onnx_genai_models._task import CausalLMTask, ModelTask
+from onnx_genai_models.tasks import CausalLMTask, ModelTask
