@@ -24,6 +24,7 @@ from onnxscript import nn
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._graph_builder import UniqueNameGraphBuilder
+from onnx_genai_models._model_package import ModelPackage
 
 
 class ModelTask(ABC):
@@ -51,6 +52,29 @@ class ModelTask(ABC):
             The built ONNX IR model.
         """
         ...
+
+    def build_package(
+        self,
+        module: nn.Module,
+        config: ArchitectureConfig,
+        opset_version: int = 23,
+    ) -> ModelPackage:
+        """Build a :class:`ModelPackage` for this task.
+
+        The default implementation wraps :meth:`build_graph` in a
+        single-component package. Multi-component tasks (e.g. multimodal)
+        should override this to return a package with multiple models.
+
+        Args:
+            module: The onnxscript.nn.Module to wire into the graph.
+            config: Architecture configuration.
+            opset_version: ONNX opset version.
+
+        Returns:
+            A :class:`ModelPackage` containing the built model(s).
+        """
+        model = self.build_graph(module, config, opset_version)
+        return ModelPackage({"model": model}, config=config)
 
 
 class CausalLMTask(ModelTask):

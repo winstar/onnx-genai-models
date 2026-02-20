@@ -32,6 +32,8 @@ __all__ = [
     "apply_weights",
     "build",
     "build_from_module",
+    "build_package",
+    "build_package_from_module",
     "registry",
 ]
 
@@ -43,6 +45,7 @@ import tqdm
 from onnxscript import nn
 
 from onnx_genai_models._configs import ArchitectureConfig
+from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models.tasks import CausalLMTask, ModelTask, get_task
 
 logger = logging.getLogger(__name__)
@@ -311,10 +314,96 @@ def build(
     return onnx_model
 
 
-def _load_and_apply_weights(
-    model_id: str, model_module: nn.Module, onnx_model: ir.Model
-) -> None:
-    """Download weights from HuggingFace and apply them to the model."""
+def build_package_from_module(
+    module: nn.Module,
+    config: ArchitectureConfig,
+    task: str | ModelTask = "text-generation",
+    *,
+    opset_version: int = 23,
+) -> ModelPackage:
+    """Build a :class:`ModelPackage` from a module instance and config.
+
+    Like :func:`build_from_module`, but returns a :class:`ModelPackage`
+    that may contain multiple component models (e.g. for multimodal).
+
+    Args:
+        module: An ``onnxscript.nn.Module`` instance.
+        config: Architecture configuration.
+        task: The model task (string name or :class:`ModelTask` instance).
+        opset_version: ONNX opset version.
+
+    Returns:
+        A :class:`ModelPackage` containing the built model(s).
+    """
+    resolved_task = get_task(task)
+    return resolved_task.build_package(module, config, opset_version)
+
+
+def build_package(
+    model_id: str,
+    task: str | ModelTask = "text-generation",
+    *,
+    module_class: type[nn.Module] | None = None,
+    opset_version: int = 23,
+    load_weights: bool = True,
+) -> ModelPackage:
+    """Build a :class:`ModelPackage` from a HuggingFace model ID.
+
+    Like :func:`build`, but returns a :class:`ModelPackage` that may contain
+    multiple component models (e.g. for multimodal architectures).
+
+    Args:
+        model_id: HuggingFace model repository ID.
+        task: The model task (string name or :class:`ModelTask` instance).
+        module_class: Custom module class override.
+        opset_version: ONNX opset version.
+        load_weights: Whether to download and apply weights.
+
+    Returns:
+        A :class:`ModelPackage` containing the built model(s).
+
+    Example::
+
+        from onnx_genai_models import build_package
+
+        pkg = build_package("meta-llama/Llama-3-8B")
+        pkg.save("/output/llama/")
+
+        # Multi-component models produce multiple .onnx files
+        pkg = build_package("microsoft/Phi-4-multimodal")
+        for name, model in pkg.items():
+            print(f"{name}: {model.graph.num_nodes()} nodes")
+    """
+    import transformers
+
+    hf_config = transformers.AutoConfig.from_pretrained(model_id)
+    if hasattr(hf_config, "text_config"):
+        hf_config = hf_config.text_config
+    config = ArchitectureConfig.from_transformers(hf_config)
+
+    if module_class is None:
+        module_class = registry.get(hf_config.model_type)
+
+    model_module = module_class(config)
+    pkg = build_package_from_module(
+        model_module, config, task, opset_version=opset_version
+    )
+
+    # Set graph names
+    for name, model in pkg.items():
+        model.graph.name = f"{model_id}/{name}"
+
+    if load_weights:
+        state_dict = _download_weights(model_id)
+        if hasattr(model_module, "preprocess_weights"):
+            state_dict = model_module.preprocess_weights(state_dict)
+        pkg.apply_weights(state_dict)
+
+    return pkg
+
+
+def _download_weights(model_id: str) -> dict[str, object]:
+    """Download weights from HuggingFace and return as a state dict."""
     import safetensors.torch
     from huggingface_hub import hf_hub_download
 
@@ -340,6 +429,14 @@ def _load_and_apply_weights(
     state_dict: dict[str, object] = {}
     for path in tqdm.tqdm(paths, desc="Loading weights"):
         state_dict.update(safetensors.torch.load_file(path))
+    return state_dict
+
+
+def _load_and_apply_weights(
+    model_id: str, model_module: nn.Module, onnx_model: ir.Model
+) -> None:
+    """Download weights from HuggingFace and apply them to the model."""
+    state_dict = _download_weights(model_id)
 
     if hasattr(model_module, "preprocess_weights"):
         state_dict = model_module.preprocess_weights(state_dict)

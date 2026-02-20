@@ -1,0 +1,193 @@
+"""Tests for ModelPackage."""
+from __future__ import annotations
+
+import numpy as np
+import onnx_ir as ir
+import pytest
+
+from onnx_genai_models._model_package import ModelPackage
+from onnx_genai_models._testing import make_config
+from onnx_genai_models._exporter import build_from_module, build_package_from_module
+from onnx_genai_models.models.base import CausalLMModel
+from onnx_genai_models.tasks import CausalLMTask
+
+
+def _make_simple_model(name: str = "test") -> ir.Model:
+    """Create a minimal ir.Model for testing."""
+    graph = ir.Graph([], [], nodes=[], name=name)
+    return ir.Model(graph, ir_version=10)
+
+
+class TestModelPackageDict:
+    def test_getitem(self):
+        m = _make_simple_model()
+        pkg = ModelPackage({"a": m})
+        assert pkg["a"] is m
+
+    def test_setitem(self):
+        pkg = ModelPackage()
+        m = _make_simple_model()
+        pkg["new"] = m
+        assert pkg["new"] is m
+
+    def test_delitem(self):
+        pkg = ModelPackage({"a": _make_simple_model()})
+        del pkg["a"]
+        assert "a" not in pkg
+
+    def test_contains(self):
+        pkg = ModelPackage({"a": _make_simple_model()})
+        assert "a" in pkg
+        assert "b" not in pkg
+
+    def test_len(self):
+        pkg = ModelPackage({"a": _make_simple_model(), "b": _make_simple_model()})
+        assert len(pkg) == 2
+
+    def test_iter(self):
+        pkg = ModelPackage({"x": _make_simple_model(), "y": _make_simple_model()})
+        assert sorted(pkg) == ["x", "y"]
+
+    def test_keys_values_items(self):
+        m1 = _make_simple_model("m1")
+        m2 = _make_simple_model("m2")
+        pkg = ModelPackage({"a": m1, "b": m2})
+        assert list(pkg.keys()) == ["a", "b"]
+        assert list(pkg.values()) == [m1, m2]
+        assert list(pkg.items()) == [("a", m1), ("b", m2)]
+
+    def test_repr(self):
+        pkg = ModelPackage({"text_decoder": _make_simple_model()})
+        assert "text_decoder" in repr(pkg)
+
+    def test_empty(self):
+        pkg = ModelPackage()
+        assert len(pkg) == 0
+
+    def test_config_stored(self):
+        config = make_config()
+        pkg = ModelPackage({"m": _make_simple_model()}, config=config)
+        assert pkg.config is config
+
+
+class TestModelPackageSaveLoad:
+    def test_save_creates_files(self, tmp_path):
+        pkg = ModelPackage({
+            "text_decoder": _make_simple_model("decoder"),
+            "vision_encoder": _make_simple_model("encoder"),
+        })
+        pkg.save(str(tmp_path))
+        assert (tmp_path / "text_decoder.onnx").exists()
+        assert (tmp_path / "vision_encoder.onnx").exists()
+
+    def test_roundtrip(self, tmp_path):
+        config = make_config()
+        module = CausalLMModel(config)
+        model = build_from_module(module, config)
+        pkg = ModelPackage({"model": model})
+
+        pkg.save(str(tmp_path))
+        loaded = ModelPackage.load(str(tmp_path))
+
+        assert len(loaded) == 1
+        assert "model" in loaded
+        assert loaded["model"].graph.num_nodes() == model.graph.num_nodes()
+
+    def test_load_multiple(self, tmp_path):
+        pkg = ModelPackage({
+            "a": _make_simple_model("a"),
+            "b": _make_simple_model("b"),
+        })
+        pkg.save(str(tmp_path))
+        loaded = ModelPackage.load(str(tmp_path))
+        assert sorted(loaded) == ["a", "b"]
+
+    def test_save_creates_directory(self, tmp_path):
+        outdir = tmp_path / "nested" / "dir"
+        pkg = ModelPackage({"m": _make_simple_model()})
+        pkg.save(str(outdir))
+        assert (outdir / "m.onnx").exists()
+
+
+class TestModelPackageApplyWeights:
+    def test_single_component(self):
+        config = make_config()
+        module = CausalLMModel(config)
+        model = build_from_module(module, config)
+        pkg = ModelPackage({"model": model})
+
+        init_names = list(model.graph.initializers.keys())
+        name = init_names[0]
+        shape = list(model.graph.initializers[name].shape)
+        weight = np.ones(shape, dtype=np.float32)
+
+        pkg.apply_weights({name: weight})
+        assert model.graph.initializers[name].const_value is not None
+
+    def test_multi_component_with_prefix_map(self):
+        config = make_config()
+        m1 = CausalLMModel(config)
+        m2 = CausalLMModel(config)
+        model1 = build_from_module(m1, config)
+        model2 = build_from_module(m2, config)
+
+        pkg = ModelPackage({"text": model1, "vision": model2})
+
+        # Get a weight name from model1
+        init_name = list(model1.graph.initializers.keys())[0]
+        shape = list(model1.graph.initializers[init_name].shape)
+        weight = np.ones(shape, dtype=np.float32)
+
+        # Route via prefix
+        pkg.apply_weights(
+            {f"text.{init_name}": weight},
+            prefix_map={"text.": "text", "vision.": "vision"},
+        )
+        assert model1.graph.initializers[init_name].const_value is not None
+
+
+class TestBuildPackageFromModule:
+    def test_returns_model_package(self):
+        config = make_config()
+        module = CausalLMModel(config)
+        pkg = build_package_from_module(module, config)
+        assert isinstance(pkg, ModelPackage)
+        assert len(pkg) == 1
+        assert "model" in pkg
+
+    def test_package_model_has_correct_outputs(self):
+        config = make_config()
+        module = CausalLMModel(config)
+        pkg = build_package_from_module(module, config)
+        model = pkg["model"]
+        output_names = [v.name for v in model.graph.outputs]
+        assert "logits" in output_names
+
+    def test_with_task_string(self):
+        config = make_config()
+        module = CausalLMModel(config)
+        pkg = build_package_from_module(module, config, task="text-generation")
+        assert isinstance(pkg, ModelPackage)
+
+    def test_with_task_instance(self):
+        config = make_config()
+        module = CausalLMModel(config)
+        pkg = build_package_from_module(module, config, task=CausalLMTask())
+        assert isinstance(pkg, ModelPackage)
+
+    def test_config_stored(self):
+        config = make_config()
+        module = CausalLMModel(config)
+        pkg = build_package_from_module(module, config)
+        assert pkg.config is config
+
+    def test_package_save_load_roundtrip(self, tmp_path):
+        config = make_config()
+        module = CausalLMModel(config)
+        pkg = build_package_from_module(module, config)
+
+        pkg.save(str(tmp_path))
+        loaded = ModelPackage.load(str(tmp_path))
+
+        assert len(loaded) == 1
+        assert loaded["model"].graph.num_nodes() == pkg["model"].graph.num_nodes()
