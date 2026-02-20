@@ -4,22 +4,50 @@ ONNX model definitions for GenAI using the `onnxscript.nn` API.
 
 ## Overview
 
-This package provides model definitions for common GenAI architectures (LLMs, MoE, multimodal) built directly as ONNX graphs using `onnxscript.nn.Module` and `onnxscript.nn.Parameter`. No PyTorch dependency is required for model construction — only `onnxscript`, `onnx_ir`, and `numpy`.
+This package provides model definitions for common GenAI architectures (LLMs, MoE, multimodal) built directly as ONNX graphs using `onnxscript.nn.Module` and `onnxscript.nn.Parameter`. It supports building ONNX models from HuggingFace model IDs with automatic weight downloading and conversion, including bfloat16 models via `ir.LazyTensor`-based dtype casting.
 
 ## Supported Architectures
 
+25 model architectures are supported across 3 categories:
+
 ### Text-only (Causal LM)
-- **Llama** (Llama 2, Llama 3, etc.), **Mistral**
-- **Phi**, **Phi-3**, **Phi-3 Small**, **Phi-3V**, **Phi-4MM**
-- **Qwen**, **Qwen2**, **Qwen3**, **Qwen2.5-VL**
-- **Gemma**, **Gemma2**, **Gemma3 Text** (hybrid sliding window)
-- **ChatGLM**, **Ernie**, **Granite**, **InternLM2**, **Nemotron**, **OLMo**, **SmolLM3**
+
+| Architecture | Model ID (`model_type`) | Class |
+|---|---|---|
+| Llama (Llama 2, 3, etc.) | `llama` | `CausalLMModel` |
+| Mistral | `mistral` | `CausalLMModel` |
+| Qwen2 | `qwen2` | `CausalLMModel` |
+| Qwen | `qwen` | `QwenCausalLMModel` |
+| Qwen3 | `qwen3` | `Qwen3CausalLMModel` |
+| Qwen2.5-VL | `qwen2_5_vl` | `Qwen25VLCausalLMModel` |
+| Phi | `phi` | `PhiCausalLMModel` |
+| Phi-3 | `phi3` | `Phi3CausalLMModel` |
+| Phi-3 Small | `phi3small` | `Phi3SmallCausalLMModel` |
+| Phi-3V | `phi3v` | `Phi3VCausalLMModel` |
+| Phi-4MM | `phi4mm` | `Phi4MMCausalLMModel` |
+| Gemma | `gemma` | `GemmaCausalLMModel` |
+| Gemma 2 | `gemma2` | `Gemma2CausalLMModel` |
+| Gemma 3 Text | `gemma3`, `gemma3_text` | `Gemma3CausalLMModel` |
+| ChatGLM | `chatglm` | `ChatGLMCausalLMModel` |
+| Ernie 4.5 | `ernie4_5` | `ErnieCausalLMModel` |
+| Granite | `granite` | `GraniteCausalLMModel` |
+| InternLM2 | `internlm2` | `InternLM2CausalLMModel` |
+| Nemotron | `nemotron` | `NemotronCausalLMModel` |
+| OLMo | `olmo` | `OLMoCausalLMModel` |
+| SmolLM3 | `smollm3` | `SmolLM3CausalLMModel` |
 
 ### Mixture of Experts
-- **Phi-3 MoE** (PhiMoE), **GPTOSS**
+
+| Architecture | Model ID (`model_type`) | Class |
+|---|---|---|
+| PhiMoE | `phimoe` | `Phi3MoECausalLMModel` |
+| GPTOSS | `gptoss` | `GPTOSSCausalLMModel` |
 
 ### Multimodal (Vision + Language)
-- **Gemma3 Multimodal** (SigLIP vision encoder + projector + Gemma3 text)
+
+| Architecture | Model ID (`model_type`) | Class |
+|---|---|---|
+| Gemma 3 Multimodal | `gemma3_multimodal` | `Gemma3MultiModalModel` |
 
 ## Installation
 
@@ -27,11 +55,17 @@ This package provides model definitions for common GenAI architectures (LLMs, Mo
 pip install -e .
 ```
 
-For HuggingFace model conversion:
+For running tests:
 
 ```bash
-pip install -e ".[transformers]"
+pip install -e ".[testing]"
 ```
+
+### Dependencies
+
+- **Required**: `onnxscript`, `onnx_ir`, `numpy`, `torch`, `tqdm`
+- **Optional (transformers)**: `transformers`, `safetensors` — for building from HuggingFace model IDs
+- **Optional (testing)**: `onnxruntime-easy`, `transformers`, `safetensors` — for running tests
 
 ## Usage
 
@@ -42,7 +76,7 @@ from onnx_genai_models import build
 import onnx_ir as ir
 
 model = build("meta-llama/Llama-3.2-1B")
-ir.save(model, "llama-3.2-1b.onnx")
+ir.save(model, "llama-3.2-1b.onnx", external_data="llama-3.2-1b.onnx.data")
 ```
 
 ### Build from a custom module
@@ -114,4 +148,22 @@ from onnx_genai_models.tasks import TASK_REGISTRY
 
 registry.register("my_arch", MyCustomModel)
 TASK_REGISTRY["my-task"] = MyCustomTask
+```
+
+## Development
+
+### Running tests
+
+```bash
+# Unit tests only
+pytest src/ tests/ -m "not integration"
+
+# Integration tests (downloads models, requires more time)
+pytest tests/ -m integration -sv
+```
+
+### Linting
+
+```bash
+lintrunner f --all-files
 ```
