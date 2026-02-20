@@ -6,6 +6,7 @@ __all__ = [
     "ErnieCausalLMModel",
     "Gemma2CausalLMModel",
     "Gemma3CausalLMModel",
+    "Gemma3MultiModalModel",
     "GemmaCausalLMModel",
     "GPTOSSCausalLMModel",
     "GraniteCausalLMModel",
@@ -28,6 +29,7 @@ from onnx_genai_models.models.base import CausalLMModel
 from onnx_genai_models.models.chatglm import ChatGLMCausalLMModel
 from onnx_genai_models.models.ernie import ErnieCausalLMModel
 from onnx_genai_models.models.gemma import Gemma2CausalLMModel, GemmaCausalLMModel
+from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
 from onnx_genai_models.models.gemma3_text import Gemma3CausalLMModel
 from onnx_genai_models.models.granite import GraniteCausalLMModel
 from onnx_genai_models.models.internlm import InternLM2CausalLMModel

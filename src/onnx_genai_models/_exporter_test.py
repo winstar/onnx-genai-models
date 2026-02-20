@@ -123,7 +123,7 @@ class TestModelRegistry:
             reg.get("unknown")
 
     def test_default_registry_has_all_architectures(self):
-        assert len(registry) == 24
+        assert len(registry) == 25
         assert "llama" in registry
         assert "phi3" in registry
 

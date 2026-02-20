@@ -227,12 +227,42 @@ def test_build_moe_model_architecture(arch):
     assert any("experts" in n for n in init_names)
 
 
+def test_build_gemma3_multimodal_model():
+    """Test Gemma3 multimodal model with vision+text."""
+    from onnx_genai_models.tasks import VisionLanguageTask
+
+    config = make_config(
+        sliding_window=8,
+        layer_types=["full_attention", "sliding_attention"],
+        attn_qk_norm=True,
+        rope_local_base_freq=10_000.0,
+        vision_hidden_size=64,
+        vision_intermediate_size=128,
+        vision_num_hidden_layers=2,
+        vision_num_attention_heads=4,
+        vision_image_size=32,
+        vision_patch_size=8,
+        vision_norm_eps=1e-6,
+        image_token_id=999,
+    )
+    module = MODEL_MAP["gemma3_multimodal"](config)
+    task = VisionLanguageTask()
+    model = task.build_graph(module, config)
+    assert isinstance(model, ir.Model)
+    assert model.graph.num_nodes() > 0
+    output_names = [v.name for v in model.graph.outputs]
+    assert "logits" in output_names
+    input_names = [v.name for v in model.graph.inputs]
+    assert "pixel_values" in input_names
+    assert "input_ids" in input_names
+
+
 class TestModelRegistry:
     def test_registry_not_empty(self):
         assert len(registry) > 0
 
-    def test_registry_has_24_architectures(self):
-        assert len(registry) == 24
+    def test_registry_has_25_architectures(self):
+        assert len(registry) == 25
 
     def test_all_registry_values_are_callable(self):
         for name in registry.architectures():
@@ -256,5 +286,5 @@ class TestModelRegistry:
 
     def test_model_map_backward_compat(self):
         """MODEL_MAP dict still works for backward compatibility."""
-        assert len(MODEL_MAP) == 24
+        assert len(MODEL_MAP) == 25
         assert "llama" in MODEL_MAP
