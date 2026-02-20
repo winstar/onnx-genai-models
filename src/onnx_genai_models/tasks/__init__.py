@@ -90,7 +90,7 @@ class CausalLMTask(ModelTask):
         )
         attention_mask = ir.Value(
             name="attention_mask",
-            shape=ir.Shape([batch, None]),  # past_seq_len + seq_len
+            shape=ir.Shape([batch, "past_seq_len + seq_len"]),
             type=ir.TensorType(ir.DataType.INT64),
         )
         position_ids = ir.Value(
