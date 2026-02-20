@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import onnx_ir as ir
 
-from onnxscript._internal.builder import OpBuilder
-from onnxscript.nn import Module, Parameter
+from onnxscript import nn
+from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components._common import Linear
@@ -11,7 +11,7 @@ from onnx_genai_models.components._rms_norm import RMSNorm
 from onnx_genai_models.components._rotary_embedding import apply_rotary_pos_emb
 
 
-class Attention(Module):
+class Attention(nn.Module):
     """Multi-head attention module using ONNX ops.
 
     Supports GQA (grouped query attention) and optional Q/K normalization.
@@ -20,7 +20,7 @@ class Attention(Module):
     def __init__(
         self,
         config: ArchitectureConfig,
-        rms_norm_class: type[Module] | None = None,
+        rms_norm_class: type[nn.Module] | None = None,
     ):
         super().__init__()
         self.hidden_size = config.hidden_size
@@ -65,7 +65,7 @@ class Attention(Module):
 
     def forward(
         self,
-        op: OpBuilder,
+        op: builder.OpBuilder,
         hidden_states,
         attention_bias,
         position_embeddings: tuple,

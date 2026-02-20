@@ -1,16 +1,20 @@
 from __future__ import annotations
 
-from onnxscript._internal.builder import OpBuilder
-from onnxscript.nn import Module
+from onnxscript import nn
+from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models.components._common import Embedding, Linear, create_attention_bias
-from onnx_genai_models.components._decoder import DecoderLayer
-from onnx_genai_models.components._rms_norm import RMSNorm
-from onnx_genai_models.components._rotary_embedding import initialize_rope
+from onnx_genai_models.components import (
+    DecoderLayer,
+    Embedding,
+    Linear,
+    RMSNorm,
+    create_attention_bias,
+    initialize_rope,
+)
 
 
-class TextModel(Module):
+class TextModel(nn.Module):
     """Base text model with embedding, decoder layers, and final norm."""
 
     def __init__(self, config: ArchitectureConfig):
@@ -30,7 +34,7 @@ class TextModel(Module):
 
     def forward(
         self,
-        op: OpBuilder,
+        op: builder.OpBuilder,
         input_ids,
         attention_mask,
         position_ids,
@@ -61,7 +65,7 @@ class TextModel(Module):
         return hidden_states, present_key_values
 
 
-class CausalLMModel(Module):
+class CausalLMModel(nn.Module):
     """Causal language model: TextModel + LM head."""
 
     def __init__(self, config: ArchitectureConfig):
@@ -72,7 +76,7 @@ class CausalLMModel(Module):
 
     def forward(
         self,
-        op: OpBuilder,
+        op: builder.OpBuilder,
         input_ids,
         attention_mask,
         position_ids,

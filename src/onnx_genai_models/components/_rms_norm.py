@@ -2,28 +2,28 @@ from __future__ import annotations
 
 import onnx_ir as ir
 
-from onnxscript._internal.builder import OpBuilder
-from onnxscript.nn import Module, Parameter
+from onnxscript import nn
+from onnxscript._internal import builder
 
 
-class RMSNorm(Module):
+class RMSNorm(nn.Module):
     """RMS Layer Normalization using ONNX ops."""
 
     def __init__(self, hidden_size: int, eps: float = 1e-6):
         super().__init__()
-        self.weight = Parameter([hidden_size])
+        self.weight = nn.Parameter([hidden_size])
         self.variance_epsilon = eps
-        self.eps_param = Parameter(
+        self.eps_param = nn.Parameter(
             [], name="eps", data=ir.tensor(eps)
         )
 
-    def forward(self, op: OpBuilder, hidden_states):
+    def forward(self, op: builder.OpBuilder, hidden_states):
         return apply_rms_norm(
             op, hidden_states, self.weight, self.eps_param
         )
 
 
-def apply_rms_norm(op: OpBuilder, x, weight, eps):
+def apply_rms_norm(op: builder.OpBuilder, x, weight, eps):
     """Apply RMS normalization using decomposed ONNX ops.
 
     Args:

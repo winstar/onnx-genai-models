@@ -6,7 +6,8 @@ from typing import Sequence
 
 import onnx_ir as ir
 
-from onnxscript._internal.builder import GraphBuilder, OpBuilder
+from onnxscript._internal import builder as _builder
+from onnxscript._internal.builder import GraphBuilder
 
 
 class UniqueNameGraphBuilder(GraphBuilder):

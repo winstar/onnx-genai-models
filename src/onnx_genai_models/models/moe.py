@@ -1,18 +1,14 @@
 from __future__ import annotations
 
-from onnxscript._internal.builder import OpBuilder
-from onnxscript.nn import Module
+from onnxscript import nn
+from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models.components._attention import Attention
-from onnx_genai_models.components._common import Linear
-from onnx_genai_models.components._decoder import DecoderLayer
-from onnx_genai_models.components._mlp import MLP
-from onnx_genai_models.components._rms_norm import RMSNorm
+from onnx_genai_models.components import Attention, DecoderLayer, Linear, MLP, RMSNorm
 from onnx_genai_models.models.base import CausalLMModel
 
 
-class MoELayer(Module):
+class MoELayer(nn.Module):
     """Mixture of Experts layer.
 
     Routes tokens to top-k experts using a gating mechanism.
@@ -31,7 +27,7 @@ class MoELayer(Module):
             setattr(self, f"experts.{i}", expert)
             self.experts.append(expert)
 
-    def forward(self, op: OpBuilder, hidden_states):
+    def forward(self, op: builder.OpBuilder, hidden_states):
         # Compute routing weights
         router_logits = self.gate(op, hidden_states)
         # TopK routing

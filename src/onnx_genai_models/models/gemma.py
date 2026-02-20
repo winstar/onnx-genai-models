@@ -4,26 +4,27 @@ import copy
 
 import numpy as np
 
-from onnxscript._internal.builder import OpBuilder
-from onnxscript.nn import Module
+from onnxscript import nn
+from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models.components._attention import Attention
-from onnx_genai_models.components._common import (
+from onnx_genai_models.components import (
+    Attention,
     Embedding,
     Linear,
+    MLP,
+    RMSNorm,
+    apply_rms_norm,
     create_attention_bias,
+    initialize_rope,
 )
-from onnx_genai_models.components._mlp import MLP
-from onnx_genai_models.components._rms_norm import RMSNorm, apply_rms_norm
-from onnx_genai_models.components._rotary_embedding import initialize_rope
 from onnx_genai_models.models.base import CausalLMModel
 
 
 class GemmaRMSNorm(RMSNorm):
     """Gemma RMS normalization with +1 offset on weights."""
 
-    def forward(self, op: OpBuilder, hidden_states):
+    def forward(self, op: builder.OpBuilder, hidden_states):
         weight_plus_one = op.Add(self.weight, 1.0)
         return apply_rms_norm(
             op, hidden_states, weight_plus_one, self.eps_param
@@ -43,12 +44,12 @@ class GemmaScaledWordEmbedding(Embedding):
         super().__init__(num_embeddings, embedding_dim, padding_idx)
         self.embed_scale = embed_scale
 
-    def forward(self, op: OpBuilder, input_ids):
+    def forward(self, op: builder.OpBuilder, input_ids):
         embeddings = super().forward(op, input_ids)
         return op.Mul(embeddings, self.embed_scale)
 
 
-class GemmaDecoderLayer(Module):
+class GemmaDecoderLayer(nn.Module):
     """Standard Gemma decoder layer (same as base but with GemmaRMSNorm)."""
 
     def __init__(self, config: ArchitectureConfig):
@@ -64,7 +65,7 @@ class GemmaDecoderLayer(Module):
 
     def forward(
         self,
-        op: OpBuilder,
+        op: builder.OpBuilder,
         hidden_states,
         attention_bias,
         position_embeddings: tuple,
@@ -90,7 +91,7 @@ class GemmaDecoderLayer(Module):
         return hidden_states, present_key_value
 
 
-class GemmaTextModel(Module):
+class GemmaTextModel(nn.Module):
     """Gemma text model with embedding scaling and +1 norm offset."""
 
     def __init__(self, config: ArchitectureConfig):
@@ -115,7 +116,7 @@ class GemmaTextModel(Module):
 
     def forward(
         self,
-        op: OpBuilder,
+        op: builder.OpBuilder,
         input_ids,
         attention_mask,
         position_ids,
@@ -151,7 +152,7 @@ class GemmaCausalLMModel(CausalLMModel):
         self.model = GemmaTextModel(config)
 
 
-class Gemma2DecoderLayer(Module):
+class Gemma2DecoderLayer(nn.Module):
     """Gemma2 decoder layer with extra pre/post feedforward layer norms."""
 
     def __init__(self, config: ArchitectureConfig):
@@ -173,7 +174,7 @@ class Gemma2DecoderLayer(Module):
 
     def forward(
         self,
-        op: OpBuilder,
+        op: builder.OpBuilder,
         hidden_states,
         attention_bias,
         position_embeddings: tuple,
@@ -201,7 +202,7 @@ class Gemma2DecoderLayer(Module):
         return hidden_states, present_key_value
 
 
-class Gemma2TextModel(Module):
+class Gemma2TextModel(nn.Module):
     """Gemma2 text model with alternating local/global attention."""
 
     def __init__(self, config: ArchitectureConfig):
@@ -231,7 +232,7 @@ class Gemma2TextModel(Module):
 
     def forward(
         self,
-        op: OpBuilder,
+        op: builder.OpBuilder,
         input_ids,
         attention_mask,
         position_ids,

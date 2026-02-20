@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import onnx_ir as ir
 
-from onnxscript._internal.builder import OpBuilder
-from onnxscript.nn import Module, Parameter
+from onnxscript import nn
+from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
 
 
-class Linear(Module):
+class Linear(nn.Module):
     """Linear (fully-connected) layer using ONNX ops."""
 
     def __init__(
@@ -18,10 +18,10 @@ class Linear(Module):
         bias: bool = True,
     ):
         super().__init__()
-        self.weight = Parameter([out_features, in_features])
-        self.bias = Parameter([out_features]) if bias else None
+        self.weight = nn.Parameter([out_features, in_features])
+        self.bias = nn.Parameter([out_features]) if bias else None
 
-    def forward(self, op: OpBuilder, x):
+    def forward(self, op: builder.OpBuilder, x):
         w_t = op.Transpose(self.weight, perm=[1, 0])
         result = op.MatMul(x, w_t)
         if self.bias is not None:
@@ -29,7 +29,7 @@ class Linear(Module):
         return result
 
 
-class Embedding(Module):
+class Embedding(nn.Module):
     """Embedding layer using ONNX Gather op."""
 
     def __init__(
@@ -39,15 +39,15 @@ class Embedding(Module):
         padding_idx: int | None = None,
     ):
         super().__init__()
-        self.weight = Parameter([num_embeddings, embedding_dim])
+        self.weight = nn.Parameter([num_embeddings, embedding_dim])
         self.padding_idx = padding_idx
 
-    def forward(self, op: OpBuilder, input_ids):
+    def forward(self, op: builder.OpBuilder, input_ids):
         return op.Gather(self.weight, input_ids)
 
 
 def create_attention_bias(
-    op: OpBuilder,
+    op: builder.OpBuilder,
     input_ids,
     attention_mask,
     sliding_window: int | None = None,

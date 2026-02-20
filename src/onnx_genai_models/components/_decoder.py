@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from onnxscript._internal.builder import OpBuilder
-from onnxscript.nn import Module
+from onnxscript import nn
+from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components._attention import Attention
@@ -9,7 +9,7 @@ from onnx_genai_models.components._mlp import MLP
 from onnx_genai_models.components._rms_norm import RMSNorm
 
 
-class DecoderLayer(Module):
+class DecoderLayer(nn.Module):
     """Transformer decoder layer with pre-norm residual connections."""
 
     def __init__(self, config: ArchitectureConfig):
@@ -25,7 +25,7 @@ class DecoderLayer(Module):
 
     def forward(
         self,
-        op: OpBuilder,
+        op: builder.OpBuilder,
         hidden_states,
         attention_bias,
         position_embeddings: tuple,

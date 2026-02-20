@@ -4,8 +4,8 @@ import math
 
 import numpy as np
 
-from onnxscript._internal.builder import OpBuilder
-from onnxscript.nn import Module, Parameter
+from onnxscript import nn
+from onnxscript._internal import builder
 
 import onnx_ir as ir
 
@@ -33,7 +33,7 @@ def _get_cos_sin_cache(
     )
 
 
-def get_rotary_pos_emb(op: OpBuilder, position_ids, cos_cache, sin_cache):
+def get_rotary_pos_emb(op: builder.OpBuilder, position_ids, cos_cache, sin_cache):
     """Retrieve cos/sin positional embeddings based on position IDs.
 
     Uses Gather to look up the embeddings for the given position IDs.
@@ -53,7 +53,7 @@ def get_rotary_pos_emb(op: OpBuilder, position_ids, cos_cache, sin_cache):
 
 
 def apply_rotary_pos_emb(
-    op: OpBuilder,
+    op: builder.OpBuilder,
     x,
     position_embeddings: tuple,
     num_heads: int,
@@ -109,23 +109,23 @@ def apply_rotary_pos_emb(
     return op.Reshape(x_applied, [0, 0, -1])
 
 
-class BaseRope(Module):
+class BaseRope(nn.Module):
     """Base class for rotary position embeddings."""
 
     def __init__(self, cos_cache_data: np.ndarray, sin_cache_data: np.ndarray):
         super().__init__()
-        self.cos_cache = Parameter(
+        self.cos_cache = nn.Parameter(
             list(cos_cache_data.shape),
             name="cos_cache",
             data=ir.tensor(cos_cache_data),
         )
-        self.sin_cache = Parameter(
+        self.sin_cache = nn.Parameter(
             list(sin_cache_data.shape),
             name="sin_cache",
             data=ir.tensor(sin_cache_data),
         )
 
-    def forward(self, op: OpBuilder, position_ids):
+    def forward(self, op: builder.OpBuilder, position_ids):
         return get_rotary_pos_emb(
             op, position_ids, self.cos_cache, self.sin_cache
         )
@@ -226,7 +226,7 @@ class LongRope(BaseRope):
         sin_cache = np.concatenate([short_sin, long_sin], axis=0)
         super().__init__(cos_cache, sin_cache)
 
-    def forward(self, op: OpBuilder, position_ids):
+    def forward(self, op: builder.OpBuilder, position_ids):
         if self.has_long_cache:
             max_pos = op.ReduceMax(position_ids, keepdims=False)
             use_long = op.Cast(
@@ -242,7 +242,7 @@ class LongRope(BaseRope):
         )
 
 
-def initialize_rope(config: ArchitectureConfig) -> Module:
+def initialize_rope(config: ArchitectureConfig) -> nn.Module:
     """Factory function to create the appropriate RoPE variant."""
     if config.rope_type == "default":
         return DefaultRope(config)

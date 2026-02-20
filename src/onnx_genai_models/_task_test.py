@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import onnx_ir as ir
 import pytest
-from onnxscript.nn import Module
+from onnxscript import nn
 
 from onnx_genai_models._testing import make_config
 from onnx_genai_models._task import CausalLMTask, ModelTask, TASK_REGISTRY, get_task

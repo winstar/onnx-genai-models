@@ -19,7 +19,7 @@ __all__ = ["ModelTask", "CausalLMTask", "get_task"]
 from abc import ABC, abstractmethod
 
 import onnx_ir as ir
-from onnxscript.nn import Module
+from onnxscript import nn
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._graph_builder import UniqueNameGraphBuilder
@@ -35,14 +35,14 @@ class ModelTask(ABC):
     @abstractmethod
     def build_graph(
         self,
-        module: Module,
+        module: nn.Module,
         config: ArchitectureConfig,
         opset_version: int = 23,
     ) -> ir.Model:
         """Build the complete ONNX model for this task.
 
         Args:
-            module: The onnxscript.nn.Module to wire into the graph.
+        module: The onnxscript.nn.Module to wire into the graph.
             config: Architecture configuration.
             opset_version: ONNX opset version.
 
@@ -74,7 +74,7 @@ class CausalLMTask(ModelTask):
 
     def build_graph(
         self,
-        module: Module,
+        module: nn.Module,
         config: ArchitectureConfig,
         opset_version: int = 23,
     ) -> ir.Model:

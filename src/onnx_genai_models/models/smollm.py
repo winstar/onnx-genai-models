@@ -2,24 +2,24 @@ from __future__ import annotations
 
 import copy
 
-from onnxscript._internal.builder import OpBuilder
-from onnxscript.nn import Module
+from onnxscript import nn
+from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models.components._attention import Attention
-from onnx_genai_models.components._common import (
+from onnx_genai_models.components import (
+    Attention,
+    DecoderLayer,
     Embedding,
     Linear,
+    MLP,
+    RMSNorm,
     create_attention_bias,
+    initialize_rope,
 )
-from onnx_genai_models.components._decoder import DecoderLayer
-from onnx_genai_models.components._mlp import MLP
-from onnx_genai_models.components._rms_norm import RMSNorm
-from onnx_genai_models.components._rotary_embedding import initialize_rope
 from onnx_genai_models.models.base import CausalLMModel, TextModel
 
 
-class SmolLM3TextModel(Module):
+class SmolLM3TextModel(nn.Module):
     """SmolLM3 text model with per-layer RoPE control and sliding window attention.
 
     SmolLM3 features:
@@ -45,7 +45,7 @@ class SmolLM3TextModel(Module):
 
     def forward(
         self,
-        op: OpBuilder,
+        op: builder.OpBuilder,
         input_ids,
         attention_mask,
         position_ids,

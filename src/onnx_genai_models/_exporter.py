@@ -40,7 +40,7 @@ import logging
 
 import onnx_ir as ir
 import tqdm
-from onnxscript.nn import Module
+from onnxscript import nn
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._task import CausalLMTask, ModelTask, get_task
@@ -66,9 +66,9 @@ class ModelRegistry:
     """
 
     def __init__(self) -> None:
-        self._map: dict[str, type[Module]] = {}
+        self._map: dict[str, type[nn.Module]] = {}
 
-    def register(self, architecture: str, module_class: type[Module]) -> None:
+    def register(self, architecture: str, module_class: type[nn.Module]) -> None:
         """Register a module class for an architecture name.
 
         Args:
@@ -77,7 +77,7 @@ class ModelRegistry:
         """
         self._map[architecture] = module_class
 
-    def get(self, architecture: str) -> type[Module]:
+    def get(self, architecture: str) -> type[nn.Module]:
         """Look up the module class for an architecture.
 
         Args:
@@ -203,7 +203,7 @@ def apply_weights(model: ir.Model, state_dict: dict[str, object]) -> None:
 
 
 def build_from_module(
-    module: Module,
+    module: nn.Module,
     config: ArchitectureConfig,
     task: str | ModelTask = "text-generation",
     *,
@@ -227,10 +227,10 @@ def build_from_module(
 
     Example::
 
-        from onnxscript.nn import Module
+        from onnxscript import nn
         from onnx_genai_models import ArchitectureConfig, build_from_module
 
-        class MyModel(Module):
+        class MyModel(nn.Module):
             def __init__(self, config):
                 super().__init__()
                 # ... define layers ...
@@ -251,7 +251,7 @@ def build(
     model_id: str,
     task: str | ModelTask = "text-generation",
     *,
-    module_class: type[Module] | None = None,
+    module_class: type[nn.Module] | None = None,
     opset_version: int = 23,
     load_weights: bool = True,
 ) -> ir.Model:
@@ -312,7 +312,7 @@ def build(
 
 
 def _load_and_apply_weights(
-    model_id: str, model_module: Module, onnx_model: ir.Model
+    model_id: str, model_module: nn.Module, onnx_model: ir.Model
 ) -> None:
     """Download weights from HuggingFace and apply them to the model."""
     import safetensors.torch

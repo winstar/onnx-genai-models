@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import onnx_ir as ir
-from onnxscript.nn import Parameter
+from onnxscript import nn
 
 from onnx_genai_models._testing import count_op_type, create_test_builder, create_test_input
 from onnx_genai_models.components._rms_norm import RMSNorm, apply_rms_norm
@@ -40,9 +40,9 @@ class TestRMSNorm:
     def test_apply_rms_norm_function(self):
         builder, op, graph = create_test_builder()
         x = create_test_input(builder, "x", [2, 3, 64])
-        weight = Parameter([64], name="test_weight")
+        weight = nn.Parameter([64], name="test_weight")
         weight._realize(builder)
-        eps = Parameter([], name="test_eps", data=ir.tensor(1e-6))
+        eps = nn.Parameter([], name="test_eps", data=ir.tensor(1e-6))
         eps._realize(builder)
 
         result = apply_rms_norm(op, x, weight, eps)

@@ -1,17 +1,14 @@
 from __future__ import annotations
 
-from onnxscript._internal.builder import OpBuilder
-from onnxscript.nn import Module
+from onnxscript import nn
+from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models.components._attention import Attention
-from onnx_genai_models.components._common import Linear
-from onnx_genai_models.components._mlp import MLP
-from onnx_genai_models.components._rms_norm import RMSNorm
+from onnx_genai_models.components import Attention, Linear, MLP, RMSNorm
 from onnx_genai_models.models.base import CausalLMModel
 
 
-class GraniteDecoderLayer(Module):
+class GraniteDecoderLayer(nn.Module):
     """Granite decoder layer with residual scaling multipliers."""
 
     def __init__(self, config: ArchitectureConfig, residual_scale: float):
@@ -28,7 +25,7 @@ class GraniteDecoderLayer(Module):
 
     def forward(
         self,
-        op: OpBuilder,
+        op: builder.OpBuilder,
         hidden_states,
         attention_bias,
         position_embeddings: tuple,
