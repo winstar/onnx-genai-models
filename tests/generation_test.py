@@ -11,6 +11,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+import onnx_genai_models
 from onnx_genai_models._testing.comparison import assert_generation_match
 from onnx_genai_models._testing.generation import OnnxGenerator, torch_generate_greedy
 from onnx_genai_models._testing.ort_inference import OnnxModelSession
@@ -31,9 +32,7 @@ class TestGreedyGeneration:
 
     def test_generate_tokens_match(self, model_id: str):
         """Generated token IDs should be identical for greedy decoding."""
-        from onnx_genai_models import build
-
-        onnx_model = build(model_id, load_weights=True)
+        onnx_model = onnx_genai_models.build(model_id, load_weights=True)
         torch_model, tokenizer = load_torch_model(model_id)
         config = _get_config(model_id)
 
@@ -64,9 +63,7 @@ class TestGreedyGeneration:
 
     def test_generate_text_match(self, model_id: str):
         """Decoded text should be identical for greedy decoding."""
-        from onnx_genai_models import build
-
-        onnx_model = build(model_id, load_weights=True)
+        onnx_model = onnx_genai_models.build(model_id, load_weights=True)
         torch_model, tokenizer = load_torch_model(model_id)
         config = _get_config(model_id)
 
@@ -95,6 +92,7 @@ class TestGreedyGeneration:
 
         onnx_text = tokenizer.decode(onnx_ids[0], skip_special_tokens=True)
         torch_text = tokenizer.decode(torch_ids[0], skip_special_tokens=True)
+        print(onnx_text)
         assert onnx_text == torch_text, (
             f"Generated text differs:\n  ONNX:  {onnx_text!r}\n  Torch: {torch_text!r}"
         )
