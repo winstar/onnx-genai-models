@@ -52,7 +52,7 @@ class TestRMSNorm:
 
     def test_multiple_rms_norms_in_same_graph(self):
         """Ensure two RMSNorm modules can coexist in the same graph."""
-        builder, op, graph = create_test_builder()
+        builder, op, _graph = create_test_builder()
         x = create_test_input(builder, "x", [2, 3, 64])
 
         norm1 = RMSNorm(64, eps=1e-6)

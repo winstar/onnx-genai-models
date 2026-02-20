@@ -44,7 +44,7 @@ class ModelTask(ABC):
         """Build the complete ONNX model for this task.
 
         Args:
-        module: The onnxscript.nn.Module to wire into the graph.
+            module: The onnxscript.nn.Module to wire into the graph.
             config: Architecture configuration.
             opset_version: ONNX opset version.
 

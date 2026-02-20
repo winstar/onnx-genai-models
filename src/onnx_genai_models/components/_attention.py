@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 from onnxscript import nn
 from onnxscript._internal import builder
 
@@ -28,7 +30,7 @@ class Attention(nn.Module):
         self.scaling = self.head_dim**-0.5
         self.rotary_embedding_dim = (
             0
-            if config.partial_rotary_factor == 1.0
+            if math.isclose(config.partial_rotary_factor, 1.0)
             else int(self.head_dim * config.partial_rotary_factor)
         )
 

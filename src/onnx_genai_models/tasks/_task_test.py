@@ -52,7 +52,7 @@ class TestCausalLMTask:
         assert "input_ids" in input_names
         assert "attention_mask" in input_names
         assert "position_ids" in input_names
-        # 2 layers × 2 (key, value)
+        # 2 layers x 2 (key, value)
         assert "past_key_values.0.key" in input_names
         assert "past_key_values.1.value" in input_names
 
@@ -103,8 +103,9 @@ class TestCustomModuleWithTask:
     """Test the user story: custom module + standard task."""
 
     def test_custom_module_with_causal_lm_task(self):
-        """A user-defined module should work with CausalLMTask if it
-        follows the expected forward signature.
+        """A user-defined module should work with CausalLMTask.
+
+        It follows the expected forward signature.
         """
         config = make_config()
 

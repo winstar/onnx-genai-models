@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from typing import ClassVar
 
 import pytest
 
@@ -19,10 +20,10 @@ class TestArchitectureConfig:
         assert config.vocab_size == DEFAULT_INT
         assert config.hidden_size == DEFAULT_INT
         assert config.num_hidden_layers == DEFAULT_INT
-        assert config.rms_norm_eps == 1e-6
+        assert config.rms_norm_eps == pytest.approx(1e-6)
         assert config.rope_type == "default"
-        assert config.rope_theta == 10_000.0
-        assert config.partial_rotary_factor == 1.0
+        assert config.rope_theta == pytest.approx(10_000.0)
+        assert config.partial_rotary_factor == pytest.approx(1.0)
         assert config.attn_qkv_bias is False
         assert config.attn_o_bias is False
         assert config.attn_qk_norm is False
@@ -179,7 +180,7 @@ class TestArchitectureConfig:
             pad_token_id = 0
             rms_norm_eps = 1e-5
             rope_theta = 500000.0
-            rope_scaling = {
+            rope_scaling: ClassVar[dict] = {
                 "rope_type": "llama3",
                 "factor": 8.0,
                 "low_freq_factor": 1.0,

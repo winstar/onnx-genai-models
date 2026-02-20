@@ -74,7 +74,7 @@ class TestRopeVariants:
     def test_default_rope_forward(self):
         config = make_config()
         rope = DefaultRope(config)
-        builder, op, graph = create_test_builder()
+        builder, op, _graph = create_test_builder()
         pos_ids = create_test_input(builder, "pos_ids", [2, 4])
         result = rope(op, pos_ids)
         assert len(result) == 2  # (cos_emb, sin_emb)
@@ -82,7 +82,7 @@ class TestRopeVariants:
     def test_linear_rope(self):
         config = make_config(rope_scaling={"factor": 2.0})
         rope = LinearRope(config)
-        assert list(rope.cos_cache.shape)[0] == config.max_position_embeddings
+        assert next(iter(rope.cos_cache.shape)) == config.max_position_embeddings
 
     def test_llama3_rope(self):
         config = make_config(
@@ -95,7 +95,7 @@ class TestRopeVariants:
             },
         )
         rope = Llama3Rope(config)
-        assert list(rope.cos_cache.shape)[0] == 131072
+        assert next(iter(rope.cos_cache.shape)) == 131072
 
     def test_long_rope_short_only(self):
         config = make_config(
@@ -120,7 +120,7 @@ class TestRopeVariants:
         )
         rope = LongRope(config)
         assert rope.has_long_cache
-        assert list(rope.cos_cache.shape)[0] == 96
+        assert next(iter(rope.cos_cache.shape)) == 96
 
 
 class TestInitializeRope:
@@ -169,7 +169,7 @@ class TestApplyRotaryPosEmb:
         assert graph.num_nodes() > 0
 
     def test_get_rotary_pos_emb(self):
-        builder, op, graph = create_test_builder()
+        builder, op, _graph = create_test_builder()
         pos_ids = create_test_input(builder, "pos_ids", [2, 4])
         cos_cache = create_test_input(builder, "cos_cache", [32, 8])
         sin_cache = create_test_input(builder, "sin_cache", [32, 8])

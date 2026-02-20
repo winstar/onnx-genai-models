@@ -139,7 +139,7 @@ class TestModelPackageApplyWeights:
         pkg = ModelPackage({"text": model1, "vision": model2})
 
         # Get a weight name from model1
-        init_name = list(model1.graph.initializers.keys())[0]
+        init_name = next(iter(model1.graph.initializers.keys()))
         shape = list(model1.graph.initializers[init_name].shape)
         weight = np.ones(shape, dtype=np.float32)
 

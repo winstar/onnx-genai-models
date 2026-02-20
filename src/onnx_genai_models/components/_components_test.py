@@ -50,7 +50,7 @@ class TestAttention:
     def test_attention_forward(self):
         config = make_config()
         attn = Attention(config)
-        builder, op, graph = create_test_builder()
+        builder, op, _graph = create_test_builder()
         hidden_states = create_test_input(builder, "h", [2, 4, 64])
         attn_bias = create_test_input(builder, "bias", [2, 1, 4, 8])
         cos = create_test_input(builder, "cos", [2, 4, 8])
@@ -123,7 +123,7 @@ class TestMLP:
         for act in ["silu", "gelu", "relu"]:
             config = make_config(hidden_act=act)
             mlp = MLP(config)
-            builder, op, graph = create_test_builder()
+            builder, op, _graph = create_test_builder()
             x = create_test_input(builder, "x", [2, 4, 64])
             result = mlp(op, x)
             assert result is not None
@@ -158,6 +158,6 @@ class TestDecoderLayer:
             (past_key, past_value),
         )
         assert len(result) == 2
-        out, (pk, pv) = result
+        out, (_pk, _pv) = result
         assert out is not None
         assert count_op_type(graph, "Add") >= 2

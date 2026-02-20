@@ -19,7 +19,7 @@ from onnx_genai_models.components._activations import (
 
 class TestActivations:
     def _run_activation(self, act_fn):
-        builder, op, graph = create_test_builder()
+        builder, op, _graph = create_test_builder()
         x = create_test_input(builder, "x", [2, 3, 64])
         result = act_fn(op, x)
         assert result is not None
@@ -61,7 +61,7 @@ class TestActivations:
         assert count_op_type(graph, "Sigmoid") >= 1
 
     def test_linear_activation(self):
-        builder, op, graph = create_test_builder()
+        builder, op, _graph = create_test_builder()
         x = create_test_input(builder, "x", [2, 3, 64])
         result = linear(op, x)
         assert result is x  # Identity

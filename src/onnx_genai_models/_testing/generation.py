@@ -7,6 +7,7 @@ without depending on onnxruntime-genai.
 from __future__ import annotations
 
 import numpy as np
+import torch
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._testing.ort_inference import OnnxModelSession
@@ -50,7 +51,7 @@ class OnnxGenerator:
             [batch, seq_len + generated_len] int64 array of all token IDs
             (prompt + generated).
         """
-        batch_size, prompt_len = input_ids.shape
+        batch_size, _prompt_len = input_ids.shape
         num_layers = self.config.num_hidden_layers
         num_kv_heads = self.config.num_key_value_heads
         head_dim = self.config.head_dim
@@ -71,7 +72,7 @@ class OnnxGenerator:
         cur_input_ids = input_ids
         past_seq_len = 0
 
-        for step in range(max_new_tokens):
+        for _step in range(max_new_tokens):
             cur_seq_len = cur_input_ids.shape[1]
             total_seq_len = past_seq_len + cur_seq_len
 
@@ -132,8 +133,6 @@ def torch_generate_greedy(
     Returns:
         [batch, total_len] int64 numpy array.
     """
-    import torch
-
     device = next(model.parameters()).device
     ids = torch.from_numpy(input_ids).to(device)
 
