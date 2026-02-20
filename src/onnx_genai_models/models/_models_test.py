@@ -138,12 +138,10 @@ _BASE_CONFIG_MODELS = [
     "phi3small",
     "phi3v",
     "phi4mm",
-    "phimoe",
     "qwen",
     "qwen3",
     "qwen2_5_vl",
     "nemotron",
-    "gptoss",
 ]
 
 
@@ -207,6 +205,26 @@ def test_build_smollm3_model():
     module = MODEL_MAP["smollm3"](config)
     model = build_from_module(module, config)
     assert model.graph.num_nodes() > 0
+
+
+_MOE_MODELS = ["phimoe", "gptoss"]
+
+
+@pytest.mark.parametrize("arch", _MOE_MODELS)
+def test_build_moe_model_architecture(arch):
+    """Test that MoE architectures build a valid ONNX model."""
+    config = make_config(num_local_experts=4, num_experts_per_tok=2)
+    model_class = MODEL_MAP[arch]
+    module = model_class(config)
+    model = build_from_module(module, config)
+    assert isinstance(model, ir.Model)
+    assert model.graph.num_nodes() > 0
+    output_names = [v.name for v in model.graph.outputs]
+    assert "logits" in output_names
+    # MoE models should have expert parameters
+    init_names = list(model.graph.initializers.keys())
+    assert any("block_sparse_moe" in n for n in init_names)
+    assert any("experts" in n for n in init_names)
 
 
 class TestModelRegistry:

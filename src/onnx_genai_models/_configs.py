@@ -73,6 +73,21 @@ class ArchitectureConfig:
     pad_token_id: int = DEFAULT_INT
     tie_word_embeddings: bool = False
 
+    # MoE config
+    num_local_experts: int | None = None
+    num_experts_per_tok: int | None = None
+
+    # Vision config (for multimodal models)
+    vision_hidden_size: int | None = None
+    vision_intermediate_size: int | None = None
+    vision_num_hidden_layers: int | None = None
+    vision_num_attention_heads: int | None = None
+    vision_image_size: int | None = None
+    vision_patch_size: int | None = None
+    vision_norm_eps: float = 1e-6
+    mm_tokens_per_image: int | None = None
+    image_token_id: int | None = None
+
     @classmethod
     def from_transformers(cls, config) -> ArchitectureConfig:
         if config.model_type not in SUPPORTED_ARCHITECTURES:
@@ -138,6 +153,31 @@ class ArchitectureConfig:
             tie_word_embeddings=(
                 getattr(config, "tie_word_embeddings", False)
             ),
+            # MoE
+            num_local_experts=(
+                getattr(config, "num_local_experts", None)
+            ),
+            num_experts_per_tok=(
+                getattr(config, "num_experts_per_tok", None)
+            ),
+        )
+
+        # Vision config (from multimodal models)
+        vision_config = getattr(config, "vision_config", None)
+        if vision_config is not None:
+            vc = vision_config if not isinstance(vision_config, dict) else type("VC", (), vision_config)()
+            options.update(
+                vision_hidden_size=getattr(vc, "hidden_size", None),
+                vision_intermediate_size=getattr(vc, "intermediate_size", None),
+                vision_num_hidden_layers=getattr(vc, "num_hidden_layers", None),
+                vision_num_attention_heads=getattr(vc, "num_attention_heads", None),
+                vision_image_size=getattr(vc, "image_size", None),
+                vision_patch_size=getattr(vc, "patch_size", None),
+                vision_norm_eps=getattr(vc, "layer_norm_eps", 1e-6),
+            )
+        options.update(
+            mm_tokens_per_image=getattr(config, "mm_tokens_per_image", None),
+            image_token_id=getattr(config, "image_token_id", None),
         )
 
         return cls(**options)
