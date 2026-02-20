@@ -182,7 +182,7 @@ MODEL_MAP = registry._map
 # ---------------------------------------------------------------------------
 
 
-def apply_weights(model: ir.Model, state_dict: dict[str, object]) -> None:
+def apply_weights(model: ir.Model, state_dict: dict[str, ir.TensorProtocol]) -> None:
     """Apply weights from a state dict to an ONNX model.
 
     Args:
@@ -404,7 +404,7 @@ def build_package(
     return pkg
 
 
-def _download_weights(model_id: str) -> dict[str, object]:
+def _download_weights(model_id: str) -> dict[str, ir.TensorProtocol]:
     """Download weights from HuggingFace and return as a state dict."""
     import safetensors.torch
     from huggingface_hub import hf_hub_download
@@ -428,7 +428,7 @@ def _download_weights(model_id: str) -> dict[str, object]:
     for tensor_file in all_files:
         paths.append(hf_hub_download(repo_id=model_id, filename=tensor_file))
 
-    state_dict: dict[str, object] = {}
+    state_dict: dict[str, ir.TensorProtocol] = {}
     for path in tqdm.tqdm(paths, desc="Loading weights"):
         state_dict.update(safetensors.torch.load_file(path))
     return state_dict

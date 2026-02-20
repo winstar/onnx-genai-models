@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import onnx_ir as ir
+
 from onnxscript import nn
 from onnxscript._internal import builder
 
@@ -93,8 +95,8 @@ class CausalLMModel(nn.Module):
         return logits, present_key_values
 
     def preprocess_weights(
-        self, state_dict: dict[str, object]
-    ) -> dict[str, object]:
+        self, state_dict: dict[str, ir.TensorProtocol]
+    ) -> dict[str, ir.TensorProtocol]:
         """Preprocess the state_dict to match the model's expected keys."""
         if self.config.tie_word_embeddings:
             if "lm_head.weight" in state_dict:

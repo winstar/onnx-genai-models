@@ -87,7 +87,7 @@ class TestApplyWeights:
         model = build_from_module(module, config)
 
         with caplog.at_level(logging.WARNING):
-            apply_weights(model, {"nonexistent.weight": "dummy"})
+            apply_weights(model, {"nonexistent.weight": np.zeros(1, dtype=np.float32)})
         assert "not found in the model" in caplog.text
 
 

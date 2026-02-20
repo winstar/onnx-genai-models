@@ -112,7 +112,7 @@ class ModelPackage:
 
     def apply_weights(
         self,
-        state_dict: dict[str, object],
+        state_dict: dict[str, ir.TensorProtocol],
         prefix_map: dict[str, str] | None = None,
     ) -> None:
         """Apply weights from a state dict across component models.
@@ -145,10 +145,10 @@ class ModelPackage:
             return
 
         # Route by prefix
-        routed: dict[str, dict[str, object]] = {
+        routed: dict[str, dict[str, ir.TensorProtocol]] = {
             name: {} for name in self._models
         }
-        unmatched: dict[str, object] = {}
+        unmatched: dict[str, ir.TensorProtocol] = {}
 
         for weight_name, tensor in state_dict.items():
             matched = False
@@ -172,7 +172,7 @@ class ModelPackage:
 
 
 def _apply_weights_to_model(
-    model: ir.Model, state_dict: dict[str, object]
+    model: ir.Model, state_dict: dict[str, ir.TensorProtocol]
 ) -> None:
     """Apply weights to a single model (internal helper)."""
     for name, tensor in state_dict.items():

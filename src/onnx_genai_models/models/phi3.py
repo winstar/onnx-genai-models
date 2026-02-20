@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import onnx_ir as ir
+
 from onnx_genai_models.models.base import CausalLMModel
 
 
@@ -7,8 +9,8 @@ class Phi3CausalLMModel(CausalLMModel):
     """Phi-3 model with weight preprocessing for split qkv and gate_up projections."""
 
     def preprocess_weights(
-        self, state_dict: dict[str, object]
-    ) -> dict[str, object]:
+        self, state_dict: dict[str, ir.TensorProtocol]
+    ) -> dict[str, ir.TensorProtocol]:
         state_dict = super().preprocess_weights(state_dict)
         q_size = self.config.num_attention_heads * self.config.head_dim
         kv_size = self.config.num_key_value_heads * self.config.head_dim

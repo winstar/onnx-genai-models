@@ -46,7 +46,7 @@ class TestCausalLMModel:
     def test_preprocess_weights_no_tied(self):
         config = make_config(tie_word_embeddings=False)
         model = CausalLMModel(config)
-        sd = {"lm_head.weight": "dummy"}
+        sd = {"lm_head.weight": np.zeros((100, 64), dtype=np.float32)}
         sd = model.preprocess_weights(sd)
         assert "model.embed_tokens.weight" not in sd
 

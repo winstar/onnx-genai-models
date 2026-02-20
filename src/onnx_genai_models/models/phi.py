@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import onnx_ir as ir
+
 import numpy as np
 
 from onnx_genai_models.models.phi3 import Phi3CausalLMModel
@@ -30,8 +32,8 @@ class Phi4MMCausalLMModel(Phi3VCausalLMModel):
     """
 
     def preprocess_weights(
-        self, state_dict: dict[str, object]
-    ) -> dict[str, object]:
+        self, state_dict: dict[str, ir.TensorProtocol]
+    ) -> dict[str, ir.TensorProtocol]:
         state_dict = super().preprocess_weights(state_dict)
         # LoRA weight merging would happen here
         # For each layer, merge lora_A @ lora_B * scaling into base weights
@@ -47,8 +49,8 @@ class Phi3SmallCausalLMModel(Phi3CausalLMModel):
     """
 
     def preprocess_weights(
-        self, state_dict: dict[str, object]
-    ) -> dict[str, object]:
+        self, state_dict: dict[str, ir.TensorProtocol]
+    ) -> dict[str, ir.TensorProtocol]:
         state_dict = super().preprocess_weights(state_dict)
         q_size = self.config.num_attention_heads * self.config.head_dim
         kv_size = self.config.num_key_value_heads * self.config.head_dim

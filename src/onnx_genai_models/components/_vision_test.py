@@ -5,6 +5,7 @@ import onnx_ir as ir
 import pytest
 
 from onnx_genai_models._testing import (
+    count_op_type,
     create_test_builder,
     create_test_input,
     make_config,
@@ -59,8 +60,6 @@ class TestVisionAttention:
 
     def test_uses_attention_op(self):
         """Verify that VisionAttention uses the ONNX Attention op, not decomposed SDPA."""
-        from onnx_genai_models._testing import count_op_type
-
         attn = VisionAttention(hidden_size=64, num_heads=4)
         b, op, graph = create_test_builder()
         hidden = create_test_input(b, "hidden", [1, 16, 64])

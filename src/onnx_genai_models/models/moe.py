@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import onnx_ir as ir
+
 from onnxscript import nn
 from onnxscript._internal import builder
 
@@ -121,8 +123,8 @@ class Phi3MoECausalLMModel(CausalLMModel):
         self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=False)
 
     def preprocess_weights(
-        self, state_dict: dict[str, object]
-    ) -> dict[str, object]:
+        self, state_dict: dict[str, ir.TensorProtocol]
+    ) -> dict[str, ir.TensorProtocol]:
         return super().preprocess_weights(state_dict)
 
 
@@ -140,6 +142,6 @@ class GPTOSSCausalLMModel(CausalLMModel):
         self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=False)
 
     def preprocess_weights(
-        self, state_dict: dict[str, object]
-    ) -> dict[str, object]:
+        self, state_dict: dict[str, ir.TensorProtocol]
+    ) -> dict[str, ir.TensorProtocol]:
         return super().preprocess_weights(state_dict)

@@ -193,8 +193,8 @@ class Gemma3CausalLMModel(CausalLMModel):
         self.model = Gemma3TextModel(config)
 
     def preprocess_weights(
-        self, state_dict: dict[str, object]
-    ) -> dict[str, object]:
+        self, state_dict: dict[str, ir.TensorProtocol]
+    ) -> dict[str, ir.TensorProtocol]:
         """Preprocess weights, handling language_model prefix from multimodal."""
         for key in list(state_dict.keys()):
             if "language_model." in key:
