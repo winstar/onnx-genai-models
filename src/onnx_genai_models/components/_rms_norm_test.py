@@ -4,7 +4,7 @@ from __future__ import annotations
 import onnx_ir as ir
 from onnxscript.nn import Parameter
 
-from onnx_genai_models.conftest import count_op_type, create_test_builder, create_test_input
+from onnx_genai_models._testing import count_op_type, create_test_builder, create_test_input
 from onnx_genai_models.components._rms_norm import RMSNorm, apply_rms_norm
 
 

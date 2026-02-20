@@ -1,7 +1,7 @@
 """Tests for Attention, MLP, and DecoderLayer modules."""
 from __future__ import annotations
 
-from onnx_genai_models.conftest import count_op_type, create_test_builder, create_test_input, make_config
+from onnx_genai_models._testing import count_op_type, create_test_builder, create_test_input, make_config
 from onnx_genai_models.components._attention import Attention
 from onnx_genai_models.components._decoder import DecoderLayer
 from onnx_genai_models.components._mlp import MLP

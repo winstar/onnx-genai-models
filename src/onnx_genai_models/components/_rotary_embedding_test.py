@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from onnx_genai_models.conftest import create_test_builder, create_test_input, make_config
+from onnx_genai_models._testing import create_test_builder, create_test_input, make_config
 from onnx_genai_models.components._rotary_embedding import (
     DefaultRope,
     LinearRope,
