@@ -135,10 +135,12 @@ def torch_generate_greedy(
     """
     device = next(model.parameters()).device
     ids = torch.from_numpy(input_ids).to(device)
+    attention_mask = torch.ones_like(ids)
 
     with torch.no_grad():
         output = model.generate(
             ids,
+            attention_mask=attention_mask,
             max_new_tokens=max_new_tokens,
             do_sample=False,
             eos_token_id=eos_token_id,
