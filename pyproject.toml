@@ -23,6 +23,8 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 addopts = "--tb=short --color=yes"
+testpaths = ["src"]
+python_files = ["*_test.py"]
 
 [tool.mypy]
 check_untyped_defs = true
