@@ -37,6 +37,40 @@ def load_torch_model(
     return model, tokenizer
 
 
+def load_torch_multimodal_model(
+    model_id: str,
+    dtype: torch.dtype = torch.float32,
+    device: str = "cpu",
+):
+    """Load a HuggingFace multimodal model for reference inference.
+
+    Uses AutoModelForImageTextToText for vision-language models.
+
+    Args:
+        model_id: HuggingFace model identifier.
+        dtype: Model dtype (default float32 for numerical comparison).
+        device: Device to load on.
+
+    Returns:
+        Tuple of (model, tokenizer, image_processor).
+    """
+    import transformers
+
+    tokenizer = transformers.AutoTokenizer.from_pretrained(model_id)
+    processor = transformers.AutoProcessor.from_pretrained(model_id)
+    model = transformers.AutoModelForImageTextToText.from_pretrained(
+        model_id,
+        dtype=dtype,
+        device_map=device,
+    )
+    model.eval()
+
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    return model, tokenizer, processor
+
+
 @torch.no_grad()
 def torch_forward(
     model,
@@ -68,6 +102,69 @@ def torch_forward(
         "input_ids": ids_t,
         "attention_mask": mask_t,
         "position_ids": pos_t,
+        "use_cache": True,
+    }
+
+    if past_key_values is not None:
+        from transformers.cache_utils import DynamicCache
+
+        cache = DynamicCache()
+        for layer_idx, (k, v) in enumerate(past_key_values):
+            cache.update(
+                torch.from_numpy(k).to(device=device, dtype=dtype),
+                torch.from_numpy(v).to(device=device, dtype=dtype),
+                layer_idx,
+            )
+        kwargs["past_key_values"] = cache
+
+    outputs = model(**kwargs)
+    logits = outputs.logits.cpu().numpy()
+
+    present_kv = []
+    cache = outputs.past_key_values
+    for layer_idx in range(len(cache.layers)):
+        k = cache.layers[layer_idx].keys.cpu().numpy()
+        v = cache.layers[layer_idx].values.cpu().numpy()
+        present_kv.append((k, v))
+
+    return logits, present_kv
+
+
+@torch.no_grad()
+def torch_multimodal_forward(
+    model,
+    input_ids: np.ndarray,
+    attention_mask: np.ndarray,
+    position_ids: np.ndarray,
+    pixel_values: np.ndarray,
+    past_key_values: list[tuple[np.ndarray, np.ndarray]] | None = None,
+) -> tuple[np.ndarray, list[tuple[np.ndarray, np.ndarray]]]:
+    """Run a single forward pass on a HuggingFace multimodal model.
+
+    Args:
+        model: HuggingFace multimodal model in eval mode.
+        input_ids: [batch, seq_len] int64 numpy array.
+        attention_mask: [batch, total_seq_len] int64 numpy array.
+        position_ids: [batch, seq_len] int64 numpy array.
+        pixel_values: [batch, channels, height, width] float32 numpy array.
+        past_key_values: Optional list of (key, value) numpy array tuples.
+
+    Returns:
+        Tuple of (logits as numpy, list of (key, value) numpy tuples).
+    """
+    device = next(model.parameters()).device
+    dtype = next(model.parameters()).dtype
+
+    ids_t = torch.from_numpy(input_ids).to(device)
+    mask_t = torch.from_numpy(attention_mask).to(device)
+    pos_t = torch.from_numpy(position_ids).to(device)
+    pv_t = torch.from_numpy(pixel_values).to(device=device, dtype=dtype)
+
+    kwargs: dict = {
+        "input_ids": ids_t,
+        "attention_mask": mask_t,
+        "position_ids": pos_t,
+        "pixel_values": pv_t,
         "use_cache": True,
     }
 
