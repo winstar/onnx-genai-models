@@ -23,8 +23,8 @@ class TestGemma3MultiModalProjector:
             patches_per_image=4, tokens_per_image=4,
         )
         param_names = [n for n, _ in proj.named_parameters()]
-        assert any("norm" in n for n in param_names)
-        assert any("projection" in n for n in param_names)
+        assert any("mm_soft_emb_norm" in n for n in param_names)
+        assert any("mm_input_projection_weight" in n for n in param_names)
 
     def test_forward(self):
         proj = Gemma3MultiModalProjector(

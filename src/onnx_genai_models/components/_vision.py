@@ -219,11 +219,12 @@ class VisionEncoder(nn.Module):
         return hidden_states
 
 
-class VisionModel(nn.Module):
-    """Full SigLIP-style vision model.
+class _VisionModelInner(nn.Module):
+    """Inner module wrapping embeddings + encoder + post_layernorm.
 
-    Combines patch embedding, encoder layers, and final layer norm
-    to produce vision features from pixel values.
+    This exists so that when ``VisionModel`` stores it as
+    ``self.vision_model``, the resulting parameter names match HuggingFace's
+    ``vision_tower.vision_model.embeddings.*`` convention.
     """
 
     def __init__(self, config: ArchitectureConfig):
@@ -256,3 +257,21 @@ class VisionModel(nn.Module):
         hidden_states = self.encoder(op, hidden_states)
         hidden_states = self.post_layernorm(op, hidden_states)
         return hidden_states
+
+
+class VisionModel(nn.Module):
+    """Full SigLIP-style vision model.
+
+    Combines patch embedding, encoder layers, and final layer norm
+    to produce vision features from pixel values.
+
+    The inner ``vision_model`` wrapper ensures parameter names follow
+    HuggingFace's ``vision_tower.vision_model.*`` naming convention.
+    """
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        self.vision_model = _VisionModelInner(config)
+
+    def forward(self, op: builder.OpBuilder, pixel_values):
+        return self.vision_model(op, pixel_values)

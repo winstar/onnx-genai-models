@@ -42,11 +42,11 @@ class Gemma3MultiModalProjector(nn.Module):
         eps: float = 1e-6,
     ):
         super().__init__()
-        self.norm = norm or RMSNorm(vision_hidden_size, eps=eps)
+        self.mm_soft_emb_norm = norm or RMSNorm(vision_hidden_size, eps=eps)
         self.patches_per_image = patches_per_image
         tokens_per_side = int(tokens_per_image**0.5)
         self.pool_kernel = patches_per_image // tokens_per_side
-        self.projection = nn.Parameter(
+        self.mm_input_projection_weight = nn.Parameter(
             [vision_hidden_size, text_hidden_size], name="weight"
         )
 
@@ -77,10 +77,10 @@ class Gemma3MultiModalProjector(nn.Module):
         hidden = op.Transpose(hidden, perm=[0, 2, 1])
 
         # RMSNorm after pooling
-        hidden = self.norm(op, hidden)
+        hidden = self.mm_soft_emb_norm(op, hidden)
 
         # Linear projection: vision_hidden → text_hidden
-        projected = op.MatMul(hidden, self.projection)
+        projected = op.MatMul(hidden, self.mm_input_projection_weight)
         return projected
 
 

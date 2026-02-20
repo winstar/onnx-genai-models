@@ -49,10 +49,15 @@ class Gemma3MultiModalModel(nn.Module):
                 eps=getattr(config, "vision_norm_eps", config.rms_norm_eps),
             ),
         )
+        # Store as language_model so weight names become
+        # language_model.model.* and language_model.lm_head.*
         self.language_model = Gemma3CausalLMModel(config)
         self.input_mixer = InputMixer(
             image_token_id=config.image_token_id or 0,
         )
+        # Convenience aliases (not stored as sub-modules)
+        self._text_model = self.language_model.model
+        self._lm_head = self.language_model.lm_head
 
     def forward(
         self,
@@ -68,15 +73,15 @@ class Gemma3MultiModalModel(nn.Module):
         vision_embeddings = self.multi_modal_projector(op, vision_features)
 
         # Get text embeddings
-        text_embeddings = self.language_model.model.embed_tokens(op, input_ids)
+        text_embeddings = self._text_model.embed_tokens(op, input_ids)
 
         # Mix vision into text at placeholder positions
         mixed_embeddings = self.input_mixer(op, text_embeddings, vision_embeddings, input_ids)
 
         # Run text model from embeddings (bypass embed_tokens)
         position_embeddings_dict = {
-            "full_attention": self.language_model.model.rotary_emb(op, position_ids),
-            "sliding_attention": self.language_model.model.rotary_emb_local(op, position_ids),
+            "full_attention": self._text_model.rotary_emb(op, position_ids),
+            "sliding_attention": self._text_model.rotary_emb_local(op, position_ids),
         }
 
         attention_bias_dict = {
@@ -89,16 +94,16 @@ class Gemma3MultiModalModel(nn.Module):
                 op,
                 input_ids=input_ids,
                 attention_mask=attention_mask,
-                sliding_window=self.language_model.model.sliding_window,
+                sliding_window=self._text_model.sliding_window,
             ),
         }
 
         hidden_states = mixed_embeddings
         present_key_values = []
-        past_kvs = past_key_values or [None] * len(self.language_model.model.layers)
+        past_kvs = past_key_values or [None] * len(self._text_model.layers)
         for layer, layer_type, past_kv in zip(
-            self.language_model.model.layers,
-            self.language_model.model.layer_types,
+            self._text_model.layers,
+            self._text_model.layer_types,
             past_kvs,
         ):
             hidden_states, present_kv = layer(
@@ -110,40 +115,23 @@ class Gemma3MultiModalModel(nn.Module):
             )
             present_key_values.append(present_kv)
 
-        hidden_states = self.language_model.model.norm(op, hidden_states)
-        logits = self.language_model.lm_head(op, hidden_states)
+        hidden_states = self._text_model.norm(op, hidden_states)
+        logits = self._lm_head(op, hidden_states)
         return logits, present_key_values
 
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Rename HuggingFace weight keys to match our model's naming.
+        """Preprocess weights, handling weight tying.
 
-        Mappings:
-        - ``language_model.model.X`` → ``X``
-        - ``vision_tower.vision_model.X`` → ``vision_tower.X``
-        - ``multi_modal_projector.mm_input_projection_weight`` →
-          ``multi_modal_projector.weight``
-        - ``multi_modal_projector.mm_soft_emb_norm.X`` →
-          ``multi_modal_projector.norm.X``
+        Parameter names in the module tree now match HuggingFace's naming
+        convention (``language_model.model.*``, ``vision_tower.vision_model.*``,
+        ``multi_modal_projector.mm_*``), so no renaming is needed.
         """
-        renamed: dict[str, torch.Tensor] = {}
-        for key, value in state_dict.items():
-            new_key = key
-            if new_key.startswith("language_model.model."):
-                new_key = new_key[len("language_model.model."):]
-            elif new_key.startswith("vision_tower.vision_model."):
-                new_key = "vision_tower." + new_key[len("vision_tower.vision_model."):]
-            if new_key == "multi_modal_projector.mm_input_projection_weight":
-                new_key = "multi_modal_projector.weight"
-            elif new_key.startswith("multi_modal_projector.mm_soft_emb_norm."):
-                new_key = new_key.replace(
-                    "multi_modal_projector.mm_soft_emb_norm.",
-                    "multi_modal_projector.norm.",
-                )
-            renamed[new_key] = value
         # Handle weight tying
         if self.config.tie_word_embeddings:
-            if "lm_head.weight" not in renamed and "embed_tokens.weight" in renamed:
-                renamed["lm_head.weight"] = renamed["embed_tokens.weight"]
-        return renamed
+            embed_key = "language_model.model.embed_tokens.weight"
+            head_key = "language_model.lm_head.weight"
+            if head_key not in state_dict and embed_key in state_dict:
+                state_dict[head_key] = state_dict[embed_key]
+        return state_dict
