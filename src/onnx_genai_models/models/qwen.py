@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import onnx_ir as ir
+import torch
 
 from onnx_genai_models.models.base import CausalLMModel
 
@@ -32,8 +32,8 @@ class Qwen25VLCausalLMModel(CausalLMModel):
     """
 
     def preprocess_weights(
-        self, state_dict: dict[str, ir.TensorProtocol]
-    ) -> dict[str, ir.TensorProtocol]:
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         # Handle language_model prefix from multimodal model
         for key in list(state_dict.keys()):
             if "language_model." in key:

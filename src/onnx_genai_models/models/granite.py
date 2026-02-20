@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import onnx_ir as ir
+import torch
 from onnxscript import nn
 from onnxscript._internal import builder
 
@@ -63,6 +63,6 @@ class GraniteCausalLMModel(CausalLMModel):
     """
 
     def preprocess_weights(
-        self, state_dict: dict[str, ir.TensorProtocol]
-    ) -> dict[str, ir.TensorProtocol]:
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         return super().preprocess_weights(state_dict)

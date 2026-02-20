@@ -41,7 +41,9 @@ import json
 import logging
 
 import onnx_ir as ir
+import torch
 import tqdm
+from onnx_ir import tensor_adapters
 from onnxscript import nn
 
 from onnx_genai_models._configs import ArchitectureConfig
@@ -182,28 +184,48 @@ MODEL_MAP = registry._map
 # ---------------------------------------------------------------------------
 
 
-def apply_weights(model: ir.Model, state_dict: dict[str, ir.TensorProtocol]) -> None:
+def apply_weights(
+    model: ir.Model, state_dict: dict[str, torch.Tensor]
+) -> None:
     """Apply weights from a state dict to an ONNX model.
 
-    When the weight dtype differs from the initializer's declared type
-    (e.g. bfloat16 weights into a float32 graph), the initializer type
-    is updated to match the weight dtype.
+    When the weight dtype differs from the initializer's declared type,
+    ``ir.LazyTensor`` is used to lazily cast the tensor at serialization
+    time, avoiding eager memory allocation.
 
     Args:
         model: The ONNX IR model.
-        state_dict: Mapping of parameter names to tensor data.
+        state_dict: Mapping of parameter names to torch tensors.
     """
     for name, tensor in state_dict.items():
         if name not in model.graph.initializers:
-            logger.warning("Weight '%s' not found in the model. Skipped applying.", name)
+            logger.warning(
+                "Weight '%s' not found in the model. Skipped applying.",
+                name,
+            )
             continue
 
         initializer = model.graph.initializers[name]
-        ir_tensor = ir.tensor(tensor, name=name)
+        onnx_dtype = initializer.dtype
+        assert onnx_dtype is not None
+        target_dtype = tensor_adapters.to_torch_dtype(onnx_dtype)
+
+        if tensor.dtype != target_dtype:
+
+            def tensor_func(
+                t=tensor, dt=target_dtype, n=name
+            ) -> tensor_adapters.TorchTensor:
+                return tensor_adapters.TorchTensor(t.to(dt), name=n)
+
+            ir_tensor = ir.LazyTensor(
+                tensor_func,
+                dtype=onnx_dtype,
+                shape=ir.Shape(tensor.shape),
+                name=name,
+            )
+        else:
+            ir_tensor = tensor_adapters.TorchTensor(tensor, name)
         initializer.const_value = ir_tensor
-        # Update type annotation to match actual weight dtype
-        if ir_tensor.dtype is not None and initializer.dtype != ir_tensor.dtype:
-            initializer.type = ir.TensorType(ir_tensor.dtype)
 
 
 # ---------------------------------------------------------------------------
@@ -404,7 +426,7 @@ def build_package(
     return pkg
 
 
-def _download_weights(model_id: str) -> dict[str, ir.TensorProtocol]:
+def _download_weights(model_id: str) -> dict[str, torch.Tensor]:
     """Download weights from HuggingFace and return as a state dict."""
     import safetensors.torch
     from huggingface_hub import hf_hub_download
@@ -428,10 +450,9 @@ def _download_weights(model_id: str) -> dict[str, ir.TensorProtocol]:
     for tensor_file in all_files:
         paths.append(hf_hub_download(repo_id=model_id, filename=tensor_file))
 
-    state_dict: dict[str, ir.TensorProtocol] = {}
+    state_dict: dict[str, torch.Tensor] = {}
     for path in tqdm.tqdm(paths, desc="Loading weights"):
-        for name, tensor in safetensors.torch.load_file(path).items():
-            state_dict[name] = ir.tensor(tensor)
+        state_dict.update(safetensors.torch.load_file(path))
     return state_dict
 
 

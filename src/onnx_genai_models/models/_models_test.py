@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import numpy as np
 import onnx_ir as ir
 import pytest
+import torch
 
 from onnx_genai_models._exporter import (
     MODEL_MAP,
@@ -43,7 +43,7 @@ class TestCausalLMModel:
         config = make_config(tie_word_embeddings=True)
         model = CausalLMModel(config)
 
-        weight = ir.tensor(np.zeros((100, 64), dtype=np.float32))
+        weight = torch.zeros(100, 64)
         sd = {"lm_head.weight": weight}
         sd = model.preprocess_weights(sd)
         assert "model.embed_tokens.weight" in sd
@@ -52,7 +52,7 @@ class TestCausalLMModel:
     def test_preprocess_weights_no_tied(self):
         config = make_config(tie_word_embeddings=False)
         model = CausalLMModel(config)
-        sd = {"lm_head.weight": ir.tensor(np.zeros((100, 64), dtype=np.float32))}
+        sd = {"lm_head.weight": torch.zeros(100, 64)}
         sd = model.preprocess_weights(sd)
         assert "model.embed_tokens.weight" not in sd
 

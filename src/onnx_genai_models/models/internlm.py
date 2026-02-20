@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import numpy as np
-import onnx_ir as ir
+import torch
 
 from onnx_genai_models.models.base import CausalLMModel
 
@@ -20,8 +19,8 @@ class InternLM2CausalLMModel(CausalLMModel):
     """
 
     def preprocess_weights(
-        self, state_dict: dict[str, ir.TensorProtocol]
-    ) -> dict[str, ir.TensorProtocol]:
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         state_dict = super().preprocess_weights(state_dict)
 
         q_size = self.config.num_attention_heads * self.config.head_dim
@@ -51,44 +50,42 @@ class InternLM2CausalLMModel(CausalLMModel):
 
             # Handle combined wqkv projection
             if "self_attn.wqkv.weight" in key:
-                weight = state_dict.pop(key).numpy()
-                wqkv_grouped = np.reshape(
-                    weight,
-                    (
-                        self.config.num_key_value_heads,
-                        group_size,
-                        self.config.head_dim,
-                        self.config.hidden_size,
-                    ),
+                weight = state_dict.pop(key)
+                wqkv_grouped = weight.reshape(
+                    self.config.num_key_value_heads,
+                    group_size,
+                    self.config.head_dim,
+                    self.config.hidden_size,
                 )
                 q_weight = wqkv_grouped[:, :num_kv_groups, :, :].reshape(
                     q_size, self.config.hidden_size
                 )
-                k_weight = wqkv_grouped[:, -2, :, :].reshape(kv_size, self.config.hidden_size)
-                v_weight = wqkv_grouped[:, -1, :, :].reshape(kv_size, self.config.hidden_size)
+                k_weight = wqkv_grouped[:, -2, :, :].reshape(
+                    kv_size, self.config.hidden_size
+                )
+                v_weight = wqkv_grouped[:, -1, :, :].reshape(
+                    kv_size, self.config.hidden_size
+                )
 
                 prefix = key.replace("wqkv.weight", "")
-                state_dict[f"{prefix}q_proj.weight"] = ir.tensor(q_weight)
-                state_dict[f"{prefix}k_proj.weight"] = ir.tensor(k_weight)
-                state_dict[f"{prefix}v_proj.weight"] = ir.tensor(v_weight)
+                state_dict[f"{prefix}q_proj.weight"] = q_weight
+                state_dict[f"{prefix}k_proj.weight"] = k_weight
+                state_dict[f"{prefix}v_proj.weight"] = v_weight
 
             elif "self_attn.wqkv.bias" in key:
-                bias = state_dict.pop(key).numpy()
-                bias_grouped = np.reshape(
-                    bias,
-                    (
-                        self.config.num_key_value_heads,
-                        group_size,
-                        self.config.head_dim,
-                    ),
+                bias = state_dict.pop(key)
+                bias_grouped = bias.reshape(
+                    self.config.num_key_value_heads,
+                    group_size,
+                    self.config.head_dim,
                 )
                 q_bias = bias_grouped[:, :num_kv_groups, :].reshape(q_size)
                 k_bias = bias_grouped[:, -2, :].reshape(kv_size)
                 v_bias = bias_grouped[:, -1, :].reshape(kv_size)
 
                 prefix = key.replace("wqkv.bias", "")
-                state_dict[f"{prefix}q_proj.bias"] = ir.tensor(q_bias)
-                state_dict[f"{prefix}k_proj.bias"] = ir.tensor(k_bias)
-                state_dict[f"{prefix}v_proj.bias"] = ir.tensor(v_bias)
+                state_dict[f"{prefix}q_proj.bias"] = q_bias
+                state_dict[f"{prefix}k_proj.bias"] = k_bias
+                state_dict[f"{prefix}v_proj.bias"] = v_bias
 
         return state_dict

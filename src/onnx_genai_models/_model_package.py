@@ -22,6 +22,8 @@ import os
 from collections.abc import Iterator
 
 import onnx_ir as ir
+import torch
+from onnx_ir import tensor_adapters
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +114,7 @@ class ModelPackage:
 
     def apply_weights(
         self,
-        state_dict: dict[str, ir.TensorProtocol],
+        state_dict: dict[str, torch.Tensor],
         prefix_map: dict[str, str] | None = None,
     ) -> None:
         """Apply weights from a state dict across component models.
@@ -122,7 +124,7 @@ class ModelPackage:
         weights by prefix to the correct component.
 
         Args:
-            state_dict: Mapping of parameter names to tensor data.
+            state_dict: Mapping of parameter names to torch tensors.
             prefix_map: Optional mapping from weight-name prefix to component
                 name. For example::
 
@@ -145,8 +147,10 @@ class ModelPackage:
             return
 
         # Route by prefix
-        routed: dict[str, dict[str, ir.TensorProtocol]] = {name: {} for name in self._models}
-        unmatched: dict[str, ir.TensorProtocol] = {}
+        routed: dict[str, dict[str, torch.Tensor]] = {
+            name: {} for name in self._models
+        }
+        unmatched: dict[str, torch.Tensor] = {}
 
         for weight_name, tensor in state_dict.items():
             matched = False
@@ -161,7 +165,9 @@ class ModelPackage:
                 unmatched[weight_name] = tensor
 
         for component_name, component_weights in routed.items():
-            _apply_weights_to_model(self._models[component_name], component_weights)
+            _apply_weights_to_model(
+                self._models[component_name], component_weights
+            )
 
         # Try unmatched weights against all models
         if unmatched:
@@ -169,12 +175,36 @@ class ModelPackage:
                 _apply_weights_to_model(model, unmatched)
 
 
-def _apply_weights_to_model(model: ir.Model, state_dict: dict[str, ir.TensorProtocol]) -> None:
-    """Apply weights to a single model (internal helper)."""
+def _apply_weights_to_model(
+    model: ir.Model, state_dict: dict[str, torch.Tensor]
+) -> None:
+    """Apply weights to a single model (internal helper).
+
+    Uses ``ir.LazyTensor`` to lazily cast weights when the dtype doesn't
+    match the graph's declared initializer type.
+    """
     for name, tensor in state_dict.items():
         if name not in model.graph.initializers:
             continue
-        onnx_dtype = model.graph.initializers[name].dtype
+
+        initializer = model.graph.initializers[name]
+        onnx_dtype = initializer.dtype
         assert onnx_dtype is not None
-        ir_tensor = ir.tensor(tensor, name=name)
-        model.graph.initializers[name].const_value = ir_tensor
+        target_dtype = tensor_adapters.to_torch_dtype(onnx_dtype)
+
+        if tensor.dtype != target_dtype:
+
+            def tensor_func(
+                t=tensor, dt=target_dtype, n=name
+            ) -> tensor_adapters.TorchTensor:
+                return tensor_adapters.TorchTensor(t.to(dt), name=n)
+
+            ir_tensor = ir.LazyTensor(
+                tensor_func,
+                dtype=onnx_dtype,
+                shape=ir.Shape(tensor.shape),
+                name=name,
+            )
+        else:
+            ir_tensor = tensor_adapters.TorchTensor(tensor, name)
+        initializer.const_value = ir_tensor

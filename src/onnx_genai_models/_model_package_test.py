@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import numpy as np
 import onnx_ir as ir
+import torch
 
 from onnx_genai_models._exporter import build_from_module, build_package_from_module
 from onnx_genai_models._model_package import ModelPackage
@@ -124,7 +124,7 @@ class TestModelPackageApplyWeights:
         init_names = list(model.graph.initializers.keys())
         name = init_names[0]
         shape = list(model.graph.initializers[name].shape)
-        weight = np.ones(shape, dtype=np.float32)
+        weight = torch.ones(shape)
 
         pkg.apply_weights({name: weight})
         assert model.graph.initializers[name].const_value is not None
@@ -141,7 +141,7 @@ class TestModelPackageApplyWeights:
         # Get a weight name from model1
         init_name = next(iter(model1.graph.initializers.keys()))
         shape = list(model1.graph.initializers[init_name].shape)
-        weight = np.ones(shape, dtype=np.float32)
+        weight = torch.ones(shape)
 
         # Route via prefix
         pkg.apply_weights(

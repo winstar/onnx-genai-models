@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 
 import numpy as np
-import onnx_ir as ir
+import torch
 from onnxscript import nn
 from onnxscript._internal import builder
 
@@ -178,8 +178,8 @@ class Gemma3CausalLMModel(CausalLMModel):
         self.model = Gemma3TextModel(config)
 
     def preprocess_weights(
-        self, state_dict: dict[str, ir.TensorProtocol]
-    ) -> dict[str, ir.TensorProtocol]:
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         """Preprocess weights, handling language_model prefix from multimodal."""
         for key in list(state_dict.keys()):
             if "language_model." in key:

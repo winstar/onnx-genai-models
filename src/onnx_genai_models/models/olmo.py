@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import numpy as np
-import onnx_ir as ir
+import torch
 
 from onnx_genai_models.models.base import CausalLMModel
 
@@ -14,8 +13,8 @@ class OLMoCausalLMModel(CausalLMModel):
     """
 
     def preprocess_weights(
-        self, state_dict: dict[str, ir.TensorProtocol]
-    ) -> dict[str, ir.TensorProtocol]:
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         state_dict = super().preprocess_weights(state_dict)
 
         # Initialize missing layernorm weights to ones and biases to zeros
@@ -23,11 +22,11 @@ class OLMoCausalLMModel(CausalLMModel):
             if name not in state_dict:
                 if "layernorm" in name or "norm" in name:
                     if "weight" in name:
-                        state_dict[name] = ir.tensor(
-                            np.ones(list(param.shape), dtype=np.float32)
+                        state_dict[name] = torch.ones(
+                            list(param.shape), dtype=torch.float32
                         )
                     elif "bias" in name:
-                        state_dict[name] = ir.tensor(
-                            np.zeros(list(param.shape), dtype=np.float32)
+                        state_dict[name] = torch.zeros(
+                            list(param.shape), dtype=torch.float32
                         )
         return state_dict

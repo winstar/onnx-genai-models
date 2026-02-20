@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import onnx_ir as ir
+import torch
 
 from onnx_genai_models.models.base import CausalLMModel
 
@@ -13,8 +13,8 @@ class ChatGLMCausalLMModel(CausalLMModel):
     """
 
     def preprocess_weights(
-        self, state_dict: dict[str, ir.TensorProtocol]
-    ) -> dict[str, ir.TensorProtocol]:
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         state_dict = super().preprocess_weights(state_dict)
         for key in list(state_dict.keys()):
             # Map ChatGLM MLP attribute names

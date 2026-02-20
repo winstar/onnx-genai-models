@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import logging
 
-import numpy as np
 import onnx_ir as ir
 import pytest
+import torch
 
 from onnx_genai_models._exporter import (
     MODEL_MAP,
@@ -77,7 +77,7 @@ class TestApplyWeights:
         assert len(init_names) > 0
         name = init_names[0]
         shape = list(model.graph.initializers[name].shape)
-        weight = ir.tensor(np.ones(shape, dtype=np.float32))
+        weight = torch.ones(shape)
 
         apply_weights(model, {name: weight})
         assert model.graph.initializers[name].const_value is not None
@@ -89,7 +89,7 @@ class TestApplyWeights:
 
         with caplog.at_level(logging.WARNING):
             apply_weights(
-                model, {"nonexistent.weight": ir.tensor(np.zeros(1, dtype=np.float32))}
+                model, {"nonexistent.weight": torch.zeros(1)}
             )
         assert "not found in the model" in caplog.text
 

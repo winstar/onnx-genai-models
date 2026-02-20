@@ -7,7 +7,7 @@ separate vision_encoder and text_decoder components.
 
 from __future__ import annotations
 
-import onnx_ir as ir
+import torch
 from onnxscript import nn
 from onnxscript._internal import builder
 
@@ -110,6 +110,6 @@ class Gemma3MultiModalModel(nn.Module):
         return logits, present_key_values
 
     def preprocess_weights(
-        self, state_dict: dict[str, ir.TensorProtocol]
-    ) -> dict[str, ir.TensorProtocol]:
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         return state_dict
