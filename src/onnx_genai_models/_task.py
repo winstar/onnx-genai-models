@@ -1,0 +1,184 @@
+"""Model tasks that define graph I/O structure for different use cases.
+
+A ModelTask encapsulates how to wire an onnxscript.nn.Module into an ONNX
+graph: what inputs to create, how to invoke the module, and how to name
+the outputs. Different tasks produce models with different I/O contracts.
+
+Example::
+
+    from onnx_genai_models import CausalLMTask, build_from_module
+
+    task = CausalLMTask()
+    model = build_from_module(my_module, config, task=task)
+"""
+
+from __future__ import annotations
+
+__all__ = ["ModelTask", "CausalLMTask", "get_task"]
+
+from abc import ABC, abstractmethod
+
+import onnx_ir as ir
+from onnxscript.nn import Module
+
+from onnx_genai_models._configs import ArchitectureConfig
+from onnx_genai_models._graph_builder import UniqueNameGraphBuilder
+
+
+class ModelTask(ABC):
+    """Abstract base defining how to wire a module into an ONNX graph.
+
+    Subclass this to support new model tasks (e.g. feature extraction,
+    sequence classification). Each task defines its own graph I/O contract.
+    """
+
+    @abstractmethod
+    def build_graph(
+        self,
+        module: Module,
+        config: ArchitectureConfig,
+        opset_version: int = 23,
+    ) -> ir.Model:
+        """Build the complete ONNX model for this task.
+
+        Args:
+            module: The onnxscript.nn.Module to wire into the graph.
+            config: Architecture configuration.
+            opset_version: ONNX opset version.
+
+        Returns:
+            The built ONNX IR model.
+        """
+        ...
+
+
+class CausalLMTask(ModelTask):
+    """Causal language model with KV cache for text generation.
+
+    Inputs:
+        - input_ids: [batch, sequence_len] INT64
+        - attention_mask: [batch, total_seq_len] INT64
+        - position_ids: [batch, sequence_len] INT64
+        - past_key_values.{i}.key: [batch, num_kv_heads, past_seq_len, head_dim] FLOAT
+        - past_key_values.{i}.value: [batch, num_kv_heads, past_seq_len, head_dim] FLOAT
+
+    Outputs:
+        - logits: FLOAT
+        - present.{i}.key: FLOAT
+        - present.{i}.value: FLOAT
+
+    The module's ``forward()`` must accept
+    ``(op, input_ids, attention_mask, position_ids, past_key_values)``
+    and return ``(logits, list_of_(key, value)_tuples)``.
+    """
+
+    def build_graph(
+        self,
+        module: Module,
+        config: ArchitectureConfig,
+        opset_version: int = 23,
+    ) -> ir.Model:
+        batch = ir.SymbolicDim("batch")
+        seq_len = ir.SymbolicDim("sequence_len")
+        past_seq_len = ir.SymbolicDim("past_sequence_len")
+
+        input_ids = ir.Value(
+            name="input_ids",
+            shape=ir.Shape([batch, seq_len]),
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+        attention_mask = ir.Value(
+            name="attention_mask",
+            shape=ir.Shape([batch, None]),  # past_seq_len + seq_len
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+        position_ids = ir.Value(
+            name="position_ids",
+            shape=ir.Shape([batch, seq_len]),
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+
+        graph_inputs = [input_ids, attention_mask, position_ids]
+
+        num_hidden_layers = config.num_hidden_layers
+        num_kv_heads = config.num_key_value_heads
+        head_dim = config.head_dim
+
+        past_key_values = []
+        for i in range(num_hidden_layers):
+            past_key = ir.Value(
+                name=f"past_key_values.{i}.key",
+                shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
+                type=ir.TensorType(ir.DataType.FLOAT),
+            )
+            past_value = ir.Value(
+                name=f"past_key_values.{i}.value",
+                shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
+                type=ir.TensorType(ir.DataType.FLOAT),
+            )
+            graph_inputs.extend([past_key, past_value])
+            past_key_values.append((past_key, past_value))
+
+        graph = ir.Graph(
+            graph_inputs,
+            [],
+            nodes=[],
+            name="main_graph",
+            opset_imports={"": opset_version},
+        )
+        builder = UniqueNameGraphBuilder(graph)
+        op = builder.op
+
+        # Invoke the module
+        logits, present_key_values = module(
+            op,
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+        )
+
+        # Register outputs
+        logits.name = "logits"
+        graph.outputs.append(logits)
+        for i, (present_key, present_value) in enumerate(present_key_values):
+            present_key.name = f"present.{i}.key"
+            present_value.name = f"present.{i}.value"
+            graph.outputs.append(present_key)
+            graph.outputs.append(present_value)
+
+        model = ir.Model(graph, ir_version=10)
+        model.producer_name = "onnx_genai_models"
+        model.producer_version = "0.1.0"
+        return model
+
+
+# ---------------------------------------------------------------------------
+# Task registry
+# ---------------------------------------------------------------------------
+
+TASK_REGISTRY: dict[str, type[ModelTask]] = {
+    "text-generation": CausalLMTask,
+}
+
+
+def get_task(task: str | ModelTask) -> ModelTask:
+    """Resolve a task name or instance to a ModelTask.
+
+    Args:
+        task: Either a task name string (e.g. ``"text-generation"``) or
+            a ``ModelTask`` instance.
+
+    Returns:
+        A ``ModelTask`` instance.
+
+    Raises:
+        ValueError: If the task name is not registered.
+    """
+    if isinstance(task, ModelTask):
+        return task
+    if task not in TASK_REGISTRY:
+        raise ValueError(
+            f"Unknown task '{task}'. Available tasks: {sorted(TASK_REGISTRY)}"
+        )
+    return TASK_REGISTRY[task]()

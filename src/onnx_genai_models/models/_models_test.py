@@ -1,13 +1,12 @@
 """Tests for model building — end-to-end graph construction for all architectures."""
 from __future__ import annotations
 
-import os
-
 import onnx_ir as ir
 import pytest
 
 from onnx_genai_models.conftest import make_config
-from onnx_genai_models._exporter import MODEL_MAP, build_model
+from onnx_genai_models._exporter import MODEL_MAP, apply_weights, build_from_module, registry
+from onnx_genai_models._task import CausalLMTask
 from onnx_genai_models.models.base import CausalLMModel, TextModel
 
 
@@ -52,10 +51,11 @@ class TestCausalLMModel:
         assert "model.embed_tokens.weight" not in sd
 
 
-class TestBuildModel:
+class TestBuildFromModule:
     def test_build_base_model(self):
         config = make_config()
-        model = build_model(CausalLMModel, config)
+        module = CausalLMModel(config)
+        model = build_from_module(module, config)
         assert isinstance(model, ir.Model)
         assert model.graph.num_nodes() > 0
         assert len(model.graph.inputs) > 0
@@ -63,7 +63,8 @@ class TestBuildModel:
 
     def test_build_model_inputs(self):
         config = make_config()
-        model = build_model(CausalLMModel, config)
+        module = CausalLMModel(config)
+        model = build_from_module(module, config)
         input_names = [v.name for v in model.graph.inputs]
         assert "input_ids" in input_names
         assert "attention_mask" in input_names
@@ -73,7 +74,8 @@ class TestBuildModel:
 
     def test_build_model_outputs(self):
         config = make_config()
-        model = build_model(CausalLMModel, config)
+        module = CausalLMModel(config)
+        model = build_from_module(module, config)
         output_names = [v.name for v in model.graph.outputs]
         assert "logits" in output_names
         assert "present.0.key" in output_names
@@ -81,7 +83,8 @@ class TestBuildModel:
 
     def test_build_model_num_kv_caches(self):
         config = make_config(num_hidden_layers=3)
-        model = build_model(CausalLMModel, config)
+        module = CausalLMModel(config)
+        model = build_from_module(module, config)
         output_names = [v.name for v in model.graph.outputs]
         for i in range(3):
             assert f"present.{i}.key" in output_names
@@ -89,7 +92,8 @@ class TestBuildModel:
 
     def test_build_model_has_initializers(self):
         config = make_config()
-        model = build_model(CausalLMModel, config)
+        module = CausalLMModel(config)
+        model = build_from_module(module, config)
         init_names = list(model.graph.initializers.keys())
         assert len(init_names) > 0
         assert any("embed_tokens" in n for n in init_names)
@@ -97,11 +101,26 @@ class TestBuildModel:
 
     def test_build_model_save_load_roundtrip(self, tmp_path):
         config = make_config()
-        model = build_model(CausalLMModel, config)
+        module = CausalLMModel(config)
+        model = build_from_module(module, config)
         path = str(tmp_path / "test_roundtrip.onnx")
         ir.save(model, path)
         loaded = ir.load(path)
         assert loaded.graph.num_nodes() == model.graph.num_nodes()
+
+    def test_build_with_task_instance(self):
+        config = make_config()
+        module = CausalLMModel(config)
+        model = build_from_module(module, config, task=CausalLMTask())
+        assert isinstance(model, ir.Model)
+        assert model.graph.num_nodes() > 0
+
+    def test_build_with_task_string(self):
+        config = make_config()
+        module = CausalLMModel(config)
+        model = build_from_module(module, config, task="text-generation")
+        assert isinstance(model, ir.Model)
+        assert model.graph.num_nodes() > 0
 
 
 # Parametrized tests for all model classes that use the base config
@@ -133,7 +152,8 @@ def test_build_model_architecture(arch):
     """Test that each architecture builds a valid ONNX model."""
     config = make_config()
     model_class = MODEL_MAP[arch]
-    model = build_model(model_class, config)
+    module = model_class(config)
+    model = build_from_module(module, config)
     assert isinstance(model, ir.Model)
     assert model.graph.num_nodes() > 0
     assert len(model.graph.outputs) >= 1
@@ -143,13 +163,15 @@ def test_build_model_architecture(arch):
 
 def test_build_gemma_model():
     config = make_config()
-    model = build_model(MODEL_MAP["gemma"], config)
+    module = MODEL_MAP["gemma"](config)
+    model = build_from_module(module, config)
     assert model.graph.num_nodes() > 0
 
 
 def test_build_gemma2_model():
     config = make_config(sliding_window=8)
-    model = build_model(MODEL_MAP["gemma2"], config)
+    module = MODEL_MAP["gemma2"](config)
+    model = build_from_module(module, config)
     assert model.graph.num_nodes() > 0
 
 
@@ -160,7 +182,8 @@ def test_build_gemma3_text_model():
         attn_qk_norm=True,
         rope_local_base_freq=10_000.0,
     )
-    model = build_model(MODEL_MAP["gemma3_text"], config)
+    module = MODEL_MAP["gemma3_text"](config)
+    model = build_from_module(module, config)
     assert model.graph.num_nodes() > 0
 
 
@@ -171,7 +194,8 @@ def test_build_gemma3_model():
         attn_qk_norm=True,
         rope_local_base_freq=10_000.0,
     )
-    model = build_model(MODEL_MAP["gemma3"], config)
+    module = MODEL_MAP["gemma3"](config)
+    model = build_from_module(module, config)
     assert model.graph.num_nodes() > 0
 
 
@@ -180,17 +204,39 @@ def test_build_smollm3_model():
         sliding_window=8,
         layer_types=["full_attention", "sliding_attention"],
     )
-    model = build_model(MODEL_MAP["smollm3"], config)
+    module = MODEL_MAP["smollm3"](config)
+    model = build_from_module(module, config)
     assert model.graph.num_nodes() > 0
 
 
-class TestModelMap:
-    def test_model_map_not_empty(self):
-        assert len(MODEL_MAP) > 0
+class TestModelRegistry:
+    def test_registry_not_empty(self):
+        assert len(registry) > 0
 
-    def test_model_map_has_24_architectures(self):
+    def test_registry_has_24_architectures(self):
+        assert len(registry) == 24
+
+    def test_all_registry_values_are_callable(self):
+        for name in registry.architectures():
+            cls = registry.get(name)
+            assert callable(cls), f"registry['{name}'] is not callable"
+
+    def test_register_custom_architecture(self):
+        from onnx_genai_models._exporter import ModelRegistry
+
+        reg = ModelRegistry()
+        reg.register("test_arch", CausalLMModel)
+        assert "test_arch" in reg
+        assert reg.get("test_arch") is CausalLMModel
+
+    def test_get_unknown_raises(self):
+        from onnx_genai_models._exporter import ModelRegistry
+
+        reg = ModelRegistry()
+        with pytest.raises(KeyError, match="not registered"):
+            reg.get("nonexistent")
+
+    def test_model_map_backward_compat(self):
+        """MODEL_MAP dict still works for backward compatibility."""
         assert len(MODEL_MAP) == 24
-
-    def test_all_model_map_values_are_callable(self):
-        for name, cls in MODEL_MAP.items():
-            assert callable(cls), f"MODEL_MAP['{name}'] is not callable"
+        assert "llama" in MODEL_MAP

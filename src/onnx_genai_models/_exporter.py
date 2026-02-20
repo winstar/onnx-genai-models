@@ -1,159 +1,183 @@
+"""Model building API.
+
+This module provides the main entry points for building ONNX models:
+
+- :func:`build` — Build from a HuggingFace model ID with optional custom module.
+- :func:`build_from_module` — Build from a module instance and config.
+- :func:`apply_weights` — Apply weights to a built model.
+- :class:`ModelRegistry` — Registry mapping architecture names to module classes.
+
+Example::
+
+    from onnx_genai_models import build, build_from_module, CausalLMTask
+
+    # From HuggingFace model ID (auto-detects architecture)
+    model = build("meta-llama/Llama-3-8B")
+
+    # With a custom module class
+    model = build("meta-llama/Llama-3-8B", module_class=MyCustomModule)
+
+    # From a module instance (no HuggingFace dependency)
+    module = MyModule(config)
+    model = build_from_module(module, config)
+
+    # With a custom task
+    model = build_from_module(module, config, task=CausalLMTask())
+"""
+
 from __future__ import annotations
 
-__all__ = ["build_model", "apply_weights", "build_text_gen_model"]
+__all__ = [
+    "ModelRegistry",
+    "apply_weights",
+    "build",
+    "build_from_module",
+    "registry",
+]
 
 import json
 import logging
 
 import onnx_ir as ir
 import tqdm
-from onnx_ir import tensor_adapters
+from onnxscript.nn import Module
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models._graph_builder import UniqueNameGraphBuilder
-from onnx_genai_models.models import (
-    CausalLMModel,
-    ChatGLMCausalLMModel,
-    ErnieCausalLMModel,
-    Gemma2CausalLMModel,
-    Gemma3CausalLMModel,
-    GemmaCausalLMModel,
-    GPTOSSCausalLMModel,
-    GraniteCausalLMModel,
-    InternLM2CausalLMModel,
-    NemotronCausalLMModel,
-    OLMoCausalLMModel,
-    Phi3CausalLMModel,
-    Phi3MoECausalLMModel,
-    Phi3SmallCausalLMModel,
-    Phi3VCausalLMModel,
-    Phi4MMCausalLMModel,
-    PhiCausalLMModel,
-    Qwen25VLCausalLMModel,
-    Qwen3CausalLMModel,
-    QwenCausalLMModel,
-    SmolLM3CausalLMModel,
-)
+from onnx_genai_models._task import CausalLMTask, ModelTask, get_task
 
 logger = logging.getLogger(__name__)
 
-MODEL_MAP = {
-    "chatglm": ChatGLMCausalLMModel,
-    "ernie4_5": ErnieCausalLMModel,
-    "gemma": GemmaCausalLMModel,
-    "gemma2": Gemma2CausalLMModel,
-    "gemma3": Gemma3CausalLMModel,
-    "gemma3_text": Gemma3CausalLMModel,
-    "gptoss": GPTOSSCausalLMModel,
-    "granite": GraniteCausalLMModel,
-    "internlm2": InternLM2CausalLMModel,
-    "llama": CausalLMModel,
-    "mistral": CausalLMModel,
-    "nemotron": NemotronCausalLMModel,
-    "olmo": OLMoCausalLMModel,
-    "phi": PhiCausalLMModel,
-    "phi3": Phi3CausalLMModel,
-    "phi3small": Phi3SmallCausalLMModel,
-    "phi3v": Phi3VCausalLMModel,
-    "phi4mm": Phi4MMCausalLMModel,
-    "phimoe": Phi3MoECausalLMModel,
-    "qwen": QwenCausalLMModel,
-    "qwen2": CausalLMModel,
-    "qwen3": Qwen3CausalLMModel,
-    "qwen2_5_vl": Qwen25VLCausalLMModel,
-    "smollm3": SmolLM3CausalLMModel,
-}
+
+# ---------------------------------------------------------------------------
+# Model registry
+# ---------------------------------------------------------------------------
 
 
-def _build_graph(
-    model_module,
-    config: ArchitectureConfig,
-    opset_version: int = 23,
-) -> ir.Model:
-    """Build an ONNX IR model from the onnxscript.nn module.
+class ModelRegistry:
+    """Registry mapping architecture names to module classes.
 
-    Creates the graph with input/output definitions and runs the module's
-    forward pass to build the ONNX graph.
+    The registry is used by :func:`build` to auto-detect the module class
+    for a given HuggingFace model. Users can register custom architectures::
+
+        from onnx_genai_models import registry
+
+        registry.register("my_arch", MyModelClass)
+        model = build("org/my-model")  # uses MyModelClass if model_type == "my_arch"
     """
-    # Define graph inputs
-    batch = ir.SymbolicDim("batch")
-    seq_len = ir.SymbolicDim("sequence_len")
-    past_seq_len = ir.SymbolicDim("past_sequence_len")
 
-    input_ids = ir.Value(
-        name="input_ids",
-        shape=ir.Shape([batch, seq_len]),
-        type=ir.TensorType(ir.DataType.INT64),
+    def __init__(self) -> None:
+        self._map: dict[str, type[Module]] = {}
+
+    def register(self, architecture: str, module_class: type[Module]) -> None:
+        """Register a module class for an architecture name.
+
+        Args:
+            architecture: The architecture name (matching HF ``config.model_type``).
+            module_class: The module class to use for this architecture.
+        """
+        self._map[architecture] = module_class
+
+    def get(self, architecture: str) -> type[Module]:
+        """Look up the module class for an architecture.
+
+        Args:
+            architecture: The architecture name.
+
+        Returns:
+            The registered module class.
+
+        Raises:
+            KeyError: If the architecture is not registered.
+        """
+        if architecture not in self._map:
+            raise KeyError(
+                f"Architecture '{architecture}' is not registered. "
+                f"Available: {sorted(self._map)}. "
+                f"Use registry.register('{architecture}', YourModuleClass) to add it."
+            )
+        return self._map[architecture]
+
+    def __contains__(self, architecture: str) -> bool:
+        return architecture in self._map
+
+    def __len__(self) -> int:
+        return len(self._map)
+
+    def architectures(self) -> list[str]:
+        """Return a sorted list of registered architecture names."""
+        return sorted(self._map)
+
+
+def _create_default_registry() -> ModelRegistry:
+    """Create the default registry with all built-in architectures."""
+    from onnx_genai_models.models import (
+        CausalLMModel,
+        ChatGLMCausalLMModel,
+        ErnieCausalLMModel,
+        Gemma2CausalLMModel,
+        Gemma3CausalLMModel,
+        GemmaCausalLMModel,
+        GPTOSSCausalLMModel,
+        GraniteCausalLMModel,
+        InternLM2CausalLMModel,
+        NemotronCausalLMModel,
+        OLMoCausalLMModel,
+        Phi3CausalLMModel,
+        Phi3MoECausalLMModel,
+        Phi3SmallCausalLMModel,
+        Phi3VCausalLMModel,
+        Phi4MMCausalLMModel,
+        PhiCausalLMModel,
+        Qwen25VLCausalLMModel,
+        Qwen3CausalLMModel,
+        QwenCausalLMModel,
+        SmolLM3CausalLMModel,
     )
-    attention_mask = ir.Value(
-        name="attention_mask",
-        shape=ir.Shape([batch, None]),  # past_seq_len + seq_len
-        type=ir.TensorType(ir.DataType.INT64),
-    )
-    position_ids = ir.Value(
-        name="position_ids",
-        shape=ir.Shape([batch, seq_len]),
-        type=ir.TensorType(ir.DataType.INT64),
-    )
 
-    graph_inputs = [input_ids, attention_mask, position_ids]
-
-    # Past key values
-    num_hidden_layers = config.num_hidden_layers
-    num_kv_heads = config.num_key_value_heads
-    head_dim = config.head_dim
-
-    past_key_values = []
-    for i in range(num_hidden_layers):
-        past_key = ir.Value(
-            name=f"past_key_values.{i}.key",
-            shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
-            type=ir.TensorType(ir.DataType.FLOAT),
-        )
-        past_value = ir.Value(
-            name=f"past_key_values.{i}.value",
-            shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
-            type=ir.TensorType(ir.DataType.FLOAT),
-        )
-        graph_inputs.extend([past_key, past_value])
-        past_key_values.append((past_key, past_value))
-
-    # Create graph with inputs (outputs added after forward pass)
-    graph = ir.Graph(
-        graph_inputs,
-        [],
-        nodes=[],
-        name="main_graph",
-        opset_imports={"": opset_version},
-    )
-    builder = UniqueNameGraphBuilder(graph)
-    op = builder.op
-
-    # Run forward pass to build graph
-    logits, present_key_values = model_module(
-        op,
-        input_ids=input_ids,
-        attention_mask=attention_mask,
-        position_ids=position_ids,
-        past_key_values=past_key_values,
-    )
-
-    # Register outputs
-    logits.name = "logits"
-    graph.outputs.append(logits)
-    for i, (present_key, present_value) in enumerate(present_key_values):
-        present_key.name = f"present.{i}.key"
-        present_value.name = f"present.{i}.value"
-        graph.outputs.append(present_key)
-        graph.outputs.append(present_value)
-
-    model = ir.Model(graph, ir_version=10)
-    model.producer_name = "onnx_genai_models"
-    model.producer_version = "0.1.0"
-    return model
+    reg = ModelRegistry()
+    for name, cls in {
+        "chatglm": ChatGLMCausalLMModel,
+        "ernie4_5": ErnieCausalLMModel,
+        "gemma": GemmaCausalLMModel,
+        "gemma2": Gemma2CausalLMModel,
+        "gemma3": Gemma3CausalLMModel,
+        "gemma3_text": Gemma3CausalLMModel,
+        "gptoss": GPTOSSCausalLMModel,
+        "granite": GraniteCausalLMModel,
+        "internlm2": InternLM2CausalLMModel,
+        "llama": CausalLMModel,
+        "mistral": CausalLMModel,
+        "nemotron": NemotronCausalLMModel,
+        "olmo": OLMoCausalLMModel,
+        "phi": PhiCausalLMModel,
+        "phi3": Phi3CausalLMModel,
+        "phi3small": Phi3SmallCausalLMModel,
+        "phi3v": Phi3VCausalLMModel,
+        "phi4mm": Phi4MMCausalLMModel,
+        "phimoe": Phi3MoECausalLMModel,
+        "qwen": QwenCausalLMModel,
+        "qwen2": CausalLMModel,
+        "qwen3": Qwen3CausalLMModel,
+        "qwen2_5_vl": Qwen25VLCausalLMModel,
+        "smollm3": SmolLM3CausalLMModel,
+    }.items():
+        reg.register(name, cls)
+    return reg
 
 
-def apply_weights(model: ir.Model, state_dict: dict[str, object]):
+#: The default model registry with all built-in architectures.
+registry: ModelRegistry = _create_default_registry()
+
+# Backward-compatible alias
+MODEL_MAP = registry._map
+
+
+# ---------------------------------------------------------------------------
+# Weight application
+# ---------------------------------------------------------------------------
+
+
+def apply_weights(model: ir.Model, state_dict: dict[str, object]) -> None:
     """Apply weights from a state dict to an ONNX model.
 
     Args:
@@ -173,39 +197,97 @@ def apply_weights(model: ir.Model, state_dict: dict[str, object]):
         model.graph.initializers[name].const_value = ir_tensor
 
 
-def build_model(
-    model_class: type,
+# ---------------------------------------------------------------------------
+# Public build API
+# ---------------------------------------------------------------------------
+
+
+def build_from_module(
+    module: Module,
     config: ArchitectureConfig,
+    task: str | ModelTask = "text-generation",
+    *,
     opset_version: int = 23,
 ) -> ir.Model:
-    """Build an ONNX model from a model class and configuration.
+    """Build an ONNX model from a module instance and config.
+
+    Use this when you have a custom :class:`onnxscript.nn.Module` or want
+    full control over module construction.
 
     Args:
-        model_class: The model class (e.g., CausalLMModel).
-        config: The architecture configuration.
+        module: An ``onnxscript.nn.Module`` instance. Its ``forward()``
+            signature must be compatible with the task.
+        config: Architecture configuration.
+        task: The model task. Either a task name string
+            (e.g. ``"text-generation"``) or a :class:`ModelTask` instance.
         opset_version: ONNX opset version.
 
     Returns:
-        The ONNX IR model.
+        The built ONNX IR model.
+
+    Example::
+
+        from onnxscript.nn import Module
+        from onnx_genai_models import ArchitectureConfig, build_from_module
+
+        class MyModel(Module):
+            def __init__(self, config):
+                super().__init__()
+                # ... define layers ...
+
+            def forward(self, op, input_ids, attention_mask,
+                        position_ids, past_key_values):
+                # ... build graph ...
+                return logits, present_key_values
+
+        config = ArchitectureConfig(vocab_size=32000, hidden_size=4096, ...)
+        model = build_from_module(MyModel(config), config)
     """
-    model_module = model_class(config)
-    return _build_graph(model_module, config, opset_version)
+    resolved_task = get_task(task)
+    return resolved_task.build_graph(module, config, opset_version)
 
 
-def build_text_gen_model(
+def build(
     model_id: str,
+    task: str | ModelTask = "text-generation",
+    *,
+    module_class: type[Module] | None = None,
     opset_version: int = 23,
     load_weights: bool = True,
 ) -> ir.Model:
-    """Build an ONNX text generation model from a HuggingFace model ID.
+    """Build an ONNX model from a HuggingFace model ID.
+
+    This is the main entry point for building models. It downloads the
+    model configuration (and optionally weights) from HuggingFace Hub,
+    selects the appropriate module class, and builds the ONNX graph.
 
     Args:
-        model_id: The model ID on HuggingFace Hub.
+        model_id: HuggingFace model repository ID
+            (e.g. ``"meta-llama/Llama-3-8B"``).
+        task: The model task. Either a task name string
+            (e.g. ``"text-generation"``) or a :class:`ModelTask` instance.
+        module_class: Custom module class to use instead of the auto-detected
+            one. The class must accept an :class:`ArchitectureConfig` as its
+            constructor argument and have a ``forward()`` method compatible
+            with the task.
         opset_version: ONNX opset version.
-        load_weights: Whether to download and apply weights.
+        load_weights: Whether to download and apply weights from HuggingFace.
 
     Returns:
-        The ONNX IR model.
+        The built ONNX IR model.
+
+    Example::
+
+        from onnx_genai_models import build
+
+        # Auto-detect architecture
+        model = build("meta-llama/Llama-3-8B")
+
+        # With custom module
+        model = build("meta-llama/Llama-3-8B", module_class=MyModule)
+
+        # Skeleton only (no weights)
+        model = build("meta-llama/Llama-3-8B", load_weights=False)
     """
     import transformers
 
@@ -213,43 +295,53 @@ def build_text_gen_model(
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
     config = ArchitectureConfig.from_transformers(hf_config)
-    model_class = MODEL_MAP[hf_config.model_type]
 
-    model_module = model_class(config)
-    onnx_model = _build_graph(model_module, config, opset_version)
+    if module_class is None:
+        module_class = registry.get(hf_config.model_type)
+
+    model_module = module_class(config)
+    onnx_model = build_from_module(
+        model_module, config, task, opset_version=opset_version
+    )
     onnx_model.graph.name = model_id
 
     if load_weights:
-        import safetensors.torch
-        from huggingface_hub import hf_hub_download
-
-        try:
-            index_path = hf_hub_download(
-                repo_id=model_id,
-                filename="model.safetensors.index.json",
-            )
-            with open(index_path) as f:
-                index = json.load(f)
-            all_files = sorted(set(index["weight_map"].values()))
-        except Exception as e:
-            if "Entry Not Found" in str(e):
-                all_files = ["model.safetensors"]
-            else:
-                raise
-
-        state_dict = {}
-        paths = []
-        print(f"Downloading {len(all_files)} safetensors files...")
-        for tensor_file in all_files:
-            paths.append(
-                hf_hub_download(repo_id=model_id, filename=tensor_file)
-            )
-        for path in tqdm.tqdm(paths, desc="Loading weights"):
-            state_dict.update(safetensors.torch.load_file(path))
-
-        if hasattr(model_module, "preprocess_weights"):
-            state_dict = model_module.preprocess_weights(state_dict)
-
-        apply_weights(onnx_model, state_dict)
+        _load_and_apply_weights(model_id, model_module, onnx_model)
 
     return onnx_model
+
+
+def _load_and_apply_weights(
+    model_id: str, model_module: Module, onnx_model: ir.Model
+) -> None:
+    """Download weights from HuggingFace and apply them to the model."""
+    import safetensors.torch
+    from huggingface_hub import hf_hub_download
+
+    try:
+        index_path = hf_hub_download(
+            repo_id=model_id,
+            filename="model.safetensors.index.json",
+        )
+        with open(index_path) as f:
+            index = json.load(f)
+        all_files = sorted(set(index["weight_map"].values()))
+    except Exception as e:
+        if "Entry Not Found" in str(e):
+            all_files = ["model.safetensors"]
+        else:
+            raise
+
+    paths = []
+    print(f"Downloading {len(all_files)} safetensors files...")
+    for tensor_file in all_files:
+        paths.append(hf_hub_download(repo_id=model_id, filename=tensor_file))
+
+    state_dict: dict[str, object] = {}
+    for path in tqdm.tqdm(paths, desc="Loading weights"):
+        state_dict.update(safetensors.torch.load_file(path))
+
+    if hasattr(model_module, "preprocess_weights"):
+        state_dict = model_module.preprocess_weights(state_dict)
+
+    apply_weights(onnx_model, state_dict)
