@@ -4,12 +4,30 @@ import dataclasses
 
 # https://github.com/huggingface/transformers/blob/3e975acc8bf6d029ec0a54b1c5d0691489dfb051/src/transformers/models/auto/configuration_auto.py#L36
 SUPPORTED_ARCHITECTURES = {
+    "chatglm",
+    "ernie4_5",
+    "gemma",
+    "gemma2",
+    "gemma3",
     "gemma3_text",
+    "gptoss",
+    "granite",
+    "internlm2",
     "llama",
     "mistral",
+    "nemotron",
+    "olmo",
+    "phi",
     "phi3",
+    "phi3small",
+    "phi3v",
+    "phi4mm",
+    "phimoe",
+    "qwen",
     "qwen2",
     "qwen3",
+    "qwen2_5_vl",
+    "smollm3",
 }
 
 

@@ -13,19 +13,55 @@ from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._graph_builder import UniqueNameGraphBuilder
 from onnx_genai_models.models import (
     CausalLMModel,
+    ChatGLMCausalLMModel,
+    ErnieCausalLMModel,
+    Gemma2CausalLMModel,
     Gemma3CausalLMModel,
+    GemmaCausalLMModel,
+    GPTOSSCausalLMModel,
+    GraniteCausalLMModel,
+    InternLM2CausalLMModel,
+    NemotronCausalLMModel,
+    OLMoCausalLMModel,
     Phi3CausalLMModel,
+    Phi3MoECausalLMModel,
+    Phi3SmallCausalLMModel,
+    Phi3VCausalLMModel,
+    Phi4MMCausalLMModel,
+    PhiCausalLMModel,
+    Qwen25VLCausalLMModel,
+    Qwen3CausalLMModel,
+    QwenCausalLMModel,
+    SmolLM3CausalLMModel,
 )
 
 logger = logging.getLogger(__name__)
 
 MODEL_MAP = {
+    "chatglm": ChatGLMCausalLMModel,
+    "ernie4_5": ErnieCausalLMModel,
+    "gemma": GemmaCausalLMModel,
+    "gemma2": Gemma2CausalLMModel,
+    "gemma3": Gemma3CausalLMModel,
     "gemma3_text": Gemma3CausalLMModel,
+    "gptoss": GPTOSSCausalLMModel,
+    "granite": GraniteCausalLMModel,
+    "internlm2": InternLM2CausalLMModel,
     "llama": CausalLMModel,
     "mistral": CausalLMModel,
+    "nemotron": NemotronCausalLMModel,
+    "olmo": OLMoCausalLMModel,
+    "phi": PhiCausalLMModel,
     "phi3": Phi3CausalLMModel,
+    "phi3small": Phi3SmallCausalLMModel,
+    "phi3v": Phi3VCausalLMModel,
+    "phi4mm": Phi4MMCausalLMModel,
+    "phimoe": Phi3MoECausalLMModel,
+    "qwen": QwenCausalLMModel,
     "qwen2": CausalLMModel,
-    "qwen3": CausalLMModel,
+    "qwen3": Qwen3CausalLMModel,
+    "qwen2_5_vl": Qwen25VLCausalLMModel,
+    "smollm3": SmolLM3CausalLMModel,
 }
 
 
