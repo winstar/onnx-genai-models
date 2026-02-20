@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+import math
+from collections import OrderedDict
+
+from onnxscript._internal.builder import OpBuilder
+
+
+def silu(op: OpBuilder, x):
+    """SiLU (Swish) activation: x * sigmoid(x)."""
+    return op.Mul(x, op.Sigmoid(x))
+
+
+def gelu(op: OpBuilder, x):
+    """GELU activation using the 'none' approximation."""
+    return op.Gelu(x)
+
+
+def gelu_tanh(op: OpBuilder, x):
+    """GELU activation using the tanh approximation."""
+    # 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))
+    coeff = math.sqrt(2.0 / math.pi)
+    x3 = op.Pow(x, 3)
+    inner = op.Mul(coeff, op.Add(x, op.Mul(0.044715, x3)))
+    return op.Mul(0.5, op.Mul(x, op.Add(1.0, op.Tanh(inner))))
+
+
+def relu(op: OpBuilder, x):
+    """ReLU activation."""
+    return op.Relu(x)
+
+
+def quick_gelu(op: OpBuilder, x):
+    """QuickGELU activation: x * sigmoid(1.702 * x)."""
+    return op.Mul(x, op.Sigmoid(op.Mul(1.702, x)))
+
+
+def mish(op: OpBuilder, x):
+    """Mish activation: x * tanh(softplus(x))."""
+    softplus = op.Softplus(x)
+    return op.Mul(x, op.Tanh(softplus))
+
+
+def sigmoid(op: OpBuilder, x):
+    """Sigmoid activation."""
+    return op.Sigmoid(x)
+
+
+def tanh(op: OpBuilder, x):
+    """Tanh activation."""
+    return op.Tanh(x)
+
+
+def linear(op: OpBuilder, x):
+    """Linear (identity) activation."""
+    return x
+
+
+# Mapping from activation string names to functions.
+# Each function takes (op: OpBuilder, x) and returns the activated tensor.
+ACT2FN: OrderedDict[str, callable] = OrderedDict(
+    {
+        "gelu": gelu,
+        "gelu_fast": gelu_tanh,
+        "gelu_new": gelu,
+        "gelu_pytorch_tanh": gelu_tanh,
+        "linear": linear,
+        "mish": mish,
+        "quick_gelu": quick_gelu,
+        "relu": relu,
+        "sigmoid": sigmoid,
+        "silu": silu,
+        "swish": silu,
+        "tanh": tanh,
+    }
+)
+
+
+def get_activation(activation_string: str):
+    """Get an activation function by name.
+
+    Returns a callable with signature (op: OpBuilder, x) -> result.
+    """
+    if activation_string in ACT2FN:
+        return ACT2FN[activation_string]
+    raise KeyError(
+        f"function {activation_string} not found in ACT2FN mapping "
+        f"{list(ACT2FN.keys())}"
+    )
