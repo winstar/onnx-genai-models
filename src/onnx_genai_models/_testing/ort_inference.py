@@ -1,4 +1,8 @@
-"""ONNX Runtime inference session wrapper for ir.Model objects."""
+"""ONNX Runtime inference session wrapper for ir.Model objects.
+
+Uses ``onnxruntime-easy`` which handles bfloat16 and other non-standard
+dtypes transparently.
+"""
 
 from __future__ import annotations
 
@@ -7,11 +11,11 @@ from pathlib import Path
 
 import numpy as np
 import onnx_ir as ir
-import onnxruntime as ort
+import onnxruntime_easy as ort_easy
 
 
 class OnnxModelSession:
-    """Wraps an onnxruntime.InferenceSession for an ir.Model.
+    """Wraps an ``onnxruntime_easy.EasySession`` for an ``ir.Model``.
 
     Serializes the model to a temporary file and creates an ORT session.
     Provides a simple ``run()`` interface that accepts and returns numpy arrays.
@@ -28,17 +32,13 @@ class OnnxModelSession:
     def __init__(
         self,
         model: ir.Model,
-        providers: list[str] | None = None,
     ):
         self._tmpdir = tempfile.TemporaryDirectory()
         self._model_path = str(Path(self._tmpdir.name) / "model.onnx")
         external_data_path = str(Path(self._tmpdir.name) / "model.onnx.data")
         ir.save(model, self._model_path, external_data=external_data_path)
 
-        if providers is None:
-            providers = ["CPUExecutionProvider"]
-
-        self._session = ort.InferenceSession(self._model_path, providers=providers)
+        self._session = ort_easy.load(self._model_path)
         self._input_names = [inp.name for inp in self._session.get_inputs()]
         self._output_names = [out.name for out in self._session.get_outputs()]
 
@@ -60,10 +60,14 @@ class OnnxModelSession:
         Returns:
             Dict mapping output names to numpy arrays.
         """
-        # Filter to only inputs the model expects
-        filtered = {k: v for k, v in feeds.items() if k in self._input_names}
-        raw_outputs = self._session.run(self._output_names, filtered)
-        return dict(zip(self._output_names, raw_outputs))
+        # Filter to only inputs the model expects and convert to OrtValues
+        ort_feeds = {
+            k: ort_easy.ort_value(v)
+            for k, v in feeds.items()
+            if k in self._input_names
+        }
+        raw_outputs = self._session(**ort_feeds)
+        return dict(zip(self._output_names, (o.numpy() for o in raw_outputs)))
 
     def close(self) -> None:
         self._tmpdir.cleanup()

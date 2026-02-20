@@ -17,7 +17,7 @@ dependencies = ["onnxscript", "onnx_ir", "numpy", "tqdm"]
 
 [project.optional-dependencies]
 transformers = ["transformers", "safetensors"]
-testing = ["onnxruntime", "torch", "transformers", "safetensors"]
+testing = ["onnxruntime-easy", "torch", "transformers", "safetensors"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
