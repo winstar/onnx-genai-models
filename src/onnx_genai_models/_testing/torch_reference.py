@@ -1,0 +1,95 @@
+"""PyTorch/HuggingFace reference model helpers for integration testing."""
+from __future__ import annotations
+
+import numpy as np
+import torch
+
+
+def load_torch_model(
+    model_id: str,
+    dtype: torch.dtype = torch.float32,
+    device: str = "cpu",
+):
+    """Load a HuggingFace causal LM model for reference inference.
+
+    Args:
+        model_id: HuggingFace model identifier.
+        dtype: Model dtype (default float32 for numerical comparison).
+        device: Device to load on.
+
+    Returns:
+        Tuple of (model, tokenizer).
+    """
+    import transformers
+
+    tokenizer = transformers.AutoTokenizer.from_pretrained(model_id)
+    model = transformers.AutoModelForCausalLM.from_pretrained(
+        model_id,
+        torch_dtype=dtype,
+        device_map=device,
+    )
+    model.eval()
+
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    return model, tokenizer
+
+
+@torch.no_grad()
+def torch_forward(
+    model,
+    input_ids: np.ndarray,
+    attention_mask: np.ndarray,
+    position_ids: np.ndarray,
+    past_key_values: list[tuple[np.ndarray, np.ndarray]] | None = None,
+) -> tuple[np.ndarray, list[tuple[np.ndarray, np.ndarray]]]:
+    """Run a single forward pass on a HuggingFace causal LM model.
+
+    Args:
+        model: HuggingFace model in eval mode.
+        input_ids: [batch, seq_len] int64 numpy array.
+        attention_mask: [batch, total_seq_len] int64 numpy array.
+        position_ids: [batch, seq_len] int64 numpy array.
+        past_key_values: Optional list of (key, value) numpy array tuples.
+
+    Returns:
+        Tuple of (logits as numpy, list of (key, value) numpy tuples).
+    """
+    device = next(model.parameters()).device
+    dtype = next(model.parameters()).dtype
+
+    ids_t = torch.from_numpy(input_ids).to(device)
+    mask_t = torch.from_numpy(attention_mask).to(device)
+    pos_t = torch.from_numpy(position_ids).to(device)
+
+    kwargs: dict = {
+        "input_ids": ids_t,
+        "attention_mask": mask_t,
+        "position_ids": pos_t,
+        "use_cache": True,
+    }
+
+    if past_key_values is not None:
+        from transformers.cache_utils import DynamicCache
+
+        cache = DynamicCache()
+        for layer_idx, (k, v) in enumerate(past_key_values):
+            cache.update(
+                torch.from_numpy(k).to(device=device, dtype=dtype),
+                torch.from_numpy(v).to(device=device, dtype=dtype),
+                layer_idx,
+            )
+        kwargs["past_key_values"] = cache
+
+    outputs = model(**kwargs)
+    logits = outputs.logits.cpu().numpy()
+
+    present_kv = []
+    cache = outputs.past_key_values
+    for layer_idx in range(len(cache)):
+        k = cache.key_cache[layer_idx].cpu().numpy()
+        v = cache.value_cache[layer_idx].cpu().numpy()
+        present_kv.append((k, v))
+
+    return logits, present_kv

@@ -17,14 +17,18 @@ dependencies = ["onnxscript", "onnx_ir", "numpy", "tqdm"]
 
 [project.optional-dependencies]
 transformers = ["transformers", "safetensors"]
+testing = ["onnxruntime", "torch", "transformers", "safetensors"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
-addopts = "--tb=short --color=yes"
-testpaths = ["src"]
+addopts = "--tb=short --color=yes -m 'not integration'"
+testpaths = ["src", "tests"]
 python_files = ["*_test.py"]
+markers = [
+    "integration: integration tests requiring model downloads and GPU/CPU inference (deselect with '-m \"not integration\"')",
+]
 
 [tool.mypy]
 check_untyped_defs = true
