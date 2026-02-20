@@ -1,0 +1,224 @@
+# Skill: Multimodal (Vision + Language) Models
+
+## When to use
+
+Use this skill when adding a model that processes both images and text — such
+as Gemma3, LLaVA, Phi-3-Vision, or PaliGemma.
+
+## Architecture overview
+
+```
+pixel_values ──► VisionModel ──► MultiModalProjector ──► InputMixer ──┐
+                                                                       ├──► TextDecoder ──► logits
+input_ids ──────► Embedding ──────────────────────────────────────────┘
+```
+
+### Key components
+
+| Component | File | Purpose |
+|-----------|------|---------|
+| `VisionModel` | `components/_vision.py` | SigLIP-style patch embedding + transformer encoder |
+| `PatchEmbedding` | `components/_vision.py` | Conv2d → positional embedding |
+| `Gemma3MultiModalProjector` | `components/_multimodal.py` | AvgPool2d → RMSNorm → MatMul |
+| `MLPMultiModalProjector` | `components/_multimodal.py` | Linear → GELU → Linear |
+| `LinearMultiModalProjector` | `components/_multimodal.py` | Single Linear |
+| `InputMixer` | `components/_multimodal.py` | Scatter vision embeddings at image-token positions |
+| `VisionLanguageTask` | `tasks/__init__.py` | ONNX I/O contract with `pixel_values` input |
+
+## Projector variants
+
+Different model families use different projectors to bridge vision and text
+embedding spaces.  Choose the one that matches the HuggingFace implementation:
+
+| Projector | Architecture | Models |
+|-----------|-------------|--------|
+| `Gemma3MultiModalProjector` | AvgPool2d → RMSNorm → MatMul | Gemma3 |
+| `MLPMultiModalProjector` | Linear → GELU → Linear | LLaVA, LLaVA-NeXT, VipLLaVA, Phi-4-MM |
+| `LinearMultiModalProjector` | Single Linear | PaliGemma, Qwen2-Audio |
+
+### Gemma3MultiModalProjector
+
+```python
+Gemma3MultiModalProjector(
+    vision_hidden_size=1152,     # SigLIP hidden dim
+    text_hidden_size=2560,       # Text model hidden dim
+    patches_per_image=64,        # sqrt(num_patches) per side
+    tokens_per_image=256,        # mm_tokens_per_image from config
+    norm=Gemma3RMSNorm(1152),    # Gemma3-specific RMSNorm with +1 offset
+)
+```
+
+The pooling kernel is computed as `patches_per_image / sqrt(tokens_per_image)`.
+For Gemma3-4B: `64 / 16 = 4`, so `AvgPool2d(kernel_size=4, stride=4)`.
+
+### MLPMultiModalProjector
+
+```python
+MLPMultiModalProjector(
+    vision_hidden_size=1024,
+    text_hidden_size=4096,
+    bias=True,
+)
+```
+
+Two-layer MLP with GELU activation.  The most common projector pattern.
+
+### LinearMultiModalProjector
+
+```python
+LinearMultiModalProjector(
+    vision_hidden_size=1024,
+    text_hidden_size=4096,
+    bias=True,
+)
+```
+
+Simple single linear layer.
+
+## Step-by-step: adding a new multimodal model
+
+### 1. Identify the projector architecture
+
+Look at the HuggingFace source in `modeling_<model>.py`:
+
+```bash
+grep -n "class.*Projector\|class.*projector" \
+    transformers/models/<model>/modeling_<model>.py
+```
+
+Match it to one of the three projector variants, or create a new one.
+
+### 2. Extract vision config
+
+Multimodal HF configs have a `vision_config` sub-object.  Extract vision
+fields in the test or integration code:
+
+```python
+hf_config = transformers.AutoConfig.from_pretrained(model_id)
+text_config = hf_config.text_config
+vision_config = hf_config.vision_config
+
+config = ArchitectureConfig.from_transformers(text_config)
+# Add vision fields
+config.vision_hidden_size = vision_config.hidden_size
+config.vision_intermediate_size = vision_config.intermediate_size
+config.vision_num_hidden_layers = vision_config.num_hidden_layers
+config.vision_num_attention_heads = vision_config.num_attention_heads
+config.vision_image_size = vision_config.image_size
+config.vision_patch_size = vision_config.patch_size
+config.vision_norm_eps = getattr(vision_config, "layer_norm_eps", 1e-6)
+config.mm_tokens_per_image = getattr(hf_config, "mm_tokens_per_image", None)
+config.image_token_id = getattr(hf_config, "image_token_id", None)
+```
+
+### 3. Create the model class
+
+```python
+class MyMultiModalModel(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        self.vision_tower = VisionModel(config)
+        self.multi_modal_projector = MLPMultiModalProjector(
+            vision_hidden_size=config.vision_hidden_size,
+            text_hidden_size=config.hidden_size,
+        )
+        self.language_model = MyCausalLMModel(config)
+        self.input_mixer = InputMixer(image_token_id=config.image_token_id or 0)
+
+    def forward(self, op, input_ids, attention_mask, position_ids, pixel_values,
+                past_key_values=None):
+        # 1. Encode vision
+        vision_features = self.vision_tower(op, pixel_values)
+        vision_embeddings = self.multi_modal_projector(op, vision_features)
+
+        # 2. Get text embeddings
+        text_embeddings = self.language_model.model.embed_tokens(op, input_ids)
+
+        # 3. Mix vision into text
+        mixed = self.input_mixer(op, text_embeddings, vision_embeddings, input_ids)
+
+        # 4. Run text decoder from mixed embeddings
+        # ... (see gemma3.py for full example)
+```
+
+### 4. Handle weight name mismatches
+
+Multimodal HF models often prefix text weights differently:
+
+| HF key | Our key |
+|--------|---------|
+| `language_model.model.layers.0.…` | `layers.0.…` |
+| `vision_tower.vision_model.encoder.…` | `vision_tower.encoder.…` |
+| `multi_modal_projector.mm_input_projection_weight` | `multi_modal_projector.weight` |
+
+Implement `preprocess_weights` to strip prefixes and rename keys.
+
+### 5. Handle weight tying
+
+If `tie_word_embeddings=True`, the HF checkpoint may not include
+`lm_head.weight`.  Copy it from `embed_tokens.weight`:
+
+```python
+if self.config.tie_word_embeddings:
+    if "lm_head.weight" not in renamed and "embed_tokens.weight" in renamed:
+        renamed["lm_head.weight"] = renamed["embed_tokens.weight"]
+```
+
+### 6. Use VisionLanguageTask
+
+Build with the `VisionLanguageTask` to add `pixel_values` to graph inputs:
+
+```python
+from onnx_genai_models.tasks import VisionLanguageTask
+
+onnx_model = build_from_module(module, config, task=VisionLanguageTask())
+```
+
+### 7. PatchEmbedding naming
+
+`PatchEmbedding` has three parameters.  Each must have a **unique name** to
+avoid collisions in the ONNX graph:
+
+```python
+self.patch_embedding = nn.Parameter([...], name="patch_embedding.weight")
+self.patch_embedding_bias = nn.Parameter([...], name="patch_embedding.bias")
+self.position_embedding = nn.Parameter([...], name="position_embedding.weight")
+```
+
+## Testing multimodal models
+
+### Image token count
+
+Insert `mm_tokens_per_image` image tokens (not 1!) into the input to match
+the number of vision features the projector produces:
+
+```python
+mm_tokens = config.mm_tokens_per_image or 1
+img_tokens = np.full((1, mm_tokens), image_token_id, dtype=np.int64)
+input_ids = np.concatenate([input_ids[:, :1], img_tokens, input_ids[:, 1:]], axis=1)
+```
+
+### Dummy pixel values
+
+Use random pixel values for testing (we only need numerical parity, not
+meaningful images):
+
+```python
+rng = np.random.default_rng(42)
+pixel_values = rng.standard_normal((1, 3, image_size, image_size)).astype(np.float32)
+```
+
+### Tolerances
+
+Use `rtol=1e-2, atol=1e-2` for multimodal tests — the vision pipeline
+introduces more floating-point variance than text-only models.
+
+### Decode step
+
+After prefill with image, the decode step is text-only but still needs
+`pixel_values` as a graph input (use zeros):
+
+```python
+decode_pixel_values = np.zeros_like(pixel_values)
+```
