@@ -97,6 +97,31 @@ Each model file in `models/` should:
 
 ### Adding a new task
 
-1. Create a subclass of `ModelTask` in `_task.py` (or a new file).
+1. Create a subclass of `ModelTask` in `tasks/__init__.py` (or a new file).
 2. Register it in `TASK_REGISTRY`.
-3. Add tests in `_task_test.py`.
+3. Add tests in `tasks/_task_test.py`.
+
+### Adding vision/multimodal components
+
+Vision components live in `components/_vision.py`, multimodal bridging
+components in `components/_multimodal.py`.
+
+**Vision encoder patterns**:
+- Use `VisionLayerNorm` (LayerNorm, not RMSNorm) for vision encoders.
+- Use `VisionAttention` for bidirectional attention (no causal mask, no KV cache).
+- Use `_VisionLinear` (with bias) for vision projections.
+- `LayerNormalization` takes `epsilon` as an attribute (float), not an input value.
+
+**Multimodal model patterns**:
+- Compose `VisionModel`, `MultiModalProjector`, and a text model (e.g. `Gemma3CausalLMModel`).
+- Use `InputMixer` to replace placeholder tokens with vision embeddings.
+- Use `VisionLanguageTask` which adds `pixel_values` to the graph inputs.
+- Register the multimodal model in `_create_default_registry()` with a distinct key
+  (e.g. `gemma3_multimodal` vs `gemma3` for text-only).
+
+**MoE model patterns**:
+- Use `MoELayer` from `components/_moe.py` which includes `MoEGate` (TopK routing)
+  and a list of expert `MLP` instances.
+- MoE decoder layers replace the standard `DecoderLayer`; create `MoEDecoderLayer`
+  and `MoETextModel` that use `MoELayer` instead of `MLP`.
+- MoE models require `num_local_experts` and `num_experts_per_tok` in config.

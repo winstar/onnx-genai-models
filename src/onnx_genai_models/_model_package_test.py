@@ -191,3 +191,64 @@ class TestBuildPackageFromModule:
 
         assert len(loaded) == 1
         assert loaded["model"].graph.num_nodes() == pkg["model"].graph.num_nodes()
+
+
+class TestMultiModalPackageIntegration:
+    """Integration tests for multimodal model packages."""
+
+    def _make_multimodal_config(self):
+        return make_config(
+            sliding_window=8,
+            layer_types=["full_attention", "sliding_attention"],
+            attn_qk_norm=True,
+            rope_local_base_freq=10_000.0,
+            vision_hidden_size=64,
+            vision_intermediate_size=128,
+            vision_num_hidden_layers=2,
+            vision_num_attention_heads=4,
+            vision_image_size=32,
+            vision_patch_size=8,
+            vision_norm_eps=1e-6,
+            image_token_id=999,
+        )
+
+    def test_build_multimodal_package(self):
+        from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
+        from onnx_genai_models.tasks import VisionLanguageTask
+
+        config = self._make_multimodal_config()
+        module = Gemma3MultiModalModel(config)
+        task = VisionLanguageTask()
+        pkg = task.build_package(module, config)
+        assert isinstance(pkg, ModelPackage)
+        assert "model" in pkg
+        assert pkg["model"].graph.num_nodes() > 0
+
+    def test_multimodal_package_save_load(self, tmp_path):
+        from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
+        from onnx_genai_models.tasks import VisionLanguageTask
+
+        config = self._make_multimodal_config()
+        module = Gemma3MultiModalModel(config)
+        task = VisionLanguageTask()
+        pkg = task.build_package(module, config)
+
+        pkg.save(str(tmp_path))
+        loaded = ModelPackage.load(str(tmp_path))
+        assert len(loaded) == len(pkg)
+        assert loaded["model"].graph.num_nodes() == pkg["model"].graph.num_nodes()
+
+    def test_multimodal_model_has_vision_params(self):
+        from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
+        from onnx_genai_models.tasks import VisionLanguageTask
+
+        config = self._make_multimodal_config()
+        module = Gemma3MultiModalModel(config)
+        task = VisionLanguageTask()
+        model = task.build_graph(module, config)
+        init_names = list(model.graph.initializers.keys())
+        assert any("vision_tower" in n for n in init_names)
+        assert any("multi_modal_projector" in n for n in init_names)
+        # Language model params are at the top level (embed_tokens, layers, etc.)
+        assert any("embed_tokens" in n for n in init_names)
+        assert any("lm_head" in n for n in init_names)
