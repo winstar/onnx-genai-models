@@ -194,3 +194,111 @@ def torch_multimodal_forward(
         present_kv.append((k, v))
 
     return logits, present_kv
+
+
+@torch.no_grad()
+def load_torch_whisper_model(
+    model_id: str,
+    dtype: torch.dtype = torch.float32,
+    device: str = "cpu",
+):
+    """Load a HuggingFace Whisper model for reference inference.
+
+    Returns:
+        Tuple of (model, processor).
+    """
+    import transformers
+
+    processor = transformers.AutoProcessor.from_pretrained(model_id)
+    model = transformers.WhisperForConditionalGeneration.from_pretrained(
+        model_id,
+        torch_dtype=dtype,
+        device_map=device,
+    )
+    model.eval()
+
+    return model, processor
+
+
+@torch.no_grad()
+def torch_whisper_encoder_forward(
+    model,
+    input_features: np.ndarray,
+) -> np.ndarray:
+    """Run the Whisper encoder and return encoder hidden states.
+
+    Args:
+        model: HuggingFace WhisperForConditionalGeneration in eval mode.
+        input_features: [batch, num_mel_bins, audio_seq_len] float32 numpy array.
+
+    Returns:
+        encoder_hidden_states as numpy array [batch, seq/2, d_model].
+    """
+    device = next(model.parameters()).device
+    dtype = next(model.parameters()).dtype
+    feats = torch.from_numpy(input_features).to(device=device, dtype=dtype)
+    encoder_out = model.model.encoder(feats)
+    return encoder_out.last_hidden_state.cpu().numpy()
+
+
+@torch.no_grad()
+def torch_whisper_decoder_forward(
+    model,
+    decoder_input_ids: np.ndarray,
+    encoder_hidden_states: np.ndarray,
+    attention_mask: np.ndarray | None = None,
+    past_key_values: list[tuple[np.ndarray, np.ndarray]] | None = None,
+) -> tuple[np.ndarray, list[tuple[np.ndarray, np.ndarray]]]:
+    """Run the Whisper decoder and return logits + KV cache.
+
+    Args:
+        model: HuggingFace WhisperForConditionalGeneration in eval mode.
+        decoder_input_ids: [batch, seq_len] int64 numpy array.
+        encoder_hidden_states: [batch, enc_seq, d_model] float32 numpy array.
+        attention_mask: Optional [batch, total_seq_len] int64.
+        past_key_values: Optional list of (key, value) numpy tuples.
+
+    Returns:
+        Tuple of (logits as numpy, list of (key, value) numpy tuples).
+    """
+    device = next(model.parameters()).device
+    dtype = next(model.parameters()).dtype
+
+    ids_t = torch.from_numpy(decoder_input_ids).to(device)
+    enc_t = torch.from_numpy(encoder_hidden_states).to(device=device, dtype=dtype)
+
+    kwargs: dict = {
+        "input_ids": ids_t,
+        "encoder_hidden_states": enc_t,
+        "use_cache": True,
+    }
+
+    if attention_mask is not None:
+        kwargs["attention_mask"] = torch.from_numpy(attention_mask).to(device)
+
+    if past_key_values is not None:
+        from transformers.cache_utils import DynamicCache
+
+        cache = DynamicCache()
+        for layer_idx, (k, v) in enumerate(past_key_values):
+            cache.update(
+                torch.from_numpy(k).to(device=device, dtype=dtype),
+                torch.from_numpy(v).to(device=device, dtype=dtype),
+                layer_idx,
+            )
+        kwargs["past_key_values"] = cache
+
+    outputs = model.model.decoder(**kwargs)
+    hidden_states = outputs.last_hidden_state
+
+    # Project to vocab
+    logits = model.proj_out(hidden_states).cpu().numpy()
+
+    present_kv = []
+    cache = outputs.past_key_values
+    for layer_idx in range(len(cache.layers)):
+        k = cache.layers[layer_idx].keys.cpu().numpy()
+        v = cache.layers[layer_idx].values.cpu().numpy()
+        present_kv.append((k, v))
+
+    return logits, present_kv
