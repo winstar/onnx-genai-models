@@ -9,10 +9,21 @@ pip install pytest
 
 ## Running tests
 
-Tests live next to source files with a `_test.py` suffix.
+Unit tests live in `tests/build_graph_test.py` and verify graph construction
+for all supported architectures using tiny synthetic configs (no network needed).
+
+Integration tests live in `tests/integration_test.py` and verify numerical
+accuracy against HuggingFace PyTorch models (requires network and memory).
 
 ```bash
-python -m pytest src/
+# Unit tests (fast)
+pytest tests/build_graph_test.py -v
+
+# Run a single model type
+pytest tests/build_graph_test.py -k "phi4mm"
+
+# Integration tests (slow, downloads models)
+pytest tests/integration_test.py -m integration -k "qwen2.5-0.5b"
 ```
 
 ## Coding conventions
@@ -65,8 +76,8 @@ Within the `components/` package itself, private cross-imports
 ### File organization
 
 - **Source**: `src/onnx_genai_models/`
-- **Tests**: Next to source files, suffixed with `_test.py`
-  (e.g. `_activations.py` → `_activations_test.py`)
+- **Unit tests**: `tests/build_graph_test.py` (graph construction, no weights)
+- **Integration tests**: `tests/integration_test.py` (numerical accuracy vs PyTorch)
 - **Test helpers**: `src/onnx_genai_models/_testing/`
 
 ### Style
@@ -97,7 +108,8 @@ Each model file in `models/` should:
 2. Export it from `models/__init__.py`.
 3. Register it in `_exporter.py`'s `_create_default_registry()`.
 4. Add the architecture name to `SUPPORTED_ARCHITECTURES` in `_configs.py`.
-5. Add a parametrized test case in `models/_models_test.py`.
+5. Add a tiny config entry to `_MODEL_CONFIGS` in `tests/build_graph_test.py`.
+6. Add a small HuggingFace model to `_TEXT_MODELS` in `tests/integration_test.py`.
 
 ### Adding a new task
 

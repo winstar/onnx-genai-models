@@ -2,7 +2,7 @@
 name: writing-tests
 description: >
   Patterns and conventions for writing tests in onnx-genai-models. Covers unit
-  tests (component and model level), integration tests (numerical parity with
+  tests (graph construction), integration tests (numerical parity with
   HuggingFace), generation tests, testing utilities, and tolerance guidelines.
   Use this skill when adding tests for new or modified models and components.
 ---
@@ -12,209 +12,139 @@ description: >
 ## When to use
 
 Use this skill whenever you add a new model, component, or modify existing
-behaviour.  The project has three layers of tests, each with its own purpose
+behaviour.  The project has two layers of tests, each with its own purpose
 and conventions.
 
 ## Test layers
 
 | Layer | Location | Runs in CI | Purpose |
 |-------|----------|-----------|---------|
-| **Unit tests** | `src/**/*_test.py` | ✅ Always | Verify component and model construction |
-| **Integration tests** | `tests/*_integration_test.py` | Opt-in (`-m integration`) | Numerical parity with HuggingFace |
-| **Generation tests** | `tests/generation_test.py` | Opt-in (`-m integration`) | End-to-end token generation |
+| **Unit tests** | `tests/build_graph_test.py` | ✅ Always | Verify graph construction for all architectures |
+| **Integration tests** | `tests/integration_test.py` | Opt-in (`-m integration`) | Numerical parity with HuggingFace + greedy generation |
 
 ### Running tests
 
 ```bash
 # Unit tests only (fast, no downloads)
-pytest src/ tests/ -m "not integration" -q
+pytest tests/build_graph_test.py -v
 
-# All tests including integration
-pytest tests/ -m integration -sv
+# Single model type
+pytest tests/build_graph_test.py -k "phi4mm"
 
-# Specific test file
-pytest tests/moe_integration_test.py -m integration -sv
+# Integration tests (slow, downloads models)
+pytest tests/integration_test.py -m integration -k "qwen2.5-0.5b"
+
+# All integration tests
+pytest tests/integration_test.py -m integration -v
 ```
 
 ---
 
-## Unit tests (component level)
+## Unit tests (graph construction)
 
-Co-located next to the source file: `_moe.py` → `_moe_test.py`.
+Located in `tests/build_graph_test.py`. Uses tiny synthetic
+`ArchitectureConfig` objects (64 hidden, 2 layers, 256 vocab) to test
+every model type without downloading weights or requiring network access.
 
-### Pattern: graph construction
+### Pattern: adding a new model type
 
-Verify that calling `forward()` emits the expected ONNX nodes:
+Add an entry to `_MODEL_CONFIGS` with the model type name and any config
+overrides needed:
 
 ```python
-from onnx_genai_models._testing import create_test_builder, create_test_input
-
-class TestMyComponent:
-    def test_forward(self):
-        component = MyComponent(hidden_size=64)
-        b, op, graph = create_test_builder()
-        x = create_test_input(b, "x", [1, 10, 64])
-        result = component(op, x)
-        b._adapt_outputs([result])
-        assert graph.num_nodes() > 0
-
-    def test_parameters(self):
-        component = MyComponent(hidden_size=64)
-        param_names = [n for n, _ in component.named_parameters()]
-        assert "weight" in param_names
+_MODEL_CONFIGS: list[tuple[str, dict]] = [
+    ("llama", {}),
+    ("my_model", {"attn_qkv_bias": True, "hidden_act": "gelu"}),
+    # ...
+]
 ```
 
-### Pattern: op-type assertions
+The test framework automatically creates a tiny config, builds the graph,
+and checks:
+- Graph has inputs (`input_ids`, `attention_mask`, `position_ids`)
+- Graph has outputs (`logits`, `present.{i}.key`, `present.{i}.value`)
+- Graph has initializers (embedding, attention, MLP/expert parameters)
+
+### Pattern: model-specific structure tests
+
+For models with unique structure (e.g. LoRA), add a dedicated test class:
 
 ```python
-from onnx_genai_models._testing import count_op_type
-
-def test_has_matmul(self):
-    b, op, graph = create_test_builder()
-    # ... build graph ...
-    assert count_op_type(graph, "MatMul") >= 1
-```
-
-### Pattern: config-driven construction
-
-```python
-from onnx_genai_models._testing import make_config
-
-def test_with_config(self):
-    config = make_config(num_local_experts=4, num_experts_per_tok=2)
-    layer = MoELayer(config)
-    assert len(layer.experts) == 4
-```
-
-`make_config()` provides sensible defaults (vocab=100, hidden=64, 2 layers).
-Override only the fields relevant to your test.
-
----
-
-## Unit tests (model level)
-
-Located in `src/onnx_genai_models/models/_models_test.py`.
-
-### Pattern: parametrized build test
-
-Every model class has a parametrized test that builds the full ONNX graph
-and verifies inputs/outputs/initializers:
-
-```python
-@pytest.mark.parametrize(
-    "model_type, model_cls",
-    [
-        pytest.param("llama", CausalLMModel, id="llama"),
-        pytest.param("my_model", MyCausalLMModel, id="my_model"),
-        # ...
-    ],
-)
-class TestBuildFromModule:
-    def test_has_valid_inputs(self, model_type, model_cls):
-        config = make_config()
+class TestBuildGraphLoRA:
+    def test_lora_initializers_present(self):
+        config = _base_config(
+            vision_lora={"r": 4, "lora_alpha": 8},
+            speech_lora={"r": 8, "lora_alpha": 16},
+        )
+        model_cls = registry.get("phi4mm")
         module = model_cls(config)
-        model = build_from_module(module, config, task=CausalLMTask())
-        input_names = [inp.name for inp in model.graph.inputs]
-        assert "input_ids" in input_names
+        task = CausalLMTask()
+        model = task.build_graph(module, config, opset_version=23)
 
-    def test_has_valid_outputs(self, ...):
-        ...
+        init_names = list(model.graph.initializers)
+        lora_names = [n for n in init_names if "lora" in n]
+        assert len(lora_names) > 0
 ```
-
-**When adding a new model**, add a `pytest.param` entry to the existing
-parametrized list.
 
 ---
 
 ## Integration tests
 
-Located in `tests/`.  Require real HuggingFace checkpoints.
+Located in `tests/integration_test.py`. Require real HuggingFace checkpoints.
+Each model is parametrized with `(model_id, trust_remote_code)`.
+
+### Adding a new model to integration tests
+
+Add a `pytest.param` to `_TEXT_MODELS`:
+
+```python
+_TEXT_MODELS = [
+    pytest.param("Qwen/Qwen2.5-0.5B", False, id="qwen2.5-0.5b"),
+    pytest.param("my-org/my-small-model", False, id="my-model"),
+    # ...
+]
+```
+
+Guidelines for choosing models:
+- Prefer models ≤ 1B parameters for CI speed
+- Models must be publicly accessible (no gated/private repos)
+- One representative model per distinct model class
 
 ### Pattern: prefill + decode numerical comparison
 
 ```python
-import pytest
-from onnx_genai_models._testing.comparison import assert_logits_close
-from onnx_genai_models._testing.ort_inference import OnnxModelSession
-from onnx_genai_models._testing.torch_reference import load_torch_model, torch_forward
-
 @pytest.mark.integration
-class TestMyModelNumerical:
-    def test_prefill_logits_match(self):
-        # Build ONNX model with weights
-        onnx_model = build("org/small-model-id", load_weights=True)
-        torch_model, tokenizer = load_torch_model("org/small-model-id")
+@pytest.mark.parametrize("model_id,trust_remote_code", _TEXT_MODELS)
+class TestForwardNumerical:
+    def test_prefill_logits_match(self, model_id, trust_remote_code):
+        onnx_model = build(model_id, load_weights=True)
+        torch_model, tokenizer = load_torch_model(model_id)
+        config = _get_config(model_id, trust_remote_code)
 
-        # Prepare inputs
-        tokens = tokenizer("Hello world", return_tensors="np")
-        input_ids = tokens["input_ids"].astype(np.int64)
-        seq_len = input_ids.shape[1]
-        attention_mask = np.ones((1, seq_len), dtype=np.int64)
-        position_ids = np.arange(seq_len, dtype=np.int64)[np.newaxis, :]
-
-        # PyTorch reference
-        torch_logits, _ = torch_forward(torch_model, input_ids, attention_mask, position_ids)
-
-        # ONNX inference
-        session = OnnxModelSession(onnx_model)
-        feeds = {
-            "input_ids": input_ids,
-            "attention_mask": attention_mask,
-            "position_ids": position_ids,
-        }
-        # Add empty KV cache inputs
-        for i in range(config.num_hidden_layers):
-            feeds[f"past_key_values.{i}.key"] = np.zeros(
-                (1, config.num_key_value_heads, 0, config.head_dim), dtype=np.float32,
-            )
-            feeds[f"past_key_values.{i}.value"] = np.zeros(
-                (1, config.num_key_value_heads, 0, config.head_dim), dtype=np.float32,
-            )
+        # Tokenize, run both models, compare
+        feeds = _make_prefill_feeds(config, input_ids, attention_mask, position_ids)
         onnx_outputs = session.run(feeds)
-        session.close()
-
-        # Compare
         assert_logits_close(onnx_outputs["logits"], torch_logits, rtol=1e-3, atol=1e-3)
-```
 
-### Pattern: decode step with KV cache
-
-After prefill, feed the last predicted token + KV cache from the prefill
-output.  This verifies the KV cache mechanism works correctly:
-
-```python
-    def test_decode_step(self):
-        # ... prefill first ...
-        next_token = np.argmax(torch_logits[:, -1, :], axis=-1, keepdims=True)
-        decode_feeds = {
-            "input_ids": next_token,
-            "attention_mask": np.ones((1, seq_len + 1), dtype=np.int64),
-            "position_ids": np.array([[seq_len]], dtype=np.int64),
-        }
-        for i in range(config.num_hidden_layers):
-            decode_feeds[f"past_key_values.{i}.key"] = onnx_out[f"present.{i}.key"]
-            decode_feeds[f"past_key_values.{i}.value"] = onnx_out[f"present.{i}.value"]
+    def test_decode_step_logits_match(self, model_id, trust_remote_code):
+        # Prefill first, then feed next token + KV cache
+        decode_feeds = _make_decode_feeds(config, ...)
         onnx_out_2 = session.run(decode_feeds)
-        # Compare against torch decode
+        assert_logits_close(onnx_out_2["logits"], torch_logits_2, rtol=1e-3, atol=1e-3)
 ```
 
 ### Pattern: greedy generation
 
-Use `OnnxGenerator` to generate multiple tokens and compare against
-`torch_generate_greedy`:
-
 ```python
-from onnx_genai_models._testing.ort_inference import OnnxGenerator
-from onnx_genai_models._testing.torch_reference import torch_generate_greedy
-from onnx_genai_models._testing.comparison import assert_generation_match
+@pytest.mark.integration
+class TestGreedyGeneration:
+    def test_generate_tokens_match(self, model_id, trust_remote_code):
+        session = OnnxModelSession(onnx_model)
+        generator = OnnxGenerator(session, config)
+        onnx_ids = generator.generate(input_ids, max_new_tokens=10, eos_token_id=...)
 
-def test_generation(self):
-    onnx_gen = OnnxGenerator(onnx_model, config)
-    onnx_ids = onnx_gen.generate(input_ids, attention_mask, max_new_tokens=10)
-
-    torch_ids = torch_generate_greedy(torch_model, input_ids, attention_mask, max_new_tokens=10)
-
-    assert_generation_match(onnx_ids, torch_ids)
+        torch_ids = torch_generate_greedy(torch_model, input_ids, max_new_tokens=10, eos_token_id=...)
+        assert_generation_match(onnx_ids[0].tolist(), torch_ids[0].tolist())
 ```
 
 ## Tolerances
@@ -232,14 +162,10 @@ introduces additional floating-point variance.
 
 | Utility | Import path | Purpose |
 |---------|-------------|---------|
-| `create_test_builder()` | `_testing` | Fresh OpBuilder + graph |
-| `create_test_input(b, name, shape)` | `_testing` | Graph input with shape |
-| `make_config(**overrides)` | `_testing` | Minimal ArchitectureConfig |
-| `count_op_type(graph, op_type)` | `_testing` | Count ONNX ops in graph |
 | `OnnxModelSession(model)` | `_testing.ort_inference` | Save + load + run ONNX model |
-| `OnnxGenerator(model, config)` | `_testing.ort_inference` | Multi-step greedy decoding |
+| `OnnxGenerator(session, config)` | `_testing.generation` | Multi-step greedy decoding |
 | `load_torch_model(id)` | `_testing.torch_reference` | Load HF model + tokenizer |
 | `torch_forward(model, ...)` | `_testing.torch_reference` | Single forward pass |
-| `torch_generate_greedy(...)` | `_testing.torch_reference` | Multi-token generation |
+| `torch_generate_greedy(...)` | `_testing.generation` | Multi-token generation |
 | `assert_logits_close(a, b)` | `_testing.comparison` | Logit comparison with diagnostics |
 | `assert_generation_match(a, b)` | `_testing.comparison` | Token-ID exact match |

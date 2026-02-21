@@ -174,13 +174,18 @@ If the model has unusual config fields, update `from_transformers()` in
 
 See the **writing-tests** skill for full details.  At minimum:
 
-1. **Add to the parametrized model build test** in `models/_models_test.py`:
+1. **Add a tiny config entry to `tests/build_graph_test.py`**:
    ```python
-   pytest.param("my_model_type", MyCausalLMModel, id="my_model"),
+   # In _MODEL_CONFIGS list:
+   ("my_model_type", {"hidden_act": "gelu"}),
    ```
 
-2. **Create an integration test** in `tests/` if a small HuggingFace
-   checkpoint exists (< 1 B parameters preferred).
+2. **Add a small model to `tests/integration_test.py`** if a small HuggingFace
+   checkpoint exists (< 1 B parameters preferred):
+   ```python
+   # In _TEXT_MODELS list:
+   pytest.param("org/my-small-model", False, id="my-model"),
+   ```
 
 ### 8. Update README
 
@@ -193,8 +198,8 @@ Add the new architecture to the supported models table in `README.md`.
 - [ ] Registered in `_create_default_registry()`
 - [ ] Exported from `models/__init__.py`
 - [ ] Config extraction works (`ArchitectureConfig.from_transformers`)
-- [ ] Parametrized build test in `_models_test.py`
-- [ ] Integration test (if small checkpoint available)
+- [ ] Tiny config in `tests/build_graph_test.py`
+- [ ] Integration test model in `tests/integration_test.py` (if small checkpoint available)
 - [ ] README updated
 
 **Note:** Default optimizer passes (CSE, deduplicate initializers, identity

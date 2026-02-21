@@ -49,6 +49,12 @@ This package provides model definitions for common GenAI architectures (LLMs, Mo
 |---|---|---|
 | Gemma 3 Multimodal | `gemma3_multimodal` | `Gemma3MultiModalModel` |
 
+### LoRA Support
+
+Phi-4-multimodal-instruct (`phi4mm`) includes built-in LoRA adapters for vision
+and speech. LoRA weights are kept as separate parameters in the ONNX model and
+computed alongside the base linear projections at inference time.
+
 ## Installation
 
 ```bash
@@ -66,6 +72,42 @@ pip install -e ".[testing]"
 - **Required**: `onnxscript`, `onnx_ir`, `numpy`, `torch`, `tqdm`
 - **Optional (transformers)**: `transformers`, `safetensors` — for building from HuggingFace model IDs
 - **Optional (testing)**: `onnxruntime-easy`, `transformers`, `safetensors` — for running tests
+
+## CLI
+
+Export ONNX models from the command line:
+
+```bash
+# Build from a HuggingFace model ID
+onnx-genai-models build --model Qwen/Qwen2.5-0.5B output_dir/
+
+# Build without weights (graph skeleton only)
+onnx-genai-models build --model meta-llama/Llama-3.2-1B output_dir/ --no-weights
+
+# Build from a local config directory
+onnx-genai-models build --config /path/to/model/ output_dir/
+
+# Export with safetensors external data
+onnx-genai-models build --model Qwen/Qwen2.5-0.5B output_dir/ --external-data safetensors
+
+# Split multimodal components into separate models
+onnx-genai-models build --model google/gemma-3-4b-pt output_dir/ --split-components
+
+# Specify model task
+onnx-genai-models build --model google/gemma-3-4b-pt output_dir/ --task vision-language
+```
+
+### CLI Options
+
+| Option | Description |
+|---|---|
+| `--model MODEL_ID` | HuggingFace model identifier |
+| `--config PATH` | Local config directory (alternative to --model) |
+| `--task TASK` | Model task: `text-generation` (default), `vision-language` |
+| `--external-data FORMAT` | External data format: `onnx` (default), `safetensors` |
+| `--max-shard-size SIZE` | Maximum shard size for safetensors (e.g. `5GB`) |
+| `--no-weights` | Export graph structure only, without weight data |
+| `--split-components` | Save vision, text, and audio models separately |
 
 ## Usage
 
@@ -155,11 +197,17 @@ TASK_REGISTRY["my-task"] = MyCustomTask
 ### Running tests
 
 ```bash
-# Unit tests only
-pytest src/ tests/ -m "not integration"
+# Unit tests (fast, no network needed)
+pytest tests/build_graph_test.py -v
 
-# Integration tests (downloads models, requires more time)
-pytest tests/ -m integration -sv
+# Run a single model type
+pytest tests/build_graph_test.py -k "phi4mm"
+
+# Integration tests (downloads models, requires more time/memory)
+pytest tests/integration_test.py -m integration -v
+
+# Run a single integration test model
+pytest tests/integration_test.py -m integration -k "qwen2.5-0.5b"
 ```
 
 ### Linting
