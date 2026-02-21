@@ -121,8 +121,8 @@ class _VisionLinear(nn.Module):
 
     def __init__(self, in_features: int, out_features: int):
         super().__init__()
-        self.weight = nn.Parameter([out_features, in_features], name="weight")
-        self.bias = nn.Parameter([out_features], name="bias")
+        self.weight = nn.Parameter([out_features, in_features])
+        self.bias = nn.Parameter([out_features])
 
     def forward(self, op: builder.OpBuilder, x):
         weight_t = op.Transpose(self.weight, perm=[1, 0])
@@ -149,8 +149,8 @@ class VisionLayerNorm(nn.Module):
 
     def __init__(self, hidden_size: int, eps: float = 1e-6):
         super().__init__()
-        self.weight = nn.Parameter([hidden_size], name="weight")
-        self.bias = nn.Parameter([hidden_size], name="bias")
+        self.weight = nn.Parameter([hidden_size])
+        self.bias = nn.Parameter([hidden_size])
         self.eps = eps
 
     def forward(self, op: builder.OpBuilder, hidden_states):

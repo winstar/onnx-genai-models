@@ -20,7 +20,7 @@ class TopKGate(nn.Module):
         super().__init__()
         self.num_experts = num_experts
         self.top_k = top_k
-        self.weight = nn.Parameter([num_experts, hidden_size], name="weight")
+        self.weight = nn.Parameter([num_experts, hidden_size])
 
     def forward(self, op: builder.OpBuilder, hidden_states):
         weight_t = op.Transpose(self.weight, perm=[1, 0])
@@ -54,7 +54,7 @@ class SparseMixerGate(nn.Module):
         self.num_experts = num_experts
         self.top_k = top_k
         self.jitter_eps = jitter_eps
-        self.weight = nn.Parameter([num_experts, hidden_size], name="weight")
+        self.weight = nn.Parameter([num_experts, hidden_size])
 
     def _threshold_mask_and_select(self, op, scores, jitter_eps):
         """Apply threshold mask and select the top expert."""
