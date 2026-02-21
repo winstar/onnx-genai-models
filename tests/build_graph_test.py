@@ -16,11 +16,12 @@ To run a single model::
 
 from __future__ import annotations
 
+import onnx_ir as ir
 import pytest
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models._exporter import registry
-from onnx_genai_models.tasks import CausalLMTask
+from onnx_genai_models._exporter import DTYPE_MAP, build_from_module, registry
+from onnx_genai_models.tasks import CausalLMTask, VisionLanguageTask
 
 # Minimal configs for each architecture. These are hand-crafted small configs
 # that exercise each model class without needing to download from HuggingFace.
@@ -252,8 +253,6 @@ class TestBuildGraphVisionLanguage:
 
     def test_phi4mm_vision_language_graph(self):
         """Build Phi4MM with VisionLanguageTask and verify vision inputs/outputs."""
-        from onnx_genai_models.tasks import VisionLanguageTask
-
         config = _base_config(
             partial_rotary_factor=0.5,
             rope_type="longrope",
@@ -308,10 +307,6 @@ class TestBuildGraphDtype:
     ])
     def test_dtype_casts_float_initializers(self, dtype_str, expected):
         """Build with dtype and verify Parameter-derived initializers are cast."""
-        import onnx_ir as ir
-
-        from onnx_genai_models._exporter import DTYPE_MAP, build_from_module
-
         config = _base_config()
         config.dtype = DTYPE_MAP[dtype_str]
         model_cls = registry.get("llama")

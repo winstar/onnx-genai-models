@@ -9,7 +9,7 @@ import onnx_ir as ir
 from onnxscript import nn
 from onnxscript._internal.builder import GraphBuilder
 
-from onnx_genai_models import __version__
+import onnx_genai_models
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.tasks._base import ModelTask
 
@@ -111,5 +111,5 @@ class CausalLMTask(ModelTask):
 
         model = ir.Model(graph, ir_version=10)
         model.producer_name = "onnx_genai_models"
-        model.producer_version = __version__
+        model.producer_version = onnx_genai_models.__version__
         return model
