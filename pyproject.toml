@@ -7,12 +7,11 @@ name = "onnx-genai-models"
 version = "0.1.0"
 description = "ONNX model definitions for GenAI using onnxscript.nn"
 authors = [
-    { name = "Jambay Kinley", email = "jambaykinley@microsoft.com" },
-    { name = "Justin Chu", email = "justinchu@microsoft.com" },
+    { name = "ONNX Contributors", email = "onnx-technical-discuss@lists.lfaidata.foundation" },
 ]
 readme = "README.md"
 requires-python = ">=3.10"
-license = "MIT"
+license = "Apache-2.0"
 dependencies = ["onnxscript", "onnx_ir", "numpy", "torch", "tqdm"]
 
 [project.optional-dependencies]

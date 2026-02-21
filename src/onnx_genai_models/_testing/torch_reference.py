@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """PyTorch/HuggingFace reference model helpers for integration testing."""
 
 from __future__ import annotations

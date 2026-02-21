@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Integration tests: MoE (Mixture of Experts) models.
 
 Verifies that MoE ONNX models produce the same logits as the HuggingFace

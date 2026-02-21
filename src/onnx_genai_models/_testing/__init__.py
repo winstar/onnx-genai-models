@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Shared test utilities for onnx_genai_models tests."""
 
 from __future__ import annotations

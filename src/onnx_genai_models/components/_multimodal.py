@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Multimodal components for bridging vision and text models.
 
 Provides modules for connecting vision encoder outputs to text model inputs:

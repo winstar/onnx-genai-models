@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """ONNX Runtime inference session wrapper for ir.Model objects.
 
 Uses ``onnxruntime-easy`` which handles bfloat16 and other non-standard

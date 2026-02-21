@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Model tasks that define graph I/O structure for different use cases.
 
 A ModelTask encapsulates how to wire an onnxscript.nn.Module into an ONNX

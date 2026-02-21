@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Integration tests: end-to-end greedy text generation ONNX vs PyTorch.
 
 Verifies that the ONNX model generates the exact same token sequence as

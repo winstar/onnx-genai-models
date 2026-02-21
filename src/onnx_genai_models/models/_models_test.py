@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for model building — end-to-end graph construction for all architectures."""
 
 from __future__ import annotations

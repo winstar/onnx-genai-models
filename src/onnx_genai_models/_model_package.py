@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """ModelPackage: a collection of named ONNX models forming a complete model.
 
 For text-only models, a package contains a single component (e.g. ``"model"``).

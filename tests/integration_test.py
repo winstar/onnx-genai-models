@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Integration tests: numerical accuracy of ONNX models vs HuggingFace PyTorch.
 
 These tests download real model weights and compare single-forward-pass logits.

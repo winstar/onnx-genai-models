@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for the build API (build, build_from_module, registry)."""
 
 from __future__ import annotations

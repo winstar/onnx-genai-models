@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Gemma3 multimodal model (vision + text).
 
 Combines a SigLIP vision encoder with the Gemma3 text model via a

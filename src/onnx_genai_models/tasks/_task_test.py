@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for ModelTask and CausalLMTask."""
 
 from __future__ import annotations

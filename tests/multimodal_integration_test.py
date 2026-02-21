@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Integration tests: multimodal (vision + language) models.
 
 Verifies that multimodal ONNX models produce the same logits as the

@@ -1,3 +1,6 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Autoregressive text generation using ONNX Runtime.
 
 Provides a self-contained generation loop with KV cache management,

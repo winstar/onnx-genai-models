@@ -1,4 +1,7 @@
 #!/usr/bin/env python
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Multimodal generation example — image captioning with Gemma 3.
 
 Demonstrates a HuggingFace-pipeline-style API for generating text from an
