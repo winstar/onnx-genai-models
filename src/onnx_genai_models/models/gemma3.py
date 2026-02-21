@@ -16,9 +16,89 @@ from onnx_genai_models.components import (
     Gemma3MultiModalProjector,
     InputMixer,
     VisionModel,
-    create_attention_bias,
 )
-from onnx_genai_models.models.gemma3_text import Gemma3CausalLMModel, Gemma3RMSNorm
+from onnx_genai_models.models.gemma3_text import (
+    Gemma3CausalLMModel,
+    Gemma3RMSNorm,
+    Gemma3TextModel,
+)
+
+
+class _Gemma3ForMultimodalLM(Gemma3CausalLMModel):
+    """Gemma3 causal LM extended with vision embedding mixing.
+
+    Accepts ``vision_embeddings`` in ``forward()``.  When provided, text
+    embeddings are computed first, then vision embeddings replace image-
+    placeholder tokens via :class:`InputMixer` before the decoder runs.
+    This keeps the mixing inside the ``__call__`` chain so that all
+    parameter names receive the correct hierarchical prefix.
+    """
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__(config)
+        # Override model with the multimodal-aware text model
+        self.model = _Gemma3TextModelForMultimodal(config)
+
+    def forward(
+        self,
+        op: builder.OpBuilder,
+        input_ids,
+        attention_mask,
+        position_ids,
+        past_key_values: list | None = None,
+        inputs_embeds=None,
+        vision_embeddings=None,
+    ):
+        hidden_states, present_key_values = self.model(
+            op,
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+            inputs_embeds=inputs_embeds,
+            vision_embeddings=vision_embeddings,
+        )
+        logits = self.lm_head(op, hidden_states)
+        return logits, present_key_values
+
+
+class _Gemma3TextModelForMultimodal(Gemma3TextModel):
+    """Gemma3 text model that mixes vision embeddings into text embeddings.
+
+    When ``vision_embeddings`` is passed to ``forward()``, text embeddings
+    are computed, then image-placeholder tokens are replaced with the
+    projected vision features before the decoder layers run.
+    """
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__(config)
+        self.input_mixer = InputMixer(
+            image_token_id=config.image_token_id or 0,
+        )
+
+    def forward(
+        self,
+        op: builder.OpBuilder,
+        input_ids,
+        attention_mask,
+        position_ids,
+        past_key_values: list | None = None,
+        inputs_embeds=None,
+        vision_embeddings=None,
+    ):
+        if vision_embeddings is not None and inputs_embeds is None:
+            text_embeddings = self.embed_tokens(op, input_ids)
+            inputs_embeds = self.input_mixer(
+                op, text_embeddings, vision_embeddings, input_ids
+            )
+        return super().forward(
+            op,
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+            inputs_embeds=inputs_embeds,
+        )
 
 
 class Gemma3MultiModalModel(nn.Module):
@@ -51,10 +131,7 @@ class Gemma3MultiModalModel(nn.Module):
         )
         # Store as language_model so weight names become
         # language_model.model.* and language_model.lm_head.*
-        self.language_model = Gemma3CausalLMModel(config)
-        self.input_mixer = InputMixer(
-            image_token_id=config.image_token_id or 0,
-        )
+        self.language_model = _Gemma3ForMultimodalLM(config)
 
     def forward(
         self,
@@ -69,51 +146,17 @@ class Gemma3MultiModalModel(nn.Module):
         vision_features = self.vision_tower(op, pixel_values)
         vision_embeddings = self.multi_modal_projector(op, vision_features)
 
-        # Get text embeddings
-        text_embeddings = self.language_model.model.embed_tokens(op, input_ids)
-
-        # Mix vision into text at placeholder positions
-        mixed_embeddings = self.input_mixer(op, text_embeddings, vision_embeddings, input_ids)
-
-        # Run text model from embeddings (bypass embed_tokens)
-        position_embeddings_dict = {
-            "full_attention": self.language_model.model.rotary_emb(op, position_ids),
-            "sliding_attention": self.language_model.model.rotary_emb_local(op, position_ids),
-        }
-
-        attention_bias_dict = {
-            "full_attention": create_attention_bias(
-                op,
-                input_ids=input_ids,
-                attention_mask=attention_mask,
-            ),
-            "sliding_attention": create_attention_bias(
-                op,
-                input_ids=input_ids,
-                attention_mask=attention_mask,
-                sliding_window=self.language_model.model.sliding_window,
-            ),
-        }
-
-        hidden_states = mixed_embeddings
-        present_key_values = []
-        past_kvs = past_key_values or [None] * len(self.language_model.model.layers)
-        for layer, layer_type, past_kv in zip(
-            self.language_model.model.layers,
-            self.language_model.model.layer_types,
-            past_kvs,
-        ):
-            hidden_states, present_kv = layer(
-                op,
-                hidden_states=hidden_states,
-                attention_bias=attention_bias_dict[layer_type],
-                position_embeddings=position_embeddings_dict[layer_type],
-                past_key_value=past_kv,
-            )
-            present_key_values.append(present_kv)
-
-        hidden_states = self.language_model.model.norm(op, hidden_states)
-        logits = self.language_model.lm_head(op, hidden_states)
+        # Run the language model, passing vision embeddings for mixing.
+        # The language model's __call__ pushes the correct naming context
+        # so all parameters get their full hierarchical names.
+        logits, present_key_values = self.language_model(
+            op,
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+            vision_embeddings=vision_embeddings,
+        )
         return logits, present_key_values
 
     def preprocess_weights(

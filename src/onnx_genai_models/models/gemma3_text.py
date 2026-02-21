@@ -131,8 +131,12 @@ class Gemma3TextModel(nn.Module):
         attention_mask,
         position_ids,
         past_key_values: list | None = None,
+        inputs_embeds=None,
     ):
-        hidden_states = self.embed_tokens(op, input_ids)
+        if inputs_embeds is not None:
+            hidden_states = inputs_embeds
+        else:
+            hidden_states = self.embed_tokens(op, input_ids)
 
         position_embeddings_dict = {
             "full_attention": self.rotary_emb(op, position_ids),
