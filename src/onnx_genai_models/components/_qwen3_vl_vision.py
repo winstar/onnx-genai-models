@@ -246,3 +246,130 @@ class Qwen3VLPatchMerger(nn.Module):
         x = self.linear_fc1(op, x)
         x = op.Gelu(x, approximate="none")
         return self.linear_fc2(op, x)
+
+
+class Qwen3VLVisionModel(nn.Module):
+    """Full Qwen3-VL vision encoder with DeepStack outputs.
+
+    Processes packed image/video patches through Conv3d embedding,
+    position embeddings, transformer blocks with packed attention,
+    and spatial merge.
+
+    Args:
+        depth: Number of vision transformer blocks.
+        hidden_size: Hidden dimension of the vision encoder.
+        intermediate_size: MLP intermediate dimension.
+        num_heads: Number of attention heads.
+        patch_size: Spatial patch size.
+        temporal_patch_size: Temporal patch size.
+        in_channels: Number of input channels.
+        out_hidden_size: Output projection dimension (after merge).
+        spatial_merge_size: Factor for spatial merge.
+        num_position_embeddings: Number of learned position embeddings.
+        deepstack_visual_indexes: Layer indices for DeepStack features.
+    """
+
+    def __init__(
+        self,
+        depth: int,
+        hidden_size: int,
+        intermediate_size: int,
+        num_heads: int,
+        patch_size: int = 16,
+        temporal_patch_size: int = 2,
+        in_channels: int = 3,
+        out_hidden_size: int | None = None,
+        spatial_merge_size: int = 2,
+        num_position_embeddings: int = 2304,
+        deepstack_visual_indexes: list[int] | None = None,
+    ):
+        super().__init__()
+        if out_hidden_size is None:
+            out_hidden_size = hidden_size
+        if deepstack_visual_indexes is None:
+            deepstack_visual_indexes = []
+
+        self.depth = depth
+        self.hidden_size = hidden_size
+        self.deepstack_visual_indexes = deepstack_visual_indexes
+
+        self.patch_embed = Qwen3VLPatchEmbed(
+            patch_size=patch_size,
+            temporal_patch_size=temporal_patch_size,
+            in_channels=in_channels,
+            hidden_size=hidden_size,
+        )
+
+        self.pos_embed = nn.Parameter(
+            [num_position_embeddings, hidden_size],
+            name="pos_embed.weight",
+        )
+
+        self.blocks = nn.ModuleList([
+            Qwen3VLVisionBlock(hidden_size, intermediate_size, num_heads)
+            for _ in range(depth)
+        ])
+
+        self.merger = Qwen3VLPatchMerger(
+            hidden_size=hidden_size,
+            out_hidden_size=out_hidden_size,
+            spatial_merge_size=spatial_merge_size,
+            use_postshuffle_norm=False,
+        )
+
+        self.deepstack_merger_list = nn.ModuleList([
+            Qwen3VLPatchMerger(
+                hidden_size=hidden_size,
+                out_hidden_size=out_hidden_size,
+                spatial_merge_size=spatial_merge_size,
+                use_postshuffle_norm=True,
+            )
+            for _ in range(len(deepstack_visual_indexes))
+        ])
+
+    def forward(
+        self,
+        op: builder.OpBuilder,
+        hidden_states,
+        position_ids,
+        cu_seqlens,
+        position_embeddings,
+    ):
+        """Run the vision encoder.
+
+        Args:
+            op: OpBuilder instance.
+            hidden_states: Flat patches ``(total_patches, C * T_p * P * P)``.
+            position_ids: Position indices for learned pos embed lookup
+                ``(total_patches,)``.
+            cu_seqlens: Cumulative sequence lengths ``(num_sub_seqs + 1,)``.
+            position_embeddings: Tuple of ``(cos, sin)`` for rotary embedding,
+                each ``(total_patches, rotary_dim)``.
+
+        Returns:
+            Tuple of ``(merged_hidden_states, *deepstack_features)`` where
+            ``merged_hidden_states`` has shape
+            ``(total_merged_patches, out_hidden_size)`` and each deepstack
+            feature tensor has the same shape.
+        """
+        # Patch embedding
+        hidden_states = self.patch_embed(op, hidden_states)
+
+        # Add learned position embeddings
+        pos_emb = op.Gather(self.pos_embed, position_ids)
+        hidden_states = op.Add(hidden_states, pos_emb)
+
+        # Transformer blocks
+        deepstack_features = []
+        for layer_idx, block in enumerate(self.blocks):
+            hidden_states = block(op, hidden_states, cu_seqlens, position_embeddings)
+
+            if layer_idx in self.deepstack_visual_indexes:
+                ds_idx = self.deepstack_visual_indexes.index(layer_idx)
+                ds_feature = self.deepstack_merger_list[ds_idx](op, hidden_states)
+                deepstack_features.append(ds_feature)
+
+        # Final spatial merge
+        merged = self.merger(op, hidden_states)
+
+        return merged, *deepstack_features
