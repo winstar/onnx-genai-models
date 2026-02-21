@@ -111,9 +111,9 @@ class Gemma3TextModel(nn.Module):
             config.pad_token_id,
             embed_scale=embed_scale,
         )
-        self.layers = [Gemma3DecoderLayer(config) for _ in range(config.num_hidden_layers)]
-        for i, layer in enumerate(self.layers):
-            setattr(self, f"layers.{i}", layer)
+        self.layers = nn.ModuleList(
+            [Gemma3DecoderLayer(config) for _ in range(config.num_hidden_layers)]
+        )
         self.layer_types = config.layer_types
         self.sliding_window = config.sliding_window
 

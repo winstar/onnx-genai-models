@@ -26,10 +26,9 @@ class TextModel(nn.Module):
         self.embed_tokens = Embedding(
             config.vocab_size, config.hidden_size, config.pad_token_id
         )
-        self.layers = [DecoderLayer(config) for _ in range(config.num_hidden_layers)]
-        # Register layers as numbered child modules
-        for i, layer in enumerate(self.layers):
-            setattr(self, f"layers.{i}", layer)
+        self.layers = nn.ModuleList(
+            [DecoderLayer(config) for _ in range(config.num_hidden_layers)]
+        )
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
 

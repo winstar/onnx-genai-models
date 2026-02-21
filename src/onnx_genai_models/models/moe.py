@@ -79,11 +79,9 @@ class MoETextModel(nn.Module):
                 config.hidden_size, config.num_local_experts, config.num_experts_per_tok
             )
 
-        self.layers = [
+        self.layers = nn.ModuleList([
             MoEDecoderLayer(config, gate=_make_gate()) for _ in range(config.num_hidden_layers)
-        ]
-        for i, layer in enumerate(self.layers):
-            setattr(self, f"layers.{i}", layer)
+        ])
         self.norm = LayerNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
 

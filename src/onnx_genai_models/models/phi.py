@@ -121,12 +121,10 @@ class _LoRATextModel(TextModel):
     def __init__(self, config: ArchitectureConfig, lora_adapters: list[tuple[str, int, float]]):
         nn.Module.__init__(self)
         self.embed_tokens = Embedding(config.vocab_size, config.hidden_size, config.pad_token_id)
-        self.layers = [
+        self.layers = nn.ModuleList([
             _LoRADecoderLayer(config, lora_adapters)
             for _ in range(config.num_hidden_layers)
-        ]
-        for i, layer in enumerate(self.layers):
-            setattr(self, f"layers.{i}", layer)
+        ])
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
 
@@ -350,12 +348,10 @@ class _Phi4MMMultiModalTextModel(nn.Module):
         super().__init__()
         self.embed_tokens = Embedding(config.vocab_size, config.hidden_size, config.pad_token_id)
         self.embed_tokens_extend = _Phi4MMImageAudioEmbedding(config)
-        self.layers = [
+        self.layers = nn.ModuleList([
             _LoRADecoderLayer(config, lora_adapters)
             for _ in range(config.num_hidden_layers)
-        ]
-        for i, layer in enumerate(self.layers):
-            setattr(self, f"layers.{i}", layer)
+        ])
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
         self._input_mixer = InputMixer(image_token_id=config.image_token_id or 200010)

@@ -208,11 +208,10 @@ class VisionEncoder(nn.Module):
         norm_eps: float = 1e-6,
     ):
         super().__init__()
-        self.layers = []
-        for i in range(num_layers):
-            layer = VisionEncoderLayer(hidden_size, intermediate_size, num_heads, norm_eps)
-            setattr(self, f"layers.{i}", layer)
-            self.layers.append(layer)
+        self.layers = nn.ModuleList([
+            VisionEncoderLayer(hidden_size, intermediate_size, num_heads, norm_eps)
+            for _ in range(num_layers)
+        ])
 
     def forward(self, op: builder.OpBuilder, hidden_states):
         for layer in self.layers:

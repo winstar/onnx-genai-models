@@ -98,9 +98,9 @@ class GemmaTextModel(nn.Module):
             config.pad_token_id,
             embed_scale=embed_scale,
         )
-        self.layers = [GemmaDecoderLayer(config) for _ in range(config.num_hidden_layers)]
-        for i, layer in enumerate(self.layers):
-            setattr(self, f"layers.{i}", layer)
+        self.layers = nn.ModuleList(
+            [GemmaDecoderLayer(config) for _ in range(config.num_hidden_layers)]
+        )
         self.norm = GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
 
@@ -202,9 +202,9 @@ class Gemma2TextModel(nn.Module):
             config.pad_token_id,
             embed_scale=embed_scale,
         )
-        self.layers = [Gemma2DecoderLayer(config) for _ in range(config.num_hidden_layers)]
-        for i, layer in enumerate(self.layers):
-            setattr(self, f"layers.{i}", layer)
+        self.layers = nn.ModuleList(
+            [Gemma2DecoderLayer(config) for _ in range(config.num_hidden_layers)]
+        )
         self.sliding_window = config.sliding_window
         self.norm = GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)

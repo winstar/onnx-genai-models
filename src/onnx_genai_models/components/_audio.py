@@ -428,16 +428,15 @@ class ConformerEncoder(nn.Module):
             t5_bias_max_distance,
         )
 
-        self.encoders = []
-        for i in range(num_blocks):
-            layer = ConformerEncoderLayer(
+        self.encoders = nn.ModuleList([
+            ConformerEncoderLayer(
                 attention_dim,
                 attention_heads,
                 linear_units,
                 kernel_size,
             )
-            setattr(self, f"encoders.{i}", layer)
-            self.encoders.append(layer)
+            for _ in range(num_blocks)
+        ])
 
     def forward(self, op: builder.OpBuilder, audio_features):
         # audio_features: [B, T, input_size]
