@@ -190,6 +190,17 @@ See the **writing-tests** skill for full details.  At minimum:
    pytest.param("org/my-small-model", False, id="my-model"),
    ```
 
+3. **Test with the CLI** to verify end-to-end build works:
+   ```bash
+   # Single model
+   onnx-genai-models build --model org/my-small-model mymodel/output
+
+   # Multi-component (encoder-decoder or multimodal)
+   onnx-genai-models build --model org/my-small-model mymodel/output --split-components
+   ```
+   The task is auto-detected from the model type. Use `--task` to override
+   if needed (e.g. `--task text-generation`).
+
 ### 8. Update README
 
 Add the new architecture to the supported models table in `README.md`.
@@ -203,6 +214,7 @@ Add the new architecture to the supported models table in `README.md`.
 - [ ] Config extraction works (`ArchitectureConfig.from_transformers`)
 - [ ] Tiny config in `tests/build_graph_test.py`
 - [ ] Integration test model in `tests/integration_test.py` (if small checkpoint available)
+- [ ] CLI build works (`onnx-genai-models build --model ...`)
 - [ ] README updated
 
 **Note:** Default optimizer passes (CSE, deduplicate initializers, identity
