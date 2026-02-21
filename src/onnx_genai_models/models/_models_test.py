@@ -151,7 +151,6 @@ _BASE_CONFIG_MODELS = [
     "qwen3",
     "qwen2_5_vl",
     "qwen2_5_vl_text",
-    "qwen3_vl",
     "qwen3_vl_text",
     "nemotron",
 ]
@@ -265,6 +264,39 @@ def test_build_gemma3_multimodal_model():
     input_names = [v.name for v in model.graph.inputs]
     assert "pixel_values" in input_names
     assert "input_ids" in input_names
+
+
+def test_build_qwen3_vl_model():
+    """Test Qwen3-VL full VL model with vision encoder and DeepStack."""
+    from onnx_genai_models.tasks import Qwen3VLVisionLanguageTask
+
+    config = make_config(
+        attn_qk_norm=True,
+        vision_hidden_size=32,
+        vision_intermediate_size=64,
+        vision_num_hidden_layers=2,
+        vision_num_attention_heads=4,
+        vision_patch_size=16,
+        temporal_patch_size=2,
+        vision_in_channels=3,
+        vision_out_hidden_size=64,
+        spatial_merge_size=2,
+        vision_num_position_embeddings=16,
+        deepstack_visual_indexes=[0],
+        image_token_id=151655,
+        mrope_section=[8, 12, 12],
+    )
+    module = MODEL_MAP["qwen3_vl"](config)
+    task = Qwen3VLVisionLanguageTask()
+    model = task.build_graph(module, config)
+    assert isinstance(model, ir.Model)
+    assert model.graph.num_nodes() > 0
+    output_names = [v.name for v in model.graph.outputs]
+    assert "logits" in output_names
+    input_names = [v.name for v in model.graph.inputs]
+    assert "pixel_values" in input_names
+    assert "cu_seqlens" in input_names
+    assert "position_ids" in input_names
 
 
 class TestModelRegistry:
