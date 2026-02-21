@@ -26,8 +26,10 @@ ONNX nodes via the `OpBuilder`.
 components/
 ├── _activations.py       # get_activation() → SiLU, GELU, etc.
 ├── _attention.py          # Multi-head / GQA attention with KV cache
+├── _audio.py              # ConformerEncoder (NeMo subsampling, T5 bias, Conformer layers)
 ├── _common.py             # Embedding, Linear, LayerNorm, create_attention_bias
 ├── _decoder.py            # DecoderLayer (pre-norm residual block)
+├── _lora.py               # LoRALinear (base + per-adapter A/B/scale)
 ├── _mlp.py                # Gate-up-down MLP
 ├── _moe.py                # MoELayer, TopKGate, SparseMixerGate
 ├── _multimodal.py         # Projectors + InputMixer
@@ -242,11 +244,55 @@ eps = op.Constant(value_float=1e-6)
 
 ### Shape manipulation
 
+Use `op.Shape` with `start` and `end` attributes to extract specific
+dimensions directly — do **not** use `Gather(Shape(x), index)`:
+
 ```python
+# GOOD — single Shape node with start/end
+batch_size = op.Shape(x, start=0, end=1)   # 1-D [1]-element tensor
+seq_len    = op.Shape(x, start=1, end=2)
+hidden_dim = op.Shape(x, start=2, end=3)
+
+# BAD — unnecessary Gather
 batch_size = op.Gather(op.Shape(x), [0], axis=0)
-hidden_dim = op.Gather(op.Shape(x), [2], axis=0)
+```
+
+Building dynamic shapes for Reshape/Concat:
+
+```python
 new_shape = op.Concat(batch_size, hidden_dim, op.Constant(value_ints=[-1]), axis=0)
 reshaped = op.Reshape(x, new_shape)
+```
+
+Since `Shape(start, end)` returns a 1-D tensor, it can be passed directly
+to ops expecting 1-D shape inputs (e.g. `Slice` starts/ends, `Reshape`,
+`Concat` for shape building) without intermediate `Reshape` calls.
+
+### Module lists
+
+Use `nn.ModuleList` to register a list of child modules. It automatically
+registers children with numeric keys (`"0"`, `"1"`, ...) and supports
+iteration, indexing, and `len()`:
+
+```python
+# GOOD — nn.ModuleList
+self.layers = nn.ModuleList(
+    [DecoderLayer(config) for _ in range(config.num_hidden_layers)]
+)
+
+# BAD — manual setattr loop
+self.layers = [DecoderLayer(config) for _ in range(config.num_hidden_layers)]
+for i, layer in enumerate(self.layers):
+    setattr(self, f"layers.{i}", layer)
+```
+
+For non-consecutive indices (e.g. matching HF Sequential with activation
+layers at skipped positions), `setattr` is still required:
+
+```python
+# OK — non-consecutive indices to match HF naming
+setattr(self, "0", Linear(in_feat, out_feat))   # index 0
+setattr(self, "2", Linear(out_feat, out_feat))   # index 2 (GELU at 1 has no params)
 ```
 
 ### Conditional operations
