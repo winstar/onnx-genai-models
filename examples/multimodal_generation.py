@@ -27,10 +27,9 @@ import urllib.request
 from io import BytesIO
 
 import numpy as np
+import onnx_ir as ir
 import transformers
 from PIL import Image
-
-import onnx_ir as ir
 
 from onnx_genai_models import ArchitectureConfig, apply_weights, build_from_module
 from onnx_genai_models._exporter import _download_weights
@@ -379,14 +378,14 @@ def main():
         metavar="PATH",
         default=None,
         help="Save the ONNX model to PATH and exit (no inference). "
-        "External data is saved alongside as <name>.data.",
+        "External data is saved alongside as <name>.onnx.data.",
     )
     args = parser.parse_args()
 
     if args.dump_model:
         print(f"Building model {args.model!r} ...")
         onnx_model, _ = _build_onnx_model(args.model)
-        data_path = pathlib.Path(args.dump_model).stem + ".data"
+        data_path = pathlib.Path(args.dump_model).stem + ".onnx.data"
         print(f"Saving to {args.dump_model} (external data: {data_path}) ...")
         ir.save(onnx_model, args.dump_model, external_data=data_path)
         print("Done.")
