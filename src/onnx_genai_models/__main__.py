@@ -110,7 +110,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
         # Build as a multi-component package
         if args.config:
             config_path = args.config
-            hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=True)
+            hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=False)
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
             config = ArchitectureConfig.from_transformers(hf_config)
