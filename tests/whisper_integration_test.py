@@ -13,9 +13,13 @@ Run with::
 
 from __future__ import annotations
 
+import pathlib
+
+import librosa
 import numpy as np
 import pytest
 import safetensors.torch
+import torch
 import transformers
 from huggingface_hub import hf_hub_download
 
@@ -228,4 +232,100 @@ class TestWhisperDecoderForward:
         assert_logits_close(
             onnx_out_2["logits"], torch_logits_2,
             rtol=1e-2, atol=1e-2,
+        )
+
+
+_TESTDATA_DIR = pathlib.Path(__file__).parent.parent / "testdata"
+
+
+@pytest.mark.integration
+class TestWhisperEndToEnd:
+    """End-to-end generation test using a real audio file."""
+
+    def test_greedy_generation_matches_hf(self):
+        """Greedy decode from audio file produces same tokens as HF."""
+        config = _load_whisper_config()
+        pkg = _build_whisper_package(config)
+        torch_model, processor = _load_torch_whisper()
+
+        audio_path = _TESTDATA_DIR / "652-129742-0006.flac"
+        audio, _sr = librosa.load(str(audio_path), sr=16000)
+
+        # Process through HF processor to get mel features
+        inputs = processor(audio, sampling_rate=16000, return_tensors="np")
+        input_features = inputs.input_features  # [1, 80, 3000]
+
+        # Shared encoder output (from torch, for identical starting point)
+        torch_enc = torch_whisper_encoder_forward(torch_model, input_features)
+
+        # --- HF manual greedy decode ---
+        decoder_start_token_id = config.decoder_start_token_id or 50258
+        hf_generated = [decoder_start_token_id]
+        hf_past_kv = None
+        for step in range(20):
+            ids = np.array([[hf_generated[-1]]], dtype=np.int64) if step > 0 \
+                else np.array([hf_generated], dtype=np.int64)
+            hf_logits, hf_past_kv = torch_whisper_decoder_forward(
+                torch_model, ids, torch_enc,
+                past_key_values=hf_past_kv,
+            )
+            next_tok = int(np.argmax(hf_logits[0, -1, :]))
+            hf_generated.append(next_tok)
+
+        # --- ONNX greedy decode ---
+        encoder_session = OnnxModelSession(pkg["encoder"])
+        enc_out = encoder_session.run({"input_features": input_features})
+        encoder_hidden_states = enc_out["encoder_hidden_states"]
+        encoder_session.close()
+
+        decoder_session = OnnxModelSession(pkg["decoder"])
+        onnx_generated = [decoder_start_token_id]
+        past_kv: dict[str, np.ndarray] = {}
+        for i in range(config.num_hidden_layers):
+            past_kv[f"past_key_values.{i}.key"] = np.zeros(
+                (1, config.num_key_value_heads, 0, config.head_dim),
+                dtype=np.float32,
+            )
+            past_kv[f"past_key_values.{i}.value"] = np.zeros(
+                (1, config.num_key_value_heads, 0, config.head_dim),
+                dtype=np.float32,
+            )
+
+        for step in range(20):
+            if step == 0:
+                ids = np.array([onnx_generated], dtype=np.int64)
+                pos = np.array([[0]], dtype=np.int64)
+            else:
+                ids = np.array([[onnx_generated[-1]]], dtype=np.int64)
+                pos = np.array([[len(onnx_generated) - 1]], dtype=np.int64)
+
+            feeds = {
+                "decoder_input_ids": ids,
+                "encoder_hidden_states": encoder_hidden_states,
+                "position_ids": pos,
+                **past_kv,
+            }
+            out = decoder_session.run(feeds)
+            next_token = int(np.argmax(out["logits"][0, -1, :]))
+            onnx_generated.append(next_token)
+
+            for i in range(config.num_hidden_layers):
+                past_kv[f"past_key_values.{i}.key"] = out[f"present.{i}.key"]
+                past_kv[f"past_key_values.{i}.value"] = out[f"present.{i}.value"]
+
+        decoder_session.close()
+
+        # Decode tokens to text for readable output
+        tokenizer = processor.tokenizer
+        onnx_text = tokenizer.decode(onnx_generated, skip_special_tokens=True)
+        hf_text = tokenizer.decode(hf_generated, skip_special_tokens=True)
+        print(f"\nONNX text: {onnx_text}")
+        print(f"HF text:   {hf_text}")
+        print(f"ONNX tokens: {onnx_generated}")
+        print(f"HF tokens:   {hf_generated}")
+
+        assert onnx_generated == hf_generated, (
+            f"Token mismatch!\n"
+            f"ONNX text: {onnx_text}\n"
+            f"HF text:   {hf_text}"
         )
