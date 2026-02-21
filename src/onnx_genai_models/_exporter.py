@@ -201,7 +201,7 @@ def apply_weights(model: ir.Model, state_dict: dict[str, torch.Tensor]) -> None:
     """
     for name, tensor in state_dict.items():
         if name not in model.graph.initializers:
-            logger.warning(
+            logger.debug(
                 "Weight '%s' not found in the model. Skipped applying.",
                 name,
             )
@@ -233,9 +233,10 @@ def apply_weights(model: ir.Model, state_dict: dict[str, torch.Tensor]) -> None:
 # ---------------------------------------------------------------------------
 
 _DEFAULT_PASSES = [
+    common_passes.IdentityEliminationPass(),
+    common_passes.LiftConstantsToInitializersPass(),
     common_passes.DeduplicateInitializersPass(),
     common_passes.CommonSubexpressionEliminationPass(),
-    common_passes.IdentityEliminationPass(),
     common_passes.RemoveUnusedNodesPass(),
     common_passes.RemoveUnusedOpsetsPass(),
 ]
