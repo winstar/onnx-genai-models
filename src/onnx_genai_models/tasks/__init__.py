@@ -23,7 +23,7 @@ import onnx_ir as ir
 from onnxscript import nn
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models._graph_builder import UniqueNameGraphBuilder
+from onnxscript._internal.builder import GraphBuilder
 from onnx_genai_models._model_package import ModelPackage
 
 
@@ -151,7 +151,7 @@ class CausalLMTask(ModelTask):
             name="main_graph",
             opset_imports={"": opset_version},
         )
-        builder = UniqueNameGraphBuilder(graph)
+        builder = GraphBuilder(graph)
         op = builder.op
 
         # Invoke the module
@@ -260,7 +260,7 @@ class VisionLanguageTask(ModelTask):
             name="main_graph",
             opset_imports={"": opset_version},
         )
-        builder = UniqueNameGraphBuilder(graph)
+        builder = GraphBuilder(graph)
         op = builder.op
 
         logits, present_key_values = module(

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import onnx_ir as ir
+from onnxscript._internal.builder import GraphBuilder
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models._graph_builder import UniqueNameGraphBuilder
 
 
 def create_test_builder(opset_version: int = 23):
@@ -21,13 +21,13 @@ def create_test_builder(opset_version: int = 23):
         name="test_graph",
         opset_imports={"": opset_version},
     )
-    builder = UniqueNameGraphBuilder(graph)
+    builder = GraphBuilder(graph)
     op = builder.op
     return builder, op, graph
 
 
 def create_test_input(
-    builder: UniqueNameGraphBuilder,
+    builder: GraphBuilder,
     name: str,
     shape: list,
     dtype: ir.DataType = ir.DataType.FLOAT,
