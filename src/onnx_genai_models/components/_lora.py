@@ -54,9 +54,10 @@ class LoRALinear(Linear):
                 )
                 # Store scale as a named Parameter so each module gets a unique
                 # initializer (avoids constant name collisions in the graph).
-                scale_param = nn.Parameter([], name=f"lora_scale.{name}")
-                scale_param._const_value = ir.Tensor(
-                    numpy.array(scale, dtype=numpy.float32)
+                scale_param = nn.Parameter(
+                    [],
+                    name=f"lora_scale.{name}",
+                    data=ir.tensor(numpy.array(scale, dtype=numpy.float32)),
                 )
                 setattr(self, f"_lora_scale_{name}", scale_param)
                 self._adapters.append((name, scale_param))
