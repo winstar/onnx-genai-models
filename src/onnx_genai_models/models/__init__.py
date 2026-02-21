@@ -24,8 +24,10 @@ __all__ = [
     "Phi4MMMultiModalModel",
     "PhiCausalLMModel",
     "Qwen25VLCausalLMModel",
+    "Qwen25VLTextModel",
     "Qwen3CausalLMModel",
     "Qwen3VLCausalLMModel",
+    "Qwen3VLTextModel",
     "QwenCausalLMModel",
     "SmolLM3CausalLMModel",
     "WhisperForConditionalGeneration",
@@ -53,7 +55,9 @@ from onnx_genai_models.models.phi3 import Phi3CausalLMModel
 from onnx_genai_models.models.qwen import (
     Qwen3CausalLMModel,
     Qwen3VLCausalLMModel,
+    Qwen3VLTextModel,
     Qwen25VLCausalLMModel,
+    Qwen25VLTextModel,
     QwenCausalLMModel,
 )
 from onnx_genai_models.models.smollm import SmolLM3CausalLMModel

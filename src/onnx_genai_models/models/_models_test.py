@@ -271,8 +271,8 @@ class TestModelRegistry:
     def test_registry_not_empty(self):
         assert len(registry) > 0
 
-    def test_registry_has_25_architectures(self):
-        assert len(registry) == 25
+    def test_registry_has_29_architectures(self):
+        assert len(registry) == 29
 
     def test_all_registry_values_are_callable(self):
         for name in registry.architectures():
@@ -292,5 +292,5 @@ class TestModelRegistry:
 
     def test_model_map_backward_compat(self):
         """MODEL_MAP dict still works for backward compatibility."""
-        assert len(MODEL_MAP) == 25
+        assert len(MODEL_MAP) == 29
         assert "llama" in MODEL_MAP

@@ -20,22 +20,16 @@ class Qwen3CausalLMModel(CausalLMModel):
     """
 
 
-class Qwen25VLCausalLMModel(CausalLMModel):
-    """Qwen2.5-VL text decoder for vision-language generation.
+# Text-only decoders — extract the language model from multimodal weights.
+# These strip ``language_model.`` prefixes and drop ``visual.`` keys.
 
-    Extracts the text backbone from the Qwen2.5-VL multimodal model.
-    Strips ``language_model.`` weight prefixes and drops ``visual.`` keys.
-    For text-only inference the standard 1D RoPE is equivalent to MRoPE
-    (all three dimensions are identical for text tokens).
-    """
 
-    default_task: str = "vision-language"
-    category: str = "Multimodal"
+class _QwenVLTextMixin:
+    """Shared weight preprocessing for Qwen VL text decoders."""
 
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        # Handle language_model prefix from multimodal model
         for key in list(state_dict.keys()):
             if "language_model." in key:
                 new_key = key.replace("language_model.", "")
@@ -45,10 +39,43 @@ class Qwen25VLCausalLMModel(CausalLMModel):
         return super().preprocess_weights(state_dict)
 
 
-class Qwen3VLCausalLMModel(Qwen25VLCausalLMModel):
-    """Qwen3-VL text decoder for vision-language generation.
+class Qwen25VLTextModel(_QwenVLTextMixin, CausalLMModel):
+    """Qwen2.5-VL text-only decoder.
 
-    Extends Qwen2.5-VL with Q/K normalization (RMSNorm on query and key
-    projections), configured via ``attn_qk_norm=True``.  Inherits MRoPE-
-    compatible weight preprocessing from :class:`Qwen25VLCausalLMModel`.
+    Extracts the text backbone from the Qwen2.5-VL multimodal model.
+    Strips ``language_model.`` weight prefixes and drops ``visual.`` keys.
+    For text-only inference the standard 1D RoPE is equivalent to MRoPE
+    (all three dimensions are identical for text tokens).
     """
+
+
+class Qwen3VLTextModel(_QwenVLTextMixin, CausalLMModel):
+    """Qwen3-VL text-only decoder.
+
+    Extends Qwen2.5-VL text decoder with Q/K normalization (RMSNorm on
+    query and key projections), configured via ``attn_qk_norm=True``.
+    """
+
+
+# Full VL models — multimodal (text + vision).
+
+
+class Qwen25VLCausalLMModel(Qwen25VLTextModel):
+    """Qwen2.5-VL vision-language model.
+
+    Currently exports only the text decoder component.
+    """
+
+    default_task: str = "vision-language"
+    category: str = "Multimodal"
+
+
+class Qwen3VLCausalLMModel(Qwen3VLTextModel):
+    """Qwen3-VL vision-language model.
+
+    Currently exports only the text decoder component.
+    Extends Qwen3-VL text decoder with Q/K normalization.
+    """
+
+    default_task: str = "vision-language"
+    category: str = "Multimodal"
