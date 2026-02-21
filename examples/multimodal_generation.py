@@ -22,12 +22,15 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import pathlib
 import urllib.request
 from io import BytesIO
 
 import numpy as np
 import transformers
 from PIL import Image
+
+import onnx_ir as ir
 
 from onnx_genai_models import ArchitectureConfig, apply_weights, build_from_module
 from onnx_genai_models._exporter import _download_weights
@@ -145,8 +148,12 @@ class MultimodalPipeline:
 # ---------------------------------------------------------------------------
 
 
-def _load_model(model_id: str):
-    """Build the ONNX multimodal model and return session + helpers."""
+def _build_onnx_model(model_id: str):
+    """Build the ONNX multimodal model and apply weights.
+
+    Returns:
+        Tuple of (onnx_model, config).
+    """
     # Config
     hf_config = transformers.AutoConfig.from_pretrained(model_id)
     text_config = hf_config.text_config
@@ -173,7 +180,12 @@ def _load_model(model_id: str):
     apply_weights(onnx_model, state_dict)
     del state_dict  # free memory
 
-    # Create ORT session
+    return onnx_model, config
+
+
+def _load_model(model_id: str):
+    """Build the ONNX multimodal model and return session + helpers."""
+    onnx_model, config = _build_onnx_model(model_id)
     session = OnnxModelSession(onnx_model)
     del onnx_model
 
@@ -364,7 +376,23 @@ def main():
         default=MAX_NEW_TOKENS,
         help="Maximum tokens to generate (default: %(default)s).",
     )
+    parser.add_argument(
+        "--dump-model",
+        metavar="PATH",
+        default=None,
+        help="Save the ONNX model to PATH and exit (no inference). "
+        "External data is saved alongside as <name>.data.",
+    )
     args = parser.parse_args()
+
+    if args.dump_model:
+        print(f"Building model {args.model!r} ...")
+        onnx_model, _ = _build_onnx_model(args.model)
+        data_path = pathlib.Path(args.dump_model).stem + ".data"
+        print(f"Saving to {args.dump_model} (external data: {data_path}) ...")
+        ir.save(onnx_model, args.dump_model, external_data=data_path)
+        print("Done.")
+        return
 
     # Pipeline-style usage
     pipe = MultimodalPipeline(args.model, max_new_tokens=args.max_new_tokens)
