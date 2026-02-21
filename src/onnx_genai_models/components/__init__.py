@@ -23,6 +23,7 @@ __all__ = [
     "Qwen3VLVisionBlock",
     "Qwen3VLVisionMLP",
     "Qwen3VLVisionModel",
+    "Qwen3VLVisionRotaryEmbedding",
     "RMSNorm",
     "SparseMixerGate",
     "TopKGate",
@@ -65,6 +66,7 @@ from onnx_genai_models.components._qwen3_vl_vision import (
     Qwen3VLVisionBlock,
     Qwen3VLVisionMLP,
     Qwen3VLVisionModel,
+    Qwen3VLVisionRotaryEmbedding,
 )
 from onnx_genai_models.components._rms_norm import RMSNorm, apply_rms_norm
 from onnx_genai_models.components._rotary_embedding import initialize_rope

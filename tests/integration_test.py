@@ -62,6 +62,8 @@ _TEXT_MODELS = [
     pytest.param("allenai/OLMo-1B-hf", False, id="olmo-1b"),
     # MoE
     pytest.param("microsoft/Phi-tiny-MoE-instruct", True, id="phi-tiny-moe"),
+    # Qwen3-VL (text decoder only — tests language_model prefix stripping)
+    pytest.param("Qwen/Qwen3-VL-2B-Instruct", False, id="qwen3-vl-2b"),
 ]
 
 

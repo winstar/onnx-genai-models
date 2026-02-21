@@ -58,11 +58,11 @@ from onnx_genai_models.tasks import ModelTask, get_task
 logger = logging.getLogger(__name__)
 
 
-def _config_from_hf(hf_config) -> BaseModelConfig:
+def _config_from_hf(hf_config, parent_config=None) -> BaseModelConfig:
     """Select the right config class for a HuggingFace config object."""
     if getattr(hf_config, "model_type", None) == "whisper":
         return WhisperConfig.from_transformers(hf_config)
-    return ArchitectureConfig.from_transformers(hf_config)
+    return ArchitectureConfig.from_transformers(hf_config, parent_config=parent_config)
 
 
 def _default_task_for_model(model_type: str) -> str:
@@ -414,9 +414,10 @@ def build(
 
     hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=trust_remote_code)
     model_type = hf_config.model_type
+    parent_config = hf_config
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
-    config = _config_from_hf(hf_config)
+    config = _config_from_hf(hf_config, parent_config=parent_config)
 
     if task is None:
         task = _default_task_for_model(model_type)
@@ -511,9 +512,10 @@ def build_package(
 
     hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=trust_remote_code)
     model_type = hf_config.model_type
+    parent_config = hf_config
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
-    config = _config_from_hf(hf_config)
+    config = _config_from_hf(hf_config, parent_config=parent_config)
 
     if task is None:
         task = _default_task_for_model(model_type)

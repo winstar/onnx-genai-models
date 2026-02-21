@@ -6,6 +6,7 @@
 Provides modules for the Qwen3-VL vision backbone:
 
 - ``Qwen3VLPatchEmbed``: Conv3d patch tokenisation (temporal + spatial).
+- ``Qwen3VLVisionRotaryEmbedding``: 2D rotary embeddings from grid positions.
 - ``Qwen3VLVisionAttention``: Packed bidirectional MHA with ``cu_seqlens``.
 - ``Qwen3VLVisionMLP``: Single-gate MLP (Linear → activation → Linear).
 - ``Qwen3VLVisionBlock``: Pre-norm transformer block.
@@ -19,6 +20,10 @@ optional rules to replace the loop with a custom packed-attention op.
 
 from __future__ import annotations
 
+import math
+
+import numpy as np
+import onnx_ir as ir
 from onnxscript import nn
 from onnxscript._internal import builder
 
@@ -69,6 +74,60 @@ class Qwen3VLPatchEmbed(nn.Module):
         )
         # x: (total_patches, hidden_size, 1, 1, 1) → flatten to (total_patches, hidden_size)
         return op.Reshape(x, [-1, self.hidden_size])
+
+
+class Qwen3VLVisionRotaryEmbedding(nn.Module):
+    """2D rotary position embeddings for the vision encoder.
+
+    Precomputes a frequency table from which cos/sin values are looked up
+    using 2D grid position IDs.
+
+    In HuggingFace this is ``Qwen3VLVisionModel.rot_pos_emb()``.
+    """
+
+    def __init__(self, head_dim: int, max_grid_size: int = 4096):
+        super().__init__()
+        dim = head_dim // 2
+        inv_freq = 1.0 / (10000.0 ** (np.arange(0, dim, 2, dtype=np.float32) / dim))
+
+        pos = np.arange(0, max_grid_size, dtype=np.float32)
+        angles = np.outer(pos, inv_freq)
+        cos_table = np.cos(angles).astype(np.float32)
+        sin_table = np.sin(angles).astype(np.float32)
+
+        self.cos_table = nn.Parameter(
+            list(cos_table.shape), name="cos_table",
+            data=ir.tensor(cos_table),
+        )
+        self.sin_table = nn.Parameter(
+            list(sin_table.shape), name="sin_table",
+            data=ir.tensor(sin_table),
+        )
+
+    def forward(self, op: builder.OpBuilder, position_ids):
+        """Look up cos/sin for 2D position IDs.
+
+        Args:
+            position_ids: ``(total_tokens, 2)`` with [h_pos, w_pos] per token.
+
+        Returns:
+            Tuple of ``(cos, sin)`` each ``(total_tokens, head_dim // 2)``.
+        """
+        # position_ids: (total_tokens, 2) — h_indices and w_indices
+        h_pos = op.Gather(position_ids, [0], axis=1)  # (total_tokens, 1)
+        w_pos = op.Gather(position_ids, [1], axis=1)
+
+        h_pos = op.Squeeze(h_pos, [1])  # (total_tokens,)
+        w_pos = op.Squeeze(w_pos, [1])
+
+        cos_h = op.Gather(self.cos_table, h_pos)  # (total_tokens, dim//2)
+        sin_h = op.Gather(self.sin_table, h_pos)
+        cos_w = op.Gather(self.cos_table, w_pos)
+        sin_w = op.Gather(self.sin_table, w_pos)
+
+        cos = op.Concat(cos_h, cos_w, axis=-1)  # (total_tokens, dim)
+        sin = op.Concat(sin_h, sin_w, axis=-1)
+        return cos, sin
 
 
 class Qwen3VLVisionAttention(nn.Module):
@@ -129,44 +188,51 @@ class Qwen3VLVisionAttention(nn.Module):
         q_rot = op.Reshape(q_rot, [0, -1])
         k_rot = op.Reshape(k_rot, [0, -1])
 
-        # Loop over sub-sequences (packed attention)
-        num_patches = op.Sub(op.Size(cu_seqlens), 1)
-        seq_axis = op.Constant(value_ints=[0])
-        seq_axis_i32 = op.Constant(value_ints=[0])
+        # Build block-diagonal attention bias from cu_seqlens
+        # Each token only attends to tokens in the same sub-sequence
+        total_seq = op.Shape(hidden_states, start=0, end=1)
+        total_seq_scalar = op.Squeeze(total_seq)
+        positions = op.Range(
+            op.Constant(value_int=0), total_seq_scalar, op.Constant(value_int=1),
+        )
+        positions_2d = op.Unsqueeze(positions, [1])  # (total_seq, 1)
+        cu_seqlens_2d = op.Unsqueeze(cu_seqlens, [0])  # (1, num_sub_seqs+1)
+        ge = op.GreaterOrEqual(positions_2d, cu_seqlens_2d)  # (total_seq, num_sub_seqs+1)
+        ge_int = op.Cast(ge, to=7)  # INT64
+        segment_ids = op.Sub(
+            op.ReduceSum(ge_int, [1], keepdims=False),
+            op.Constant(value_int=1),
+        )  # (total_seq,) — segment ID per token
 
-        # Initialise empty output by slicing 0 tokens
-        attn_output = op.Slice(v, [0], [0], seq_axis)
+        seg_row = op.Unsqueeze(segment_ids, [1])  # (total_seq, 1)
+        seg_col = op.Unsqueeze(segment_ids, [0])  # (1, total_seq)
+        same_segment = op.Equal(seg_row, seg_col)  # (total_seq, total_seq)
+        attn_bias = op.Where(
+            same_segment,
+            op.Constant(value_float=0.0),
+            op.Constant(value_float=-10000.0),
+        )
+        # Reshape for Attention: (1, 1, total_seq, total_seq)
+        attn_bias = op.Unsqueeze(attn_bias, [0, 1])
 
-        for i in range(num_patches):
-            i_1d = op.Reshape(i, [1])
-            i_plus_1 = op.Add(i_1d, op.Constant(value_ints=[1]))
-            start = op.Gather(cu_seqlens, i_1d, axis=0)
-            end = op.Gather(cu_seqlens, i_plus_1, axis=0)
+        # Add batch dim: (1, total_seq, hidden_size)
+        q_out = op.Unsqueeze(q_rot, [0])
+        k_out = op.Unsqueeze(k_rot, [0])
+        v_out = op.Unsqueeze(v, [0])
 
-            # Slice sub-sequence: (sub_len, hidden_size)
-            q_i = op.Slice(q_rot, start, end, seq_axis_i32)
-            k_i = op.Slice(k_rot, start, end, seq_axis_i32)
-            v_i = op.Slice(v, start, end, seq_axis_i32)
+        attn_output = op.Attention(
+            q_out,
+            k_out,
+            v_out,
+            attn_bias,
+            kv_num_heads=self.num_heads,
+            q_num_heads=self.num_heads,
+            scale=self.scale,
+            _outputs=1,
+        )
 
-            # Add batch dim: (1, sub_len, hidden_size)
-            q_i = op.Unsqueeze(q_i, [0])
-            k_i = op.Unsqueeze(k_i, [0])
-            v_i = op.Unsqueeze(v_i, [0])
-
-            # Non-causal attention (no mask, no KV cache)
-            attn_i = op.Attention(
-                q_i,
-                k_i,
-                v_i,
-                kv_num_heads=self.num_heads,
-                q_num_heads=self.num_heads,
-                scale=self.scale,
-                _outputs=1,
-            )
-
-            # Remove batch dim: (sub_len, hidden_size)
-            attn_i = op.Squeeze(attn_i, [0])
-            attn_output = op.Concat(attn_output, attn_i, axis=0)
+        # Remove batch dim: (total_seq, hidden_size)
+        attn_output = op.Squeeze(attn_output, [0])
 
         return self.proj(op, attn_output)
 
@@ -215,6 +281,8 @@ class Qwen3VLPatchMerger(nn.Module):
     """Spatial merge — reduces spatial resolution by merging adjacent patches.
 
     Reshapes tokens by the merge factor, normalises, then projects.
+    ``use_postshuffle_norm=False`` (final merger): LayerNorm before reshape.
+    ``use_postshuffle_norm=True`` (deepstack mergers): LayerNorm after reshape.
     """
 
     def __init__(
@@ -291,7 +359,10 @@ class Qwen3VLVisionModel(nn.Module):
 
         self.depth = depth
         self.hidden_size = hidden_size
+        self.spatial_merge_size = spatial_merge_size
         self.deepstack_visual_indexes = deepstack_visual_indexes
+
+        head_dim = hidden_size // num_heads
 
         self.patch_embed = Qwen3VLPatchEmbed(
             patch_size=patch_size,
@@ -300,6 +371,11 @@ class Qwen3VLVisionModel(nn.Module):
             hidden_size=hidden_size,
         )
 
+        self.rotary_pos_emb = Qwen3VLVisionRotaryEmbedding(
+            head_dim=head_dim,
+        )
+
+        # Learned position embeddings (nn.Embedding in HF)
         self.pos_embed = nn.Parameter(
             [num_position_embeddings, hidden_size],
             name="pos_embed.weight",
@@ -331,20 +407,21 @@ class Qwen3VLVisionModel(nn.Module):
         self,
         op: builder.OpBuilder,
         hidden_states,
-        position_ids,
         cu_seqlens,
-        position_embeddings,
+        rotary_pos_ids,
+        position_ids,
     ):
         """Run the vision encoder.
 
         Args:
             op: OpBuilder instance.
             hidden_states: Flat patches ``(total_patches, C * T_p * P * P)``.
-            position_ids: Position indices for learned pos embed lookup
+            cu_seqlens: Cumulative sequence lengths ``(num_sub_seqs + 1,)``
+                for packed attention boundaries.
+            rotary_pos_ids: 2D position indices ``(total_patches, 2)``
+                with ``[h_pos, w_pos]`` per token for rotary embeddings.
+            position_ids: Indices for learned position embedding lookup
                 ``(total_patches,)``.
-            cu_seqlens: Cumulative sequence lengths ``(num_sub_seqs + 1,)``.
-            position_embeddings: Tuple of ``(cos, sin)`` for rotary embedding,
-                each ``(total_patches, rotary_dim)``.
 
         Returns:
             Tuple of ``(merged_hidden_states, *deepstack_features)`` where
@@ -358,6 +435,9 @@ class Qwen3VLVisionModel(nn.Module):
         # Add learned position embeddings
         pos_emb = op.Gather(self.pos_embed, position_ids)
         hidden_states = op.Add(hidden_states, pos_emb)
+
+        # Compute rotary embeddings for vision attention
+        position_embeddings = self.rotary_pos_emb(op, rotary_pos_ids)
 
         # Transformer blocks
         deepstack_features = []

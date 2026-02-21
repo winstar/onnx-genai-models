@@ -116,9 +116,10 @@ def _cmd_build(args: argparse.Namespace) -> None:
             config_path = args.config
             hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=trust_remote_code)
             model_type = hf_config.model_type
+            parent_config = hf_config
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
-            config = _config_from_hf(hf_config)
+            config = _config_from_hf(hf_config, parent_config=parent_config)
             if dtype_override is not None:
                 config.dtype = dtype_override
             if task is None:
@@ -144,9 +145,10 @@ def _cmd_build(args: argparse.Namespace) -> None:
             config_path = args.config
             hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=trust_remote_code)
             model_type = hf_config.model_type
+            parent_config = hf_config
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
-            config = _config_from_hf(hf_config)
+            config = _config_from_hf(hf_config, parent_config=parent_config)
             if dtype_override is not None:
                 config.dtype = dtype_override
             if task is None:

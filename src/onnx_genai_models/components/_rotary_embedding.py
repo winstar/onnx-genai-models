@@ -216,8 +216,93 @@ class LongRope(BaseRope):
         return get_rotary_pos_emb(op, position_ids, self.cos_cache, self.sin_cache)
 
 
+class InterleavedMRope(BaseRope):
+    """Interleaved Multimodal RoPE for Qwen3-VL.
+
+    Handles 3D position_ids ``(3, batch, seq_len)`` for temporal, height,
+    and width dimensions.  Interleaves frequencies from the three dimensions
+    using the ``mrope_section`` channel assignment::
+
+        mrope_section = [T_channels, H_channels, W_channels]
+
+    Channels are interleaved in groups of 3 (T, H, W) with any remaining
+    channels assigned to T.
+
+    For 2D position_ids ``(batch, seq_len)``, all three dimensions use the
+    same positions (equivalent to standard 1D RoPE), enabling text-only use.
+    """
+
+    def __init__(self, config: ArchitectureConfig):
+        inv_freq = _get_default_inv_freq(config)
+        cos_cache, sin_cache = _get_cos_sin_cache(config.max_position_embeddings, inv_freq)
+        super().__init__(cos_cache, sin_cache)
+
+        mrope_section = config.mrope_section
+        assert mrope_section is not None
+        rotary_dim = len(inv_freq)  # head_dim // 2
+
+        # Build channel masks for interleaving
+        # H channels: positions [1, 4, 7, ...] up to mrope_section[1]*3
+        # W channels: positions [2, 5, 8, ...] up to mrope_section[2]*3
+        h_mask = np.zeros(rotary_dim, dtype=np.bool_)
+        w_mask = np.zeros(rotary_dim, dtype=np.bool_)
+        h_length = mrope_section[1] * 3
+        w_length = mrope_section[2] * 3
+        for i in range(1, h_length, 3):
+            if i < rotary_dim:
+                h_mask[i] = True
+        for i in range(2, w_length, 3):
+            if i < rotary_dim:
+                w_mask[i] = True
+
+        self.h_mask = nn.Parameter(
+            [rotary_dim], name="h_mask", data=ir.tensor(h_mask),
+        )
+        self.w_mask = nn.Parameter(
+            [rotary_dim], name="w_mask", data=ir.tensor(w_mask),
+        )
+
+    def forward(self, op: builder.OpBuilder, position_ids):
+        """Compute interleaved MRoPE cos/sin embeddings.
+
+        Args:
+            position_ids: Either ``(batch, seq)`` for text-only or
+                ``(3, batch, seq)`` for multimodal (T, H, W dimensions).
+
+        Returns:
+            Tuple of ``(cos, sin)`` each with shape ``(batch, seq, rotary_dim)``.
+        """
+        # Gather cos/sin for T dimension (dimension 0)
+        pos_t = op.Gather(position_ids, [0], axis=0)
+        pos_t = op.Squeeze(pos_t, [0])  # (batch, seq)
+        cos_t = op.Gather(self.cos_cache, pos_t)
+        sin_t = op.Gather(self.sin_cache, pos_t)
+
+        # Gather cos/sin for H dimension (dimension 1)
+        pos_h = op.Gather(position_ids, [1], axis=0)
+        pos_h = op.Squeeze(pos_h, [0])
+        cos_h = op.Gather(self.cos_cache, pos_h)
+        sin_h = op.Gather(self.sin_cache, pos_h)
+
+        # Gather cos/sin for W dimension (dimension 2)
+        pos_w = op.Gather(position_ids, [2], axis=0)
+        pos_w = op.Squeeze(pos_w, [0])
+        cos_w = op.Gather(self.cos_cache, pos_w)
+        sin_w = op.Gather(self.sin_cache, pos_w)
+
+        # Interleave: start with T, replace H and W channels
+        cos = op.Where(self.h_mask, cos_h, cos_t)
+        cos = op.Where(self.w_mask, cos_w, cos)
+        sin = op.Where(self.h_mask, sin_h, sin_t)
+        sin = op.Where(self.w_mask, sin_w, sin)
+
+        return cos, sin
+
+
 def initialize_rope(config: ArchitectureConfig) -> nn.Module:
     """Factory function to create the appropriate RoPE variant."""
+    if config.mrope_section is not None:
+        return InterleavedMRope(config)
     if config.rope_type == "default":
         return DefaultRope(config)
     if config.rope_type == "linear":

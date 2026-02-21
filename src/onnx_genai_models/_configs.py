@@ -141,6 +141,17 @@ class ArchitectureConfig(BaseModelConfig):
     mm_tokens_per_image: int | None = None
     image_token_id: int | None = None
 
+    # Qwen VL vision config
+    vision_out_hidden_size: int | None = None
+    vision_in_channels: int = 3
+    spatial_merge_size: int = 2
+    temporal_patch_size: int = 2
+    vision_num_position_embeddings: int | None = None
+    deepstack_visual_indexes: list[int] | None = None
+
+    # MRoPE config (for multimodal position encoding)
+    mrope_section: list[int] | None = None
+
     # Audio config (for multimodal models like Phi4-MM)
     audio_attention_dim: int | None = None
     audio_attention_heads: int | None = None
@@ -161,7 +172,7 @@ class ArchitectureConfig(BaseModelConfig):
     image_crop_size: int | None = None
 
     @classmethod
-    def from_transformers(cls, config) -> ArchitectureConfig:
+    def from_transformers(cls, config, parent_config=None) -> ArchitectureConfig:
         model_type = config.model_type
         if model_type not in SUPPORTED_ARCHITECTURES:
             raise ValueError(
@@ -235,7 +246,11 @@ class ArchitectureConfig(BaseModelConfig):
         )
 
         # Vision config (from multimodal models)
-        vision_config = getattr(config, "vision_config", None)
+        # Use parent_config (composite config) when available for vision fields
+        vision_source = parent_config or config
+        vision_config = getattr(vision_source, "vision_config", None)
+        if vision_config is None:
+            vision_config = getattr(config, "vision_config", None)
         if vision_config is not None:
             vc = (
                 vision_config
@@ -245,16 +260,34 @@ class ArchitectureConfig(BaseModelConfig):
             options.update(
                 vision_hidden_size=getattr(vc, "hidden_size", None),
                 vision_intermediate_size=getattr(vc, "intermediate_size", None),
-                vision_num_hidden_layers=getattr(vc, "num_hidden_layers", None),
-                vision_num_attention_heads=getattr(vc, "num_attention_heads", None),
+                vision_num_hidden_layers=(
+                    getattr(vc, "num_hidden_layers", None) or getattr(vc, "depth", None)
+                ),
+                vision_num_attention_heads=(
+                    getattr(vc, "num_attention_heads", None) or getattr(vc, "num_heads", None)
+                ),
                 vision_image_size=getattr(vc, "image_size", None),
                 vision_patch_size=getattr(vc, "patch_size", None),
                 vision_norm_eps=getattr(vc, "layer_norm_eps", 1e-6),
+                # Qwen VL-specific vision fields
+                vision_out_hidden_size=getattr(vc, "out_hidden_size", None),
+                vision_in_channels=getattr(vc, "in_channels", 3),
+                spatial_merge_size=getattr(vc, "spatial_merge_size", 2),
+                temporal_patch_size=getattr(vc, "temporal_patch_size", 2),
+                vision_num_position_embeddings=getattr(vc, "num_position_embeddings", None),
+                deepstack_visual_indexes=getattr(vc, "deepstack_visual_indexes", None),
             )
         options.update(
-            mm_tokens_per_image=getattr(config, "mm_tokens_per_image", None),
-            image_token_id=getattr(config, "image_token_id", None),
+            mm_tokens_per_image=getattr(vision_source, "mm_tokens_per_image", None),
+            image_token_id=getattr(vision_source, "image_token_id", None),
         )
+
+        # MRoPE section — only for composite VL models (parent_config != config),
+        # not for text-only models where standard 1D RoPE suffices
+        if parent_config is not None and parent_config is not config:
+            mrope_section = rope_scaling.get("mrope_section", None)
+            if mrope_section is not None:
+                options["mrope_section"] = mrope_section
 
         # LoRA config (e.g. Phi4-MM)
         for attr in ("vision_lora", "speech_lora"):

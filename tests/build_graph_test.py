@@ -20,8 +20,14 @@ import onnx_ir as ir
 import pytest
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models._exporter import DTYPE_MAP, build_from_module, registry
-from onnx_genai_models.tasks import CausalLMTask, MultiModalTask, VisionLanguageTask
+from onnx_genai_models._exporter import DTYPE_MAP, _default_task_for_model, build_from_module, registry
+from onnx_genai_models.tasks import (
+    CausalLMTask,
+    MultiModalTask,
+    Qwen3VLVisionLanguageTask,
+    VisionLanguageTask,
+    get_task,
+)
 
 # Minimal configs for each architecture. These are hand-crafted small configs
 # that exercise each model class without needing to download from HuggingFace.
@@ -117,7 +123,25 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
         },
     ),
     ("qwen3", {"attn_qk_norm": True}),
-    ("qwen3_vl", {"attn_qk_norm": True}),
+    (
+        "qwen3_vl",
+        {
+            "attn_qk_norm": True,
+            "vision_hidden_size": 32,
+            "vision_intermediate_size": 64,
+            "vision_num_hidden_layers": 2,
+            "vision_num_attention_heads": 4,
+            "vision_patch_size": 16,
+            "temporal_patch_size": 2,
+            "vision_in_channels": 3,
+            "vision_out_hidden_size": 64,
+            "spatial_merge_size": 2,
+            "vision_num_position_embeddings": 16,
+            "deepstack_visual_indexes": [0],
+            "image_token_id": 151655,
+            "mrope_section": [8, 12, 12],
+        },
+    ),
     ("qwen3_vl_text", {"attn_qk_norm": True}),
     (
         "phimoe",
@@ -151,7 +175,8 @@ class TestBuildGraph:
         config = _base_config(**config_overrides)
         model_cls = registry.get(model_type)
         module = model_cls(config)
-        task = CausalLMTask()
+        task_name = _default_task_for_model(model_type)
+        task = get_task(task_name)
         model = task.build_graph(module, config, opset_version=23)
 
         # Basic structure checks
@@ -180,7 +205,8 @@ class TestBuildGraph:
         config = _base_config(**config_overrides)
         model_cls = registry.get(model_type)
         module = model_cls(config)
-        task = CausalLMTask()
+        task_name = _default_task_for_model(model_type)
+        task = get_task(task_name)
         model = task.build_graph(module, config, opset_version=23)
 
         init_names = list(model.graph.initializers)
