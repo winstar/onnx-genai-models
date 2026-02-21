@@ -18,10 +18,8 @@ import pathlib
 import librosa
 import numpy as np
 import pytest
-import safetensors.torch
 import torch
 import transformers
-from huggingface_hub import hf_hub_download
 
 from onnx_genai_models import apply_weights, build_package_from_module
 from onnx_genai_models._configs import WhisperConfig
@@ -39,11 +37,8 @@ _MODEL_ID = "openai/whisper-tiny"
 
 
 def _load_whisper_config():
-    """Load WhisperConfig from HuggingFace, overriding layer counts to 2."""
+    """Load WhisperConfig from HuggingFace (full model, no layer overrides)."""
     hf_config = transformers.AutoConfig.from_pretrained(_MODEL_ID)
-    # Override layer counts for faster tests
-    hf_config.encoder_layers = 2
-    hf_config.decoder_layers = 2
     return WhisperConfig.from_transformers(hf_config)
 
 
@@ -60,21 +55,9 @@ def _build_whisper_package(config):
 
 
 def _load_torch_whisper():
-    """Load HuggingFace Whisper model with layer counts overridden to 2."""
+    """Load full HuggingFace Whisper-tiny model."""
     processor = transformers.AutoProcessor.from_pretrained(_MODEL_ID)
-    hf_config = transformers.AutoConfig.from_pretrained(_MODEL_ID)
-    hf_config.encoder_layers = 2
-    hf_config.decoder_layers = 2
-    model = transformers.WhisperForConditionalGeneration(hf_config)
-
-    # Load weights from the full model (only first 2 layers used)
-    model_path = hf_hub_download(repo_id=_MODEL_ID, filename="model.safetensors")
-    full_state_dict = safetensors.torch.load_file(model_path)
-
-    # Filter to matching keys (2-layer model won't have layer 2+ weights)
-    model_state = model.state_dict()
-    filtered = {k: v for k, v in full_state_dict.items() if k in model_state}
-    model.load_state_dict(filtered, strict=False)
+    model = transformers.WhisperForConditionalGeneration.from_pretrained(_MODEL_ID)
     model.eval()
 
     return model, processor
