@@ -88,9 +88,7 @@ class TestApplyWeights:
         model = build_from_module(module, config)
 
         with caplog.at_level(logging.WARNING):
-            apply_weights(
-                model, {"nonexistent.weight": torch.zeros(1)}
-            )
+            apply_weights(model, {"nonexistent.weight": torch.zeros(1)})
         assert "not found in the model" in caplog.text
 
 

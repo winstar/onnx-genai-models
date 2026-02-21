@@ -51,9 +51,7 @@ class TestSparseMixerGate:
         assert graph.num_nodes() > 0
 
     def test_gate_custom_jitter_eps(self):
-        gate = SparseMixerGate(
-            hidden_size=64, num_experts=4, top_k=2, jitter_eps=0.05
-        )
+        gate = SparseMixerGate(hidden_size=64, num_experts=4, top_k=2, jitter_eps=0.05)
         assert gate.jitter_eps == pytest.approx(0.05)
 
     def test_gate_top_k_1(self):

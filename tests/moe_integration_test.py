@@ -59,9 +59,7 @@ class TestMoEForwardNumerical:
         # PyTorch forward
         from onnx_genai_models._testing.torch_reference import torch_forward
 
-        torch_logits, _ = torch_forward(
-            torch_model, input_ids, attention_mask, position_ids
-        )
+        torch_logits, _ = torch_forward(torch_model, input_ids, attention_mask, position_ids)
 
         # ONNX forward
         session = OnnxModelSession(onnx_model)

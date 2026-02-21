@@ -26,9 +26,7 @@ class TopKGate(nn.Module):
         weight_t = op.Transpose(self.weight, perm=[1, 0])
         router_logits = op.MatMul(hidden_states, weight_t)
         k = op.Constant(value_ints=[self.top_k])
-        routing_weights, selected_experts = op.TopK(
-            router_logits, k, axis=-1, _outputs=2
-        )
+        routing_weights, selected_experts = op.TopK(router_logits, k, axis=-1, _outputs=2)
         routing_weights = op.Softmax(routing_weights, axis=-1)
         return routing_weights, selected_experts
 
@@ -119,9 +117,7 @@ class MoELayer(nn.Module):
         if gate is not None:
             self.gate = gate
         else:
-            self.gate = TopKGate(
-                config.hidden_size, self.num_experts, self.top_k
-            )
+            self.gate = TopKGate(config.hidden_size, self.num_experts, self.top_k)
         self.experts: list[MLP] = []
         for i in range(self.num_experts):
             expert = MLP(config)

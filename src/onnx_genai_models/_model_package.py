@@ -147,9 +147,7 @@ class ModelPackage:
             return
 
         # Route by prefix
-        routed: dict[str, dict[str, torch.Tensor]] = {
-            name: {} for name in self._models
-        }
+        routed: dict[str, dict[str, torch.Tensor]] = {name: {} for name in self._models}
         unmatched: dict[str, torch.Tensor] = {}
 
         for weight_name, tensor in state_dict.items():
@@ -165,9 +163,7 @@ class ModelPackage:
                 unmatched[weight_name] = tensor
 
         for component_name, component_weights in routed.items():
-            _apply_weights_to_model(
-                self._models[component_name], component_weights
-            )
+            _apply_weights_to_model(self._models[component_name], component_weights)
 
         # Try unmatched weights against all models
         if unmatched:
@@ -175,9 +171,7 @@ class ModelPackage:
                 _apply_weights_to_model(model, unmatched)
 
 
-def _apply_weights_to_model(
-    model: ir.Model, state_dict: dict[str, torch.Tensor]
-) -> None:
+def _apply_weights_to_model(model: ir.Model, state_dict: dict[str, torch.Tensor]) -> None:
     """Apply weights to a single model (internal helper).
 
     Uses ``ir.LazyTensor`` to lazily cast weights when the dtype doesn't
@@ -194,9 +188,7 @@ def _apply_weights_to_model(
 
         if tensor.dtype != target_dtype:
 
-            def tensor_func(
-                t=tensor, dt=target_dtype, n=name
-            ) -> tensor_adapters.TorchTensor:
+            def tensor_func(t=tensor, dt=target_dtype, n=name) -> tensor_adapters.TorchTensor:
                 return tensor_adapters.TorchTensor(t.to(dt), name=n)
 
             ir_tensor = ir.LazyTensor(

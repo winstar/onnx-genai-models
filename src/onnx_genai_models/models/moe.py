@@ -77,8 +77,7 @@ class MoETextModel(nn.Module):
             )
 
         self.layers = [
-            MoEDecoderLayer(config, gate=_make_gate())
-            for _ in range(config.num_hidden_layers)
+            MoEDecoderLayer(config, gate=_make_gate()) for _ in range(config.num_hidden_layers)
         ]
         for i, layer in enumerate(self.layers):
             setattr(self, f"layers.{i}", layer)

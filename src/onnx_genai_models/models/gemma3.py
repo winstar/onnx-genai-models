@@ -88,9 +88,7 @@ class _Gemma3TextModelForMultimodal(Gemma3TextModel):
     ):
         if vision_embeddings is not None and inputs_embeds is None:
             text_embeddings = self.embed_tokens(op, input_ids)
-            inputs_embeds = self.input_mixer(
-                op, text_embeddings, vision_embeddings, input_ids
-            )
+            inputs_embeds = self.input_mixer(op, text_embeddings, vision_embeddings, input_ids)
         return super().forward(
             op,
             input_ids=input_ids,

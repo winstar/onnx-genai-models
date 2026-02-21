@@ -60,12 +60,8 @@ class InternLM2CausalLMModel(CausalLMModel):
                 q_weight = wqkv_grouped[:, :num_kv_groups, :, :].reshape(
                     q_size, self.config.hidden_size
                 )
-                k_weight = wqkv_grouped[:, -2, :, :].reshape(
-                    kv_size, self.config.hidden_size
-                )
-                v_weight = wqkv_grouped[:, -1, :, :].reshape(
-                    kv_size, self.config.hidden_size
-                )
+                k_weight = wqkv_grouped[:, -2, :, :].reshape(kv_size, self.config.hidden_size)
+                v_weight = wqkv_grouped[:, -1, :, :].reshape(kv_size, self.config.hidden_size)
 
                 prefix = key.replace("wqkv.weight", "")
                 state_dict[f"{prefix}q_proj.weight"] = q_weight

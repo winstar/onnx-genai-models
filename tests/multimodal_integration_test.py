@@ -88,9 +88,7 @@ def _create_dummy_pixel_values(config, batch_size: int = 1) -> np.ndarray:
     """Create random pixel values for testing."""
     image_size = config.vision_image_size or 224
     rng = np.random.default_rng(42)
-    return rng.standard_normal((batch_size, 3, image_size, image_size)).astype(
-        np.float32
-    )
+    return rng.standard_normal((batch_size, 3, image_size, image_size)).astype(np.float32)
 
 
 @pytest.mark.integration
@@ -224,15 +222,9 @@ class TestMultimodalForwardNumerical:
             "pixel_values": decode_pixel_values,
         }
         for i in range(config.num_hidden_layers):
-            decode_feeds[f"past_key_values.{i}.key"] = onnx_out_1[
-                f"present.{i}.key"
-            ]
-            decode_feeds[f"past_key_values.{i}.value"] = onnx_out_1[
-                f"present.{i}.value"
-            ]
+            decode_feeds[f"past_key_values.{i}.key"] = onnx_out_1[f"present.{i}.key"]
+            decode_feeds[f"past_key_values.{i}.value"] = onnx_out_1[f"present.{i}.value"]
         onnx_out_2 = session.run(decode_feeds)
         session.close()
 
-        assert_logits_close(
-            onnx_out_2["logits"], torch_logits_2, rtol=1e-2, atol=1e-2
-        )
+        assert_logits_close(onnx_out_2["logits"], torch_logits_2, rtol=1e-2, atol=1e-2)

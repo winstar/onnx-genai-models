@@ -22,11 +22,7 @@ class OLMoCausalLMModel(CausalLMModel):
             if name not in state_dict:
                 if "layernorm" in name or "norm" in name:
                     if "weight" in name:
-                        state_dict[name] = torch.ones(
-                            list(param.shape), dtype=torch.float32
-                        )
+                        state_dict[name] = torch.ones(list(param.shape), dtype=torch.float32)
                     elif "bias" in name:
-                        state_dict[name] = torch.zeros(
-                            list(param.shape), dtype=torch.float32
-                        )
+                        state_dict[name] = torch.zeros(list(param.shape), dtype=torch.float32)
         return state_dict

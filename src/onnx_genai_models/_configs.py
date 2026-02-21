@@ -63,9 +63,7 @@ def _normalize_rope_scaling(rope_scaling: dict) -> dict:
     """
     if not rope_scaling:
         return rope_scaling
-    if "full_attention" in rope_scaling and isinstance(
-        rope_scaling["full_attention"], dict
-    ):
+    if "full_attention" in rope_scaling and isinstance(rope_scaling["full_attention"], dict):
         return rope_scaling["full_attention"]
     return rope_scaling
 

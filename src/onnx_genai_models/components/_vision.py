@@ -39,9 +39,7 @@ class PatchEmbedding(nn.Module):
             [hidden_size, num_channels, patch_size, patch_size],
             name="patch_embedding.weight",
         )
-        self.patch_embedding_bias = nn.Parameter(
-            [hidden_size], name="patch_embedding.bias"
-        )
+        self.patch_embedding_bias = nn.Parameter([hidden_size], name="patch_embedding.bias")
         # Learnable position embeddings
         self.position_embedding = nn.Parameter(
             [1, self.num_patches, hidden_size],

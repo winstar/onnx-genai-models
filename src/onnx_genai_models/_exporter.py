@@ -184,9 +184,7 @@ MODEL_MAP = registry._map
 # ---------------------------------------------------------------------------
 
 
-def apply_weights(
-    model: ir.Model, state_dict: dict[str, torch.Tensor]
-) -> None:
+def apply_weights(model: ir.Model, state_dict: dict[str, torch.Tensor]) -> None:
     """Apply weights from a state dict to an ONNX model.
 
     When the weight dtype differs from the initializer's declared type,
@@ -212,9 +210,7 @@ def apply_weights(
 
         if tensor.dtype != target_dtype:
 
-            def tensor_func(
-                t=tensor, dt=target_dtype, n=name
-            ) -> tensor_adapters.TorchTensor:
+            def tensor_func(t=tensor, dt=target_dtype, n=name) -> tensor_adapters.TorchTensor:
                 return tensor_adapters.TorchTensor(t.to(dt), name=n)
 
             ir_tensor = ir.LazyTensor(

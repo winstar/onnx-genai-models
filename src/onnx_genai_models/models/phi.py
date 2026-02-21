@@ -65,15 +65,11 @@ class Phi3SmallCausalLMModel(Phi3CausalLMModel):
                     group_size,
                     self.config.head_dim,
                 )
-                q_weight = wqkv[:, :, :num_kv_groups, :].reshape(
-                    self.config.hidden_size, q_size
-                ).t()
-                k_weight = wqkv[:, :, [-2], :].reshape(
-                    self.config.hidden_size, kv_size
-                ).t()
-                v_weight = wqkv[:, :, [-1], :].reshape(
-                    self.config.hidden_size, kv_size
-                ).t()
+                q_weight = (
+                    wqkv[:, :, :num_kv_groups, :].reshape(self.config.hidden_size, q_size).t()
+                )
+                k_weight = wqkv[:, :, [-2], :].reshape(self.config.hidden_size, kv_size).t()
+                v_weight = wqkv[:, :, [-1], :].reshape(self.config.hidden_size, kv_size).t()
 
                 prefix = key.replace("query_key_value.weight", "")
                 state_dict[f"{prefix}q_proj.weight"] = q_weight

@@ -130,11 +130,9 @@ class MultimodalPipeline:
             max_new_tokens=max_new_tokens,
             eos_token_id=self._tokenizer.eos_token_id,
         ):
-            generated_text = self._tokenizer.decode(
-                token_id, skip_special_tokens=True
-            )
+            generated_text = self._tokenizer.decode(token_id, skip_special_tokens=True)
             # Print only the new characters since the last decode
-            new_chars = generated_text[len(prev_text):]
+            new_chars = generated_text[len(prev_text) :]
             if new_chars:
                 print(new_chars, end="", flush=True)
             prev_text = generated_text
