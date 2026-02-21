@@ -76,18 +76,35 @@ def _normalize_rope_scaling(rope_scaling: dict) -> dict:
 
 
 @dataclasses.dataclass
-class ArchitectureConfig:
-    """Configuration for model architecture."""
+class BaseModelConfig:
+    """Base configuration shared by all model architectures.
 
-    # Config from transformers
+    Contains the minimal set of fields needed by the task/exporter
+    infrastructure (KV cache shapes, dtype casting, etc.).
+    """
+
     vocab_size: int = DEFAULT_INT
-    max_position_embeddings: int = DEFAULT_INT
     hidden_size: int = DEFAULT_INT
     intermediate_size: int = DEFAULT_INT
     num_hidden_layers: int = DEFAULT_INT
     num_attention_heads: int = DEFAULT_INT
     num_key_value_heads: int = DEFAULT_INT
+    head_dim: int = DEFAULT_INT
     hidden_act: str | None = None
+    pad_token_id: int = DEFAULT_INT
+    tie_word_embeddings: bool = False
+    attn_qkv_bias: bool = False
+    attn_o_bias: bool = False
+
+    # Model dtype (from HF config torch_dtype)
+    dtype: ir.DataType = ir.DataType.FLOAT
+
+
+@dataclasses.dataclass
+class ArchitectureConfig(BaseModelConfig):
+    """Configuration for decoder-only model architectures."""
+
+    max_position_embeddings: int = DEFAULT_INT
 
     # attention config
     layer_types: list[str] | None = None
@@ -103,16 +120,8 @@ class ArchitectureConfig:
     rope_local_base_freq: float | None = None
     original_max_position_embeddings: int | None = None
 
-    # Bias config
-    attn_qkv_bias: bool = False
-    attn_o_bias: bool = False
     attn_qk_norm: bool = False
     mlp_bias: bool = False
-
-    head_dim: int = DEFAULT_INT
-
-    pad_token_id: int = DEFAULT_INT
-    tie_word_embeddings: bool = False
 
     # MoE config
     num_local_experts: int | None = None
@@ -147,9 +156,6 @@ class ArchitectureConfig:
 
     # Phi4MM image embedding config
     image_crop_size: int | None = None
-
-    # Model dtype (from HF config torch_dtype)
-    dtype: ir.DataType = ir.DataType.FLOAT
 
     @classmethod
     def from_transformers(cls, config) -> ArchitectureConfig:
@@ -296,6 +302,63 @@ class ArchitectureConfig:
             if audio_config is not None:
                 ac = audio_config if isinstance(audio_config, dict) else vars(audio_config)
                 options["audio_token_id"] = ac.get("audio_token_id")
+
+        # Model dtype from torch_dtype
+        torch_dtype = getattr(config, "torch_dtype", None)
+        if torch_dtype is not None and torch_dtype != "auto":
+            if isinstance(torch_dtype, str):
+                torch_dtype = getattr(torch, torch_dtype, None)
+            if torch_dtype is not None:
+                options["dtype"] = tensor_adapters.from_torch_dtype(torch_dtype)
+
+        return cls(**options)
+
+
+@dataclasses.dataclass
+class WhisperConfig(BaseModelConfig):
+    """Configuration for Whisper encoder-decoder models."""
+
+    encoder_layers: int = DEFAULT_INT
+    encoder_attention_heads: int = DEFAULT_INT
+    encoder_ffn_dim: int = DEFAULT_INT
+    num_mel_bins: int = 80
+    max_source_positions: int = 1500
+    max_target_positions: int = 448
+    scale_embedding: bool = False
+    decoder_start_token_id: int | None = None
+
+    @classmethod
+    def from_transformers(cls, config) -> WhisperConfig:
+        if config.model_type != "whisper":
+            raise ValueError(
+                f"WhisperConfig expects model_type='whisper', got '{config.model_type}'"
+            )
+
+        d_model = getattr(config, "d_model", config.hidden_size)
+        decoder_heads = getattr(config, "decoder_attention_heads", config.num_attention_heads)
+
+        options = dict(
+            vocab_size=config.vocab_size,
+            hidden_size=d_model,
+            intermediate_size=getattr(config, "decoder_ffn_dim", 4 * d_model),
+            num_hidden_layers=config.decoder_layers,
+            num_attention_heads=decoder_heads,
+            num_key_value_heads=decoder_heads,
+            head_dim=d_model // decoder_heads,
+            hidden_act=getattr(config, "activation_function", "gelu"),
+            pad_token_id=getattr(config, "pad_token_id", 0),
+            tie_word_embeddings=getattr(config, "tie_word_embeddings", True),
+            attn_qkv_bias=True,
+            attn_o_bias=True,
+            encoder_layers=config.encoder_layers,
+            encoder_attention_heads=getattr(config, "encoder_attention_heads", decoder_heads),
+            encoder_ffn_dim=getattr(config, "encoder_ffn_dim", 4 * d_model),
+            num_mel_bins=getattr(config, "num_mel_bins", 80),
+            max_source_positions=getattr(config, "max_source_positions", 1500),
+            max_target_positions=getattr(config, "max_target_positions", 448),
+            scale_embedding=getattr(config, "scale_embedding", False),
+            decoder_start_token_id=getattr(config, "decoder_start_token_id", None),
+        )
 
         # Model dtype from torch_dtype
         torch_dtype = getattr(config, "torch_dtype", None)

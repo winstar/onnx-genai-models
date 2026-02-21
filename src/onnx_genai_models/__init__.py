@@ -5,10 +5,12 @@ from __future__ import annotations
 
 __all__ = [
     "ArchitectureConfig",
+    "BaseModelConfig",
     "CausalLMTask",
     "ModelPackage",
     "ModelRegistry",
     "ModelTask",
+    "WhisperConfig",
     "apply_weights",
     "build",
     "build_from_module",
@@ -23,7 +25,7 @@ __all__ = [
 __version__ = "0.1.0"
 
 from onnx_genai_models import components, models, tasks
-from onnx_genai_models._configs import ArchitectureConfig
+from onnx_genai_models._configs import ArchitectureConfig, BaseModelConfig, WhisperConfig
 from onnx_genai_models._exporter import (
     ModelRegistry,
     apply_weights,

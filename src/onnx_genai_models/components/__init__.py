@@ -4,6 +4,7 @@
 __all__ = [
     "Attention",
     "ConformerEncoder",
+    "Conv1d",
     "DecoderLayer",
     "Embedding",
     "Gemma3MultiModalProjector",
@@ -23,6 +24,9 @@ __all__ = [
     "VisionEncoder",
     "VisionEncoderLayer",
     "VisionModel",
+    "WhisperAttention",
+    "WhisperDecoderLayer",
+    "WhisperEncoderLayer",
     "apply_rms_norm",
     "create_attention_bias",
     "get_activation",
@@ -56,4 +60,10 @@ from onnx_genai_models.components._vision import (
     VisionEncoder,
     VisionEncoderLayer,
     VisionModel,
+)
+from onnx_genai_models.components._whisper import (
+    Conv1d,
+    WhisperAttention,
+    WhisperDecoderLayer,
+    WhisperEncoderLayer,
 )

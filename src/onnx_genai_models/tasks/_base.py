@@ -10,7 +10,7 @@ from abc import ABC, abstractmethod
 import onnx_ir as ir
 from onnxscript import nn
 
-from onnx_genai_models._configs import ArchitectureConfig
+from onnx_genai_models._configs import BaseModelConfig
 from onnx_genai_models._model_package import ModelPackage
 
 
@@ -25,7 +25,7 @@ class ModelTask(ABC):
     def build_graph(
         self,
         module: nn.Module,
-        config: ArchitectureConfig,
+        config: BaseModelConfig,
         opset_version: int = 23,
     ) -> ir.Model:
         """Build the complete ONNX model for this task.
@@ -43,7 +43,7 @@ class ModelTask(ABC):
     def build_package(
         self,
         module: nn.Module,
-        config: ArchitectureConfig,
+        config: BaseModelConfig,
         opset_version: int = 23,
     ) -> ModelPackage:
         """Build a :class:`ModelPackage` for this task.

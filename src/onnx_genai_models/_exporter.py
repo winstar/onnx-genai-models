@@ -51,11 +51,18 @@ from onnx_ir import tensor_adapters
 from onnx_ir.passes import common as common_passes
 from onnxscript import nn
 
-from onnx_genai_models._configs import ArchitectureConfig
+from onnx_genai_models._configs import ArchitectureConfig, BaseModelConfig, WhisperConfig
 from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models.tasks import ModelTask, get_task
 
 logger = logging.getLogger(__name__)
+
+
+def _config_from_hf(hf_config) -> BaseModelConfig:
+    """Select the right config class for a HuggingFace config object."""
+    if getattr(hf_config, "model_type", None) == "whisper":
+        return WhisperConfig.from_transformers(hf_config)
+    return ArchitectureConfig.from_transformers(hf_config)
 
 
 # ---------------------------------------------------------------------------
@@ -143,6 +150,7 @@ def _create_default_registry() -> ModelRegistry:
         Qwen25VLCausalLMModel,
         QwenCausalLMModel,
         SmolLM3CausalLMModel,
+        WhisperForConditionalGeneration,
     )
 
     reg = ModelRegistry()
@@ -172,6 +180,7 @@ def _create_default_registry() -> ModelRegistry:
         "qwen3": Qwen3CausalLMModel,
         "qwen2_5_vl": Qwen25VLCausalLMModel,
         "smollm3": SmolLM3CausalLMModel,
+        "whisper": WhisperForConditionalGeneration,
     }.items():
         reg.register(name, cls)
     return reg
@@ -292,7 +301,7 @@ def _cast_module_dtype(module: nn.Module, dtype: ir.DataType) -> None:
 
 def build_from_module(
     module: nn.Module,
-    config: ArchitectureConfig,
+    config: BaseModelConfig,
     task: str | ModelTask = "text-generation",
     *,
     opset_version: int = 23,
@@ -393,7 +402,7 @@ def build(
     hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=trust_remote_code)
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
-    config = ArchitectureConfig.from_transformers(hf_config)
+    config = _config_from_hf(hf_config)
 
     if module_class is None:
         module_class = registry.get(hf_config.model_type)
@@ -410,7 +419,7 @@ def build(
 
 def build_package_from_module(
     module: nn.Module,
-    config: ArchitectureConfig,
+    config: BaseModelConfig,
     task: str | ModelTask = "text-generation",
     *,
     opset_version: int = 23,
@@ -485,7 +494,7 @@ def build_package(
     hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=trust_remote_code)
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
-    config = ArchitectureConfig.from_transformers(hf_config)
+    config = _config_from_hf(hf_config)
 
     if module_class is None:
         module_class = registry.get(hf_config.model_type)

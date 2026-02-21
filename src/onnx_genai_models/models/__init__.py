@@ -27,6 +27,7 @@ __all__ = [
     "Qwen3CausalLMModel",
     "QwenCausalLMModel",
     "SmolLM3CausalLMModel",
+    "WhisperForConditionalGeneration",
 ]
 
 from onnx_genai_models.models.base import CausalLMModel
@@ -54,3 +55,4 @@ from onnx_genai_models.models.qwen import (
     QwenCausalLMModel,
 )
 from onnx_genai_models.models.smollm import SmolLM3CausalLMModel
+from onnx_genai_models.models.whisper import WhisperForConditionalGeneration

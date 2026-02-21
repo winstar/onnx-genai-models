@@ -375,3 +375,123 @@ class TestBuildGraphMultiModal:
         has_audio_encoder = any("audio_embed" in n for n in init_names)
         assert has_img_processor, "Should have SigLIP vision encoder initializers"
         assert has_audio_encoder, "Should have audio encoder initializers"
+
+
+class TestBuildGraphWhisper:
+    """Verify Whisper encoder-decoder builds with SpeechToTextTask."""
+
+    def _whisper_config(self):
+        from onnx_genai_models._configs import WhisperConfig
+        return WhisperConfig(
+            vocab_size=512,
+            hidden_size=_TINY_HIDDEN,
+            intermediate_size=_TINY_INTERMEDIATE,
+            num_hidden_layers=_TINY_LAYERS,
+            num_attention_heads=_TINY_HEADS,
+            num_key_value_heads=_TINY_HEADS,
+            head_dim=_TINY_HIDDEN // _TINY_HEADS,
+            hidden_act="gelu",
+            pad_token_id=0,
+            tie_word_embeddings=True,
+            attn_qkv_bias=True,
+            attn_o_bias=True,
+            encoder_layers=_TINY_LAYERS,
+            encoder_attention_heads=_TINY_HEADS,
+            encoder_ffn_dim=_TINY_INTERMEDIATE,
+            num_mel_bins=16,
+            max_source_positions=100,
+            max_target_positions=50,
+            scale_embedding=True,
+        )
+
+    def test_whisper_package_builds(self):
+        """Build Whisper with SpeechToTextTask and verify encoder + decoder."""
+        from onnx_genai_models._exporter import build_package_from_module
+        from onnx_genai_models.models.whisper import WhisperForConditionalGeneration
+        from onnx_genai_models.tasks import SpeechToTextTask
+
+        config = self._whisper_config()
+        module = WhisperForConditionalGeneration(config)
+        task = SpeechToTextTask()
+        pkg = build_package_from_module(module, config, task=task)
+
+        assert "encoder" in pkg
+        assert "decoder" in pkg
+
+    def test_whisper_encoder_io(self):
+        """Verify encoder inputs/outputs."""
+        from onnx_genai_models._exporter import build_package_from_module
+        from onnx_genai_models.models.whisper import WhisperForConditionalGeneration
+        from onnx_genai_models.tasks import SpeechToTextTask
+
+        config = self._whisper_config()
+        module = WhisperForConditionalGeneration(config)
+        pkg = build_package_from_module(module, config, task=SpeechToTextTask())
+        encoder = pkg["encoder"]
+
+        input_names = {inp.name for inp in encoder.graph.inputs}
+        output_names = {out.name for out in encoder.graph.outputs}
+        assert "input_features" in input_names
+        assert "encoder_hidden_states" in output_names
+
+    def test_whisper_decoder_io(self):
+        """Verify decoder inputs/outputs including KV cache."""
+        from onnx_genai_models._exporter import build_package_from_module
+        from onnx_genai_models.models.whisper import WhisperForConditionalGeneration
+        from onnx_genai_models.tasks import SpeechToTextTask
+
+        config = self._whisper_config()
+        module = WhisperForConditionalGeneration(config)
+        pkg = build_package_from_module(module, config, task=SpeechToTextTask())
+        decoder = pkg["decoder"]
+
+        input_names = {inp.name for inp in decoder.graph.inputs}
+        output_names = {out.name for out in decoder.graph.outputs}
+
+        assert "decoder_input_ids" in input_names
+        assert "encoder_hidden_states" in input_names
+        assert "attention_mask" in input_names
+        assert "position_ids" in input_names
+        assert "logits" in output_names
+
+        # KV cache inputs/outputs
+        for i in range(_TINY_LAYERS):
+            assert f"past_key_values.{i}.key" in input_names
+            assert f"past_key_values.{i}.value" in input_names
+            assert f"present.{i}.key" in output_names
+            assert f"present.{i}.value" in output_names
+
+    def test_whisper_encoder_has_initializers(self):
+        """Verify encoder has conv and layer norm initializers."""
+        from onnx_genai_models._exporter import build_package_from_module
+        from onnx_genai_models.models.whisper import WhisperForConditionalGeneration
+        from onnx_genai_models.tasks import SpeechToTextTask
+
+        config = self._whisper_config()
+        module = WhisperForConditionalGeneration(config)
+        pkg = build_package_from_module(module, config, task=SpeechToTextTask())
+        encoder = pkg["encoder"]
+
+        init_names = list(encoder.graph.initializers)
+        assert any("conv1" in n for n in init_names), "Should have conv1 initializers"
+        assert any("conv2" in n for n in init_names), "Should have conv2 initializers"
+        assert any("self_attn" in n for n in init_names), "Should have attention initializers"
+        assert any("layer_norm" in n for n in init_names), "Should have LayerNorm initializer"
+
+    def test_whisper_decoder_has_initializers(self):
+        """Verify decoder has embedding, attention, cross-attention, and proj_out initializers."""
+        from onnx_genai_models._exporter import build_package_from_module
+        from onnx_genai_models.models.whisper import WhisperForConditionalGeneration
+        from onnx_genai_models.tasks import SpeechToTextTask
+
+        config = self._whisper_config()
+        module = WhisperForConditionalGeneration(config)
+        pkg = build_package_from_module(module, config, task=SpeechToTextTask())
+        decoder = pkg["decoder"]
+
+        init_names = list(decoder.graph.initializers)
+        assert any("embed_tokens" in n for n in init_names), "Should have token embeddings"
+        assert any("embed_positions" in n for n in init_names), "Should have position embeddings"
+        assert any("self_attn" in n for n in init_names), "Should have self-attention"
+        assert any("encoder_attn" in n for n in init_names), "Should have cross-attention"
+        assert any("proj_out" in n for n in init_names), "Should have proj_out"

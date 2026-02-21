@@ -86,6 +86,20 @@ prefixed by parent attribute names:
 parameters share the same attribute name at different levels, one will
 silently overwrite the other.
 
+To create a parameter with precomputed data (e.g. frozen positional embeddings),
+use the `data=` argument:
+
+```python
+import onnx_ir as ir
+self.embed_positions = nn.Parameter(
+    [max_positions, d_model],
+    name="embed_positions.weight",
+    data=ir.tensor(numpy_array),
+)
+```
+
+Do **not** assign `_const_value` directly.
+
 ### 3. Export from `__init__.py`
 
 Add to `src/onnx_genai_models/components/__init__.py`:
