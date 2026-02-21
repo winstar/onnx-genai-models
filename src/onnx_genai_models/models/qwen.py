@@ -9,7 +9,7 @@ from onnx_genai_models.models.base import CausalLMModel
 
 
 class QwenCausalLMModel(CausalLMModel):
-    """Qwen model (base). Identical to standard CausalLMModel."""
+    """Qwen (v1) model. Identical architecture to the standard CausalLMModel."""
 
 
 class Qwen3CausalLMModel(CausalLMModel):

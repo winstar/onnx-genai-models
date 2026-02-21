@@ -170,12 +170,15 @@ class WhisperDecoderModel(nn.Module):
 
 
 class WhisperForConditionalGeneration(nn.Module):
-    """Whisper speech-to-text model (encoder + decoder).
+    """Whisper encoder-decoder model for speech recognition and transcription.
 
     This class holds both ``WhisperEncoderModel`` and ``WhisperDecoderModel``
     as sub-modules. Use ``SpeechToTextTask.build_package()`` to trace them
     into separate ONNX models.
     """
+
+    default_task: str = "speech-to-text"
+    category: str = "Speech-to-Text"
 
     def __init__(self, config: WhisperConfig):
         super().__init__()

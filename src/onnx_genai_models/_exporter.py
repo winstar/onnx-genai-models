@@ -66,11 +66,16 @@ def _config_from_hf(hf_config) -> BaseModelConfig:
 
 
 def _default_task_for_model(model_type: str) -> str:
-    """Return the default task name for a HuggingFace model type."""
-    _model_type_to_task = {
-        "whisper": "speech-to-text",
-    }
-    return _model_type_to_task.get(model_type, "text-generation")
+    """Return the default task name for a HuggingFace model type.
+
+    Reads the ``default_task`` class attribute from the registered model class.
+    Falls back to ``"text-generation"`` if not set or unregistered.
+    """
+    try:
+        cls = registry.get(model_type)
+    except ValueError:
+        return "text-generation"
+    return getattr(cls, "default_task", "text-generation")
 
 
 # ---------------------------------------------------------------------------

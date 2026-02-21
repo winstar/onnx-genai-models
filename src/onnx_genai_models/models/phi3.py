@@ -9,7 +9,7 @@ from onnx_genai_models.models.base import CausalLMModel
 
 
 class Phi3CausalLMModel(CausalLMModel):
-    """Phi-3 model with weight preprocessing for split qkv and gate_up projections."""
+    """Phi-3 / Phi-3.5 model with SuRoPE and fused QKV/gate-up weight splitting."""
 
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]

@@ -66,7 +66,14 @@ class TextModel(nn.Module):
 
 
 class CausalLMModel(nn.Module):
-    """Causal language model: TextModel + LM head."""
+    """Standard causal language model with TextModel backbone and LM head.
+
+    Compatible with Llama 2/3, Mistral, Qwen2/2.5, and other architectures
+    that follow the standard decoder-only transformer pattern with GQA and RoPE.
+    """
+
+    default_task: str = "text-generation"
+    category: str = "Text Generation"
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()

@@ -40,11 +40,14 @@ class PhiCausalLMModel(Phi3CausalLMModel):
 
 
 class Phi3VCausalLMModel(Phi3CausalLMModel):
-    """Phi3-V vision-language model.
+    """Phi-3V vision-language model.
 
-    The text decoder is identical to Phi3 with LongRoPE.
+    The text decoder is identical to Phi-3 with LongRoPE.
     Vision encoder and projector would be separate components.
     """
+
+    default_task: str = "vision-language"
+    category: str = "Multimodal"
 
 
 def _parse_lora_adapters(
@@ -420,13 +423,16 @@ class _Phi4MMMultiModalTextModel(nn.Module):
 
 
 class Phi4MMMultiModalModel(nn.Module):
-    """Phi4-MM multimodal model with vision, audio, and LoRA text decoder.
+    """Phi-4 Multimodal model with vision encoder, audio encoder, and LoRA text decoder.
 
     Combines SigLIP vision encoder, Conformer audio encoder, and a text decoder
     with LoRA adapters. For ``multimodal`` task, processes pixel_values and
     audio_features through their respective encoders and mixes into text
     embeddings. For ``text-generation`` task, uses text decoder only.
     """
+
+    default_task: str = "multimodal"
+    category: str = "Multimodal"
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()

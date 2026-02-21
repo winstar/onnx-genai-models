@@ -125,6 +125,8 @@ class Phi3MoECausalLMModel(CausalLMModel):
     the standard MLP with a MoELayer containing num_local_experts expert MLPs.
     """
 
+    category: str = "Mixture of Experts"
+
     def __init__(self, config: ArchitectureConfig):
         nn.Module.__init__(self)
         self.config = config
@@ -139,11 +141,13 @@ class Phi3MoECausalLMModel(CausalLMModel):
 
 
 class GPTOSSCausalLMModel(CausalLMModel):
-    """GPTOSS model with MoE + attention hybrid.
+    """GPTOSS Mixture of Experts model with sink attention and local attention patterns.
 
     Features sink attention, local attention patterns, and MoE with
     mscale-applied RoPE.
     """
+
+    category: str = "Mixture of Experts"
 
     def __init__(self, config: ArchitectureConfig):
         nn.Module.__init__(self)

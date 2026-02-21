@@ -135,7 +135,7 @@ class GemmaTextModel(nn.Module):
 
 
 class GemmaCausalLMModel(CausalLMModel):
-    """Gemma causal language model."""
+    """Gemma causal language model with +1 RMSNorm offset and embedding scaling."""
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__(config)

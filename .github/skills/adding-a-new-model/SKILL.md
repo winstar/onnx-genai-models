@@ -102,6 +102,35 @@ class MyCausalLMModel(CausalLMModel):
         self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=False)
 ```
 
+#### Class metadata attributes
+
+Every registered model class should set two class-level attributes used for
+**auto-task detection** and **documentation generation**:
+
+| Attribute | Type | Default (from `CausalLMModel`) | Description |
+|-----------|------|------|-------------|
+| `default_task` | `str` | `"text-generation"` | Task auto-selected by `build()` / CLI when no `--task` is specified. |
+| `category` | `str` | `"Text Generation"` | Grouping label in the generated docs. |
+
+The `_default_task_for_model()` function reads `default_task` from the
+registered class, so there is **no hardcoded task map** to maintain.
+The doc generator (`docs/_generate_models.py`) reads both attributes to
+produce per-model pages and the categorised index automatically.
+
+Override these when the model isn't a standard text-generation model:
+
+```python
+class MyMultiModalModel(nn.Module):
+    """My vision-language model."""
+
+    default_task: str = "vision-language"
+    category: str = "Multimodal"
+```
+
+Standard categories: `"Text Generation"`, `"Mixture of Experts"`,
+`"Multimodal"`, `"Speech-to-Text"`.  New categories are picked up
+automatically by the doc generator.
+
 ### 3. Identify what's different
 
 Compare the HuggingFace PyTorch source against `CausalLMModel` / `DecoderLayer`.
@@ -201,13 +230,21 @@ See the **writing-tests** skill for full details.  At minimum:
    The task is auto-detected from the model type. Use `--task` to override
    if needed (e.g. `--task text-generation`).
 
-### 8. Update README
+### 8. Documentation
 
-Add the new architecture to the supported models table in `README.md`.
+Model documentation is **auto-generated** from class metadata by
+`docs/_generate_models.py` at doc-build time.  No manual doc update is needed
+if you set the `default_task`, `category`, and a good class docstring (the
+first paragraph is used as the model description).
+
+The README model list is a curated highlight table — update it only if the
+new model is a significant addition.
 
 ## Checklist
 
 - [ ] Model file in `src/onnx_genai_models/models/` with Apache-2.0 copyright header
+- [ ] Class has `default_task` and `category` attributes (if not standard text-generation)
+- [ ] Class has a descriptive docstring (first paragraph used in generated docs)
 - [ ] `preprocess_weights` handles any key mismatches
 - [ ] Registered in `_create_default_registry()`
 - [ ] Exported from `models/__init__.py`
@@ -215,7 +252,6 @@ Add the new architecture to the supported models table in `README.md`.
 - [ ] Tiny config in `tests/build_graph_test.py`
 - [ ] Integration test model in `tests/integration_test.py` (if small checkpoint available)
 - [ ] CLI build works (`onnx-genai-models build --model ...`)
-- [ ] README updated
 
 **Note:** Default optimizer passes (CSE, deduplicate initializers, identity
 elimination, remove unused nodes/opsets) are applied automatically by

@@ -177,7 +177,7 @@ class Gemma3TextModel(nn.Module):
 
 
 class Gemma3CausalLMModel(CausalLMModel):
-    """Gemma3 causal language model."""
+    """Gemma 3 text model with hybrid attention (global + sliding window), QK-norm, and four-norm decoder layers."""
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__(config)

@@ -103,7 +103,7 @@ class _Gemma3TextModelForMultimodal(Gemma3TextModel):
 
 
 class Gemma3MultiModalModel(nn.Module):
-    """Gemma3 multimodal model with vision tower + projector + text model.
+    """Gemma 3 vision-language model with SigLIP vision tower, multimodal projector, and text decoder.
 
     The vision tower (SigLIP) encodes images into patch embeddings.
     The multimodal projector maps vision embeddings to text hidden dim.
@@ -114,6 +114,9 @@ class Gemma3MultiModalModel(nn.Module):
     - vision_encoder: VisionModel + projector
     - text_decoder: Gemma3CausalLMModel
     """
+
+    default_task: str = "vision-language"
+    category: str = "Multimodal"
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
