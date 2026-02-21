@@ -47,7 +47,7 @@ class Gemma3MultiModalProjector(nn.Module):
         tokens_per_side = int(tokens_per_image**0.5)
         self.pool_kernel = patches_per_image // tokens_per_side
         self.mm_input_projection_weight = nn.Parameter(
-            [vision_hidden_size, text_hidden_size], name="weight"
+            [vision_hidden_size, text_hidden_size], name="mm_input_projection_weight"
         )
 
     def forward(self, op: builder.OpBuilder, vision_features):

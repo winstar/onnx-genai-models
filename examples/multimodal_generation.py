@@ -173,10 +173,6 @@ def _load_model(model_id: str):
     apply_weights(onnx_model, state_dict)
     del state_dict  # free memory
 
-    import onnx_ir as ir
-    ir.save(onnx_model, "model.onnx", external_data="model.onnx.data")
-    assert False
-
     # Create ORT session
     session = OnnxModelSession(onnx_model)
     del onnx_model
