@@ -108,6 +108,7 @@ onnx-genai-models build --model google/gemma-3-4b-pt output_dir/ --task vision-l
 | `--max-shard-size SIZE` | Maximum shard size for safetensors (e.g. `5GB`) |
 | `--no-weights` | Export graph structure only, without weight data |
 | `--split-components` | Save vision, text, and audio models separately |
+| `--trust-remote-code` | Trust remote code when loading the HuggingFace model config |
 
 ## Usage
 

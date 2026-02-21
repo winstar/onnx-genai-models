@@ -301,6 +301,7 @@ def build(
     module_class: type[nn.Module] | None = None,
     opset_version: int = 23,
     load_weights: bool = True,
+    trust_remote_code: bool = False,
 ) -> ir.Model:
     """Build an ONNX model from a HuggingFace model ID.
 
@@ -319,6 +320,8 @@ def build(
             with the task.
         opset_version: ONNX opset version.
         load_weights: Whether to download and apply weights from HuggingFace.
+        trust_remote_code: Whether to trust remote code when loading the
+            HuggingFace config.
 
     Returns:
         The built ONNX IR model.
@@ -338,7 +341,7 @@ def build(
     """
     import transformers
 
-    hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=False)
+    hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=trust_remote_code)
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
     config = ArchitectureConfig.from_transformers(hf_config)
@@ -391,6 +394,7 @@ def build_package(
     module_class: type[nn.Module] | None = None,
     opset_version: int = 23,
     load_weights: bool = True,
+    trust_remote_code: bool = False,
 ) -> ModelPackage:
     """Build a :class:`ModelPackage` from a HuggingFace model ID.
 
@@ -403,6 +407,8 @@ def build_package(
         module_class: Custom module class override.
         opset_version: ONNX opset version.
         load_weights: Whether to download and apply weights.
+        trust_remote_code: Whether to trust remote code when loading the
+            HuggingFace config.
 
     Returns:
         A :class:`ModelPackage` containing the built model(s).
@@ -421,7 +427,7 @@ def build_package(
     """
     import transformers
 
-    hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=False)
+    hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=trust_remote_code)
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
     config = ArchitectureConfig.from_transformers(hf_config)

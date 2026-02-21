@@ -103,6 +103,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
     """Execute the 'build' subcommand."""
     load_weights = not args.no_weights
     task = args.task
+    trust_remote_code = args.trust_remote_code
     output_dir = args.output_dir
     os.makedirs(output_dir, exist_ok=True)
 
@@ -110,7 +111,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
         # Build as a multi-component package
         if args.config:
             config_path = args.config
-            hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=False)
+            hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=trust_remote_code)
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
             config = ArchitectureConfig.from_transformers(hf_config)
@@ -123,7 +124,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
                     state_dict = model_module.preprocess_weights(state_dict)
                 pkg.apply_weights(state_dict)
         else:
-            pkg = build_package(args.model, task=task, load_weights=load_weights)
+            pkg = build_package(args.model, task=task, load_weights=load_weights, trust_remote_code=trust_remote_code)
 
         for name, model in pkg.items():
             model_path = os.path.join(output_dir, f"{name}.onnx")
@@ -133,7 +134,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
         # Build as a single model
         if args.config:
             config_path = args.config
-            hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=False)
+            hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=trust_remote_code)
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
             config = ArchitectureConfig.from_transformers(hf_config)
@@ -147,7 +148,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
                     state_dict = model_module.preprocess_weights(state_dict)
                 apply_weights(onnx_model, state_dict)
         else:
-            onnx_model = build(args.model, task=task, load_weights=load_weights)
+            onnx_model = build(args.model, task=task, load_weights=load_weights, trust_remote_code=trust_remote_code)
 
         model_path = os.path.join(output_dir, "model.onnx")
         _save_model(onnx_model, model_path, args.external_data, args.max_shard_size)
@@ -205,6 +206,11 @@ def main(argv: list[str] | None = None) -> None:
         "--split-components",
         action="store_true",
         help="Save vision, text, and audio models as separate ONNX files.",
+    )
+    build_parser.add_argument(
+        "--trust-remote-code",
+        action="store_true",
+        help="Trust remote code when loading the HuggingFace model config.",
     )
     build_parser.set_defaults(func=_cmd_build)
 
