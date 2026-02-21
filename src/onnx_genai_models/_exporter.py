@@ -44,6 +44,7 @@ import onnx_ir as ir
 import torch
 import tqdm
 from onnx_ir import tensor_adapters
+from onnx_ir.passes import common as common_passes
 from onnxscript import nn
 
 from onnx_genai_models._configs import ArchitectureConfig
@@ -228,6 +229,20 @@ def apply_weights(model: ir.Model, state_dict: dict[str, torch.Tensor]) -> None:
 # Public build API
 # ---------------------------------------------------------------------------
 
+_DEFAULT_PASSES = [
+    common_passes.CommonSubexpressionEliminationPass(),
+    common_passes.DeduplicateInitializersPass(),
+    common_passes.IdentityEliminationPass(),
+    common_passes.RemoveUnusedNodesPass(),
+    common_passes.RemoveUnusedOpsetsPass(),
+]
+
+
+def _optimize(model: ir.Model) -> None:
+    """Apply default optimization passes to a model in-place."""
+    for pass_ in _DEFAULT_PASSES:
+        pass_(model)
+
 
 def build_from_module(
     module: nn.Module,
@@ -271,7 +286,9 @@ def build_from_module(
         model = build_from_module(MyModel(config), config)
     """
     resolved_task = get_task(task)
-    return resolved_task.build_graph(module, config, opset_version)
+    model = resolved_task.build_graph(module, config, opset_version)
+    _optimize(model)
+    return model
 
 
 def build(
@@ -358,7 +375,10 @@ def build_package_from_module(
         A :class:`ModelPackage` containing the built model(s).
     """
     resolved_task = get_task(task)
-    return resolved_task.build_package(module, config, opset_version)
+    package = resolved_task.build_package(module, config, opset_version)
+    for model in package.values():
+        _optimize(model)
+    return package
 
 
 def build_package(
