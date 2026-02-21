@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "onnx-genai-models"
-version = "0.1.0"
+dynamic = ["version"]
 description = "ONNX model definitions for GenAI using onnxscript.nn"
 authors = [
     { name = "ONNX Contributors", email = "onnx-technical-discuss@lists.lfaidata.foundation" },
@@ -23,6 +23,9 @@ testing = ["onnxruntime-easy", "torch", "transformers", "safetensors"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "onnx_genai_models.__version__"}
 
 [tool.pytest.ini_options]
 addopts = "--tb=short --color=yes"

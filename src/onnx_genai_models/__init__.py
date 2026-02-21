@@ -20,6 +20,8 @@ __all__ = [
     "tasks",
 ]
 
+__version__ = "0.1.0"
+
 from onnx_genai_models import components, models, tasks
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._exporter import (

@@ -26,6 +26,7 @@ import onnx_ir as ir
 from onnxscript import nn
 from onnxscript._internal.builder import GraphBuilder
 
+from onnx_genai_models import __version__
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._model_package import ModelPackage
 
@@ -177,7 +178,7 @@ class CausalLMTask(ModelTask):
 
         model = ir.Model(graph, ir_version=10)
         model.producer_name = "onnx_genai_models"
-        model.producer_version = "0.1.0"
+        model.producer_version = __version__
         return model
 
 
@@ -285,7 +286,7 @@ class VisionLanguageTask(ModelTask):
 
         model = ir.Model(graph, ir_version=10)
         model.producer_name = "onnx_genai_models"
-        model.producer_version = "0.1.0"
+        model.producer_version = __version__
         return model
 
     def build_package(
