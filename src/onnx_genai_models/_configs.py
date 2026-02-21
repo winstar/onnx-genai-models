@@ -6,6 +6,8 @@ from __future__ import annotations
 import dataclasses
 
 import onnx_ir as ir
+import torch
+from onnx_ir import tensor_adapters
 
 # https://github.com/huggingface/transformers/blob/3e975acc8bf6d029ec0a54b1c5d0691489dfb051/src/transformers/models/auto/configuration_auto.py#L36
 SUPPORTED_ARCHITECTURES = {
@@ -292,9 +294,6 @@ class ArchitectureConfig:
         # Model dtype from torch_dtype
         torch_dtype = getattr(config, "torch_dtype", None)
         if torch_dtype is not None and torch_dtype != "auto":
-            import torch
-            from onnx_ir import tensor_adapters
-
             if isinstance(torch_dtype, str):
                 torch_dtype = getattr(torch, torch_dtype, None)
             if torch_dtype is not None:
