@@ -277,16 +277,18 @@ def torch_whisper_decoder_forward(
         kwargs["attention_mask"] = torch.from_numpy(attention_mask).to(device)
 
     if past_key_values is not None:
-        from transformers.cache_utils import DynamicCache
+        from transformers.cache_utils import DynamicCache, EncoderDecoderCache
 
-        cache = DynamicCache()
+        self_cache = DynamicCache()
         for layer_idx, (k, v) in enumerate(past_key_values):
-            cache.update(
+            self_cache.update(
                 torch.from_numpy(k).to(device=device, dtype=dtype),
                 torch.from_numpy(v).to(device=device, dtype=dtype),
                 layer_idx,
             )
-        kwargs["past_key_values"] = cache
+        # Whisper decoder expects EncoderDecoderCache wrapping self + cross caches
+        cross_cache = DynamicCache()
+        kwargs["past_key_values"] = EncoderDecoderCache(self_cache, cross_cache)
 
     outputs = model.model.decoder(**kwargs)
     hidden_states = outputs.last_hidden_state
@@ -294,11 +296,14 @@ def torch_whisper_decoder_forward(
     # Project to vocab
     logits = model.proj_out(hidden_states).cpu().numpy()
 
+    # Extract self-attention KV cache (Whisper decoder uses EncoderDecoderCache)
     present_kv = []
     cache = outputs.past_key_values
-    for layer_idx in range(len(cache.layers)):
-        k = cache.layers[layer_idx].keys.cpu().numpy()
-        v = cache.layers[layer_idx].values.cpu().numpy()
+    # EncoderDecoderCache wraps self_attention_cache + cross_attention_cache
+    self_cache = getattr(cache, "self_attention_cache", cache)
+    for layer_idx in range(len(self_cache.layers)):
+        k = self_cache.layers[layer_idx].keys.cpu().numpy()
+        v = self_cache.layers[layer_idx].values.cpu().numpy()
         present_kv.append((k, v))
 
     return logits, present_kv

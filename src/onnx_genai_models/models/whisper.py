@@ -25,7 +25,6 @@ from onnx_genai_models.components import (
     Embedding,
     LayerNorm,
     Linear,
-    create_attention_bias,
 )
 from onnx_genai_models.components._whisper import (
     Conv1d,
@@ -68,6 +67,8 @@ class WhisperEncoderModel(nn.Module):
         max_source_positions = config.max_source_positions or 1500
         activation = config.hidden_act or "gelu"
 
+        eps = config.layer_norm_eps
+
         self.conv1 = Conv1d(num_mel_bins, d_model, kernel_size=3, padding=1)
         self.conv2 = Conv1d(d_model, d_model, kernel_size=3, stride=2, padding=1)
 
@@ -80,10 +81,10 @@ class WhisperEncoderModel(nn.Module):
         )
 
         self.layers = nn.ModuleList([
-            WhisperEncoderLayer(d_model, encoder_heads, encoder_ffn, activation)
+            WhisperEncoderLayer(d_model, encoder_heads, encoder_ffn, activation, eps=eps)
             for _ in range(encoder_layers)
         ])
-        self.layer_norm = LayerNorm(d_model)
+        self.layer_norm = LayerNorm(d_model, eps=eps)
 
     def forward(self, op: builder.OpBuilder, input_features):
         # input_features: [batch, num_mel_bins, audio_seq_len]
@@ -121,14 +122,16 @@ class WhisperDecoderModel(nn.Module):
         max_target_positions = config.max_target_positions
         activation = config.hidden_act or "gelu"
 
+        eps = config.layer_norm_eps
+
         self.embed_tokens = Embedding(config.vocab_size, d_model, config.pad_token_id)
         self.embed_positions = Embedding(max_target_positions, d_model)
 
         self.layers = nn.ModuleList([
-            WhisperDecoderLayer(d_model, decoder_heads, decoder_ffn, activation)
+            WhisperDecoderLayer(d_model, decoder_heads, decoder_ffn, activation, eps=eps)
             for _ in range(decoder_layers)
         ])
-        self.layer_norm = LayerNorm(d_model)
+        self.layer_norm = LayerNorm(d_model, eps=eps)
         self.proj_out = Linear(d_model, config.vocab_size, bias=False)
 
         self._scale_embedding = config.scale_embedding
@@ -139,7 +142,6 @@ class WhisperDecoderModel(nn.Module):
         op: builder.OpBuilder,
         decoder_input_ids,
         encoder_hidden_states,
-        attention_mask,
         position_ids,
         past_key_values=None,
     ):
@@ -150,12 +152,7 @@ class WhisperDecoderModel(nn.Module):
         positions = self.embed_positions(op, position_ids)
         hidden_states = op.Add(hidden_states, positions)
 
-        # Causal attention bias
-        attention_bias = create_attention_bias(
-            op, input_ids=decoder_input_ids, attention_mask=attention_mask,
-        )
-
-        # Decoder layers
+        # Decoder layers (causal masking handled by is_causal attr in Attention op)
         present_key_values = []
         past_kvs = past_key_values or [None] * len(self.layers)
         for layer, past_kv in zip(self.layers, past_kvs):
@@ -163,7 +160,6 @@ class WhisperDecoderModel(nn.Module):
                 op,
                 hidden_states,
                 encoder_hidden_states=encoder_hidden_states,
-                attention_bias=attention_bias,
                 past_key_value=past_kv,
             )
             present_key_values.append(present_kv)
@@ -190,7 +186,12 @@ class WhisperForConditionalGeneration(nn.Module):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Map HF weight names to our module structure."""
+        """Map HF weight names to our module structure.
+
+        HF weights are named ``model.encoder.X`` / ``model.decoder.X``.
+        Our ONNX graphs use ``encoder.X`` / ``decoder.X`` (no ``model.`` prefix)
+        because ``SpeechToTextTask`` traces ``module.model.encoder`` directly.
+        """
         # Weight tying: proj_out shares weights with decoder embed_tokens
         if self.config.tie_word_embeddings:
             embed_key = "model.decoder.embed_tokens.weight"
@@ -203,7 +204,14 @@ class WhisperForConditionalGeneration(nn.Module):
             if proj_key in state_dict:
                 state_dict[f"model.decoder.{proj_key}"] = state_dict.pop(proj_key)
 
-        return state_dict
+        # Strip "model." prefix: model.encoder.X → encoder.X, model.decoder.X → decoder.X
+        remapped = {}
+        for key, value in state_dict.items():
+            if key.startswith("model."):
+                remapped[key[len("model."):]] = value
+            else:
+                remapped[key] = value
+        return remapped
 
 
 class _WhisperModel(nn.Module):

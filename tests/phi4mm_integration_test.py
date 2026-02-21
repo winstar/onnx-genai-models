@@ -18,10 +18,17 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+import torch
+import transformers
 
+from onnx_genai_models import apply_weights, build_from_module
+from onnx_genai_models._configs import ArchitectureConfig
+from onnx_genai_models._exporter import _download_weights
 from onnx_genai_models._testing.comparison import assert_logits_close
 from onnx_genai_models._testing.ort_inference import OnnxModelSession
 from onnx_genai_models._testing.torch_reference import torch_forward
+from onnx_genai_models.models.phi import Phi4MMMultiModalModel
+from onnx_genai_models.tasks import MultiModalTask
 
 _MODEL_ID = "microsoft/Phi-4-multimodal-instruct"
 # Override layer counts to keep tests fast
@@ -32,10 +39,6 @@ _NUM_AUDIO_BLOCKS = 2
 
 def _load_phi4mm_config():
     """Load ArchitectureConfig for Phi4-MM, overriding layer counts."""
-    import transformers
-
-    from onnx_genai_models._configs import ArchitectureConfig
-
     hf_config = transformers.AutoConfig.from_pretrained(
         _MODEL_ID, trust_remote_code=True
     )
@@ -51,11 +54,6 @@ def _load_phi4mm_config():
 
 def _build_phi4mm_multimodal(config):
     """Build Phi4-MM ONNX model with MultiModalTask and weights."""
-    from onnx_genai_models import apply_weights, build_from_module
-    from onnx_genai_models._exporter import _download_weights
-    from onnx_genai_models.models.phi import Phi4MMMultiModalModel
-    from onnx_genai_models.tasks import MultiModalTask
-
     module = Phi4MMMultiModalModel(config)
     onnx_model = build_from_module(module, config, task=MultiModalTask())
     onnx_model.graph.name = _MODEL_ID
@@ -69,9 +67,6 @@ def _build_phi4mm_multimodal(config):
 
 def _load_torch_phi4mm():
     """Load HuggingFace Phi4-MM model with layer counts overridden to 2."""
-    import torch
-    import transformers
-
     hf_config = transformers.AutoConfig.from_pretrained(
         _MODEL_ID, trust_remote_code=True
     )
@@ -86,8 +81,6 @@ def _load_torch_phi4mm():
     )
 
     # Load matching weights from full checkpoint
-    from onnx_genai_models._exporter import _download_weights
-
     full_state_dict = _download_weights(_MODEL_ID)
     model_state = model.state_dict()
     filtered = {k: v for k, v in full_state_dict.items() if k in model_state}
@@ -185,8 +178,6 @@ class TestPhi4MMMultiModalForward:
         pixel_values = _create_dummy_pixel_values(config)
 
         # PyTorch: use the model's own forward which handles image mixing
-        import torch
-
         device = next(torch_model.parameters()).device
         dtype = next(torch_model.parameters()).dtype
         with torch.no_grad():
@@ -247,8 +238,6 @@ class TestPhi4MMMultiModalForward:
         audio_features = _create_dummy_audio_features(config)
 
         # PyTorch forward with audio
-        import torch
-
         device = next(torch_model.parameters()).device
         dtype = next(torch_model.parameters()).dtype
         with torch.no_grad():
@@ -314,8 +303,6 @@ class TestPhi4MMMultiModalForward:
         audio_features = _create_dummy_audio_features(config)
 
         # PyTorch forward with both vision and audio
-        import torch
-
         device = next(torch_model.parameters()).device
         dtype = next(torch_model.parameters()).dtype
         with torch.no_grad():

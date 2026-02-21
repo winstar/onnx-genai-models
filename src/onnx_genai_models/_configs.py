@@ -326,6 +326,7 @@ class WhisperConfig(BaseModelConfig):
     max_target_positions: int = 448
     scale_embedding: bool = False
     decoder_start_token_id: int | None = None
+    layer_norm_eps: float = 1e-5
 
     @classmethod
     def from_transformers(cls, config) -> WhisperConfig:

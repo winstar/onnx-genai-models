@@ -450,7 +450,6 @@ class TestBuildGraphWhisper:
 
         assert "decoder_input_ids" in input_names
         assert "encoder_hidden_states" in input_names
-        assert "attention_mask" in input_names
         assert "position_ids" in input_names
         assert "logits" in output_names
 

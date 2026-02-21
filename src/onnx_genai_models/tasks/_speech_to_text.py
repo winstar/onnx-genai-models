@@ -117,18 +117,13 @@ class SpeechToTextTask(ModelTask):
             shape=ir.Shape([batch, encoder_seq_len, config.hidden_size]),
             type=ir.TensorType(config.dtype),
         )
-        attention_mask = ir.Value(
-            name="attention_mask",
-            shape=ir.Shape([batch, "past_seq_len + seq_len"]),
-            type=ir.TensorType(ir.DataType.INT64),
-        )
         position_ids = ir.Value(
             name="position_ids",
             shape=ir.Shape([batch, seq_len]),
             type=ir.TensorType(ir.DataType.INT64),
         )
 
-        graph_inputs = [decoder_input_ids, encoder_hidden_states, attention_mask, position_ids]
+        graph_inputs = [decoder_input_ids, encoder_hidden_states, position_ids]
 
         num_decoder_layers = config.num_hidden_layers
         num_kv_heads = config.num_key_value_heads
@@ -163,7 +158,6 @@ class SpeechToTextTask(ModelTask):
             op,
             decoder_input_ids=decoder_input_ids,
             encoder_hidden_states=encoder_hidden_states,
-            attention_mask=attention_mask,
             position_ids=position_ids,
             past_key_values=past_key_values,
         )
