@@ -93,16 +93,13 @@ def create_attention_bias(
     # For simplicity, use the full indices and let the Attention op handle masking
     # Actually we need to implement this with shape ops
 
-    # Get query_length from input_ids shape
-    input_shape = op.Shape(input_ids)
-    query_length = op.Gather(input_shape, 1)  # scalar
-
-    # Slice all_indices to get the last query_length elements
-    total_length = op.Gather(op.Shape(attention_mask), 1)  # scalar
+    # Get query_length and total_length from shapes
+    query_length = op.Shape(input_ids, start=1, end=2)  # 1-D [1]
+    total_length = op.Shape(attention_mask, start=1, end=2)  # 1-D [1]
     start = op.Sub(total_length, query_length)
     # q_indices_2d: (batch_size, query_length)
     q_indices_2d = op.Slice(
-        all_indices, op.Reshape(start, [1]), op.Reshape(total_length, [1]), [1]
+        all_indices, start, total_length, [1]
     )
     # q_indices: (batch_size, query_length, 1)
     q_indices = op.Unsqueeze(q_indices_2d, [2])

@@ -53,8 +53,8 @@ class Gemma3MultiModalProjector(nn.Module):
 
     def forward(self, op: builder.OpBuilder, vision_features):
         # vision_features: [batch, num_patches, vision_hidden_size]
-        batch_size = op.Gather(op.Shape(vision_features), [0], axis=0)
-        hidden_size = op.Gather(op.Shape(vision_features), [2], axis=0)
+        batch_size = op.Shape(vision_features, start=0, end=1)
+        hidden_size = op.Shape(vision_features, start=2, end=3)
         patches = op.Constant(value_ints=[self.patches_per_image])
 
         # Transpose to [batch, hidden, num_patches]
@@ -177,7 +177,7 @@ class InputMixer(nn.Module):
         # indices: [batch, text_seq], vision_embeddings: [batch, vision_seq, hidden]
         # Unsqueeze for GatherElements: [batch, text_seq, 1] broadcast to [batch, text_seq, hidden]
         indices_3d = op.Unsqueeze(indices, [-1])
-        hidden_dim = op.Gather(op.Shape(vision_embeddings), [2], axis=0)
+        hidden_dim = op.Shape(vision_embeddings, start=2, end=3)
         ones_shape = op.Concat(
             op.Constant(value_ints=[1, 1]),
             hidden_dim,

@@ -444,7 +444,7 @@ class ConformerEncoder(nn.Module):
         x = self.embed(op, x)  # [B, T', attention_dim]
 
         # Compute relative attention bias from subsampled sequence length
-        seq_length = op.Gather(op.Shape(x), 1)
+        seq_length = op.Shape(x, start=1, end=2)
         rel_bias = self.relative_attention_bias_layer(op, seq_length)
 
         for layer in self.encoders:

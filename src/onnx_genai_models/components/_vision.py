@@ -67,8 +67,8 @@ class PatchEmbedding(nn.Module):
         )
         # patches: [batch, hidden_size, grid_h, grid_w]
         # Reshape to [batch, hidden_size, num_patches]
-        batch_size = op.Gather(op.Shape(patches), [0], axis=0)
-        hidden_dim = op.Gather(op.Shape(patches), [1], axis=0)
+        batch_size = op.Shape(patches, start=0, end=1)
+        hidden_dim = op.Shape(patches, start=1, end=2)
         minus_one = op.Constant(value_ints=[-1])
         new_shape = op.Concat(batch_size, hidden_dim, minus_one, axis=0)
         patches = op.Reshape(patches, new_shape)
