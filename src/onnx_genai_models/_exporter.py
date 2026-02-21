@@ -65,6 +65,14 @@ def _config_from_hf(hf_config) -> BaseModelConfig:
     return ArchitectureConfig.from_transformers(hf_config)
 
 
+def _default_task_for_model(model_type: str) -> str:
+    """Return the default task name for a HuggingFace model type."""
+    _MODEL_TYPE_TO_TASK = {
+        "whisper": "speech-to-text",
+    }
+    return _MODEL_TYPE_TO_TASK.get(model_type, "text-generation")
+
+
 # ---------------------------------------------------------------------------
 # Model registry
 # ---------------------------------------------------------------------------
@@ -351,7 +359,7 @@ def build_from_module(
 
 def build(
     model_id: str,
-    task: str | ModelTask = "text-generation",
+    task: str | ModelTask | None = None,
     *,
     module_class: type[nn.Module] | None = None,
     opset_version: int = 23,
@@ -372,6 +380,7 @@ def build(
             (e.g. ``"meta-llama/Llama-3-8B"``).
         task: The model task. Either a task name string
             (e.g. ``"text-generation"``) or a :class:`ModelTask` instance.
+            When ``None``, the task is auto-detected from the model type.
         module_class: Custom module class to use instead of the auto-detected
             one. The class must accept an :class:`ArchitectureConfig` as its
             constructor argument and have a ``forward()`` method compatible
@@ -388,7 +397,7 @@ def build(
 
         from onnx_genai_models import build
 
-        # Auto-detect architecture
+        # Auto-detect architecture and task
         model = build("meta-llama/Llama-3-8B")
 
         # With custom module
@@ -403,6 +412,9 @@ def build(
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
     config = _config_from_hf(hf_config)
+
+    if task is None:
+        task = _default_task_for_model(hf_config.model_type)
 
     if module_class is None:
         module_class = registry.get(hf_config.model_type)
@@ -450,7 +462,7 @@ def build_package_from_module(
 
 def build_package(
     model_id: str,
-    task: str | ModelTask = "text-generation",
+    task: str | ModelTask | None = None,
     *,
     module_class: type[nn.Module] | None = None,
     opset_version: int = 23,
@@ -468,6 +480,7 @@ def build_package(
     Args:
         model_id: HuggingFace model repository ID.
         task: The model task (string name or :class:`ModelTask` instance).
+            When ``None``, the task is auto-detected from the model type.
         module_class: Custom module class override.
         opset_version: ONNX opset version.
         load_weights: Whether to download and apply weights.
@@ -495,6 +508,9 @@ def build_package(
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
     config = _config_from_hf(hf_config)
+
+    if task is None:
+        task = _default_task_for_model(hf_config.model_type)
 
     if module_class is None:
         module_class = registry.get(hf_config.model_type)

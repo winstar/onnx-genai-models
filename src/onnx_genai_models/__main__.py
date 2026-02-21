@@ -19,6 +19,8 @@ import transformers
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._exporter import (
     DTYPE_MAP,
+    _config_from_hf,
+    _default_task_for_model,
     apply_weights,
     build,
     build_from_module,
@@ -116,9 +118,11 @@ def _cmd_build(args: argparse.Namespace) -> None:
             hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=trust_remote_code)
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
-            config = ArchitectureConfig.from_transformers(hf_config)
+            config = _config_from_hf(hf_config)
             if dtype_override is not None:
                 config.dtype = dtype_override
+            if task is None:
+                task = _default_task_for_model(hf_config.model_type)
             module_class = registry.get(hf_config.model_type)
             model_module = module_class(config)
             pkg = build_package_from_module(model_module, config, task=task)
@@ -141,9 +145,11 @@ def _cmd_build(args: argparse.Namespace) -> None:
             hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=trust_remote_code)
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
-            config = ArchitectureConfig.from_transformers(hf_config)
+            config = _config_from_hf(hf_config)
             if dtype_override is not None:
                 config.dtype = dtype_override
+            if task is None:
+                task = _default_task_for_model(hf_config.model_type)
             module_class = registry.get(hf_config.model_type)
             model_module = module_class(config)
             onnx_model = build_from_module(model_module, config, task=task)
@@ -189,8 +195,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     build_parser.add_argument(
         "--task",
-        default="text-generation",
-        help="Model task (default: text-generation). Available: text-generation, vision-language.",
+        default=None,
+        help="Model task (auto-detected if not specified). Available: text-generation, vision-language, speech-to-text, multimodal.",
     )
     build_parser.add_argument(
         "--external-data",
