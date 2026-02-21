@@ -115,14 +115,15 @@ def _cmd_build(args: argparse.Namespace) -> None:
         if args.config:
             config_path = args.config
             hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=trust_remote_code)
+            model_type = hf_config.model_type
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
             config = _config_from_hf(hf_config)
             if dtype_override is not None:
                 config.dtype = dtype_override
             if task is None:
-                task = _default_task_for_model(hf_config.model_type)
-            module_class = registry.get(hf_config.model_type)
+                task = _default_task_for_model(model_type)
+            module_class = registry.get(model_type)
             model_module = module_class(config)
             pkg = build_package_from_module(model_module, config, task=task)
             if load_weights:
@@ -142,14 +143,15 @@ def _cmd_build(args: argparse.Namespace) -> None:
         if args.config:
             config_path = args.config
             hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=trust_remote_code)
+            model_type = hf_config.model_type
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
             config = _config_from_hf(hf_config)
             if dtype_override is not None:
                 config.dtype = dtype_override
             if task is None:
-                task = _default_task_for_model(hf_config.model_type)
-            module_class = registry.get(hf_config.model_type)
+                task = _default_task_for_model(model_type)
+            module_class = registry.get(model_type)
             model_module = module_class(config)
             onnx_model = build_from_module(model_module, config, task=task)
             onnx_model.graph.name = config_path

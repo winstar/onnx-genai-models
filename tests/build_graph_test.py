@@ -117,6 +117,8 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
         },
     ),
     ("qwen3", {"attn_qk_norm": True}),
+    ("qwen3_vl", {"attn_qk_norm": True}),
+    ("qwen3_vl_text", {"attn_qk_norm": True}),
     (
         "phimoe",
         {

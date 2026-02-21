@@ -21,18 +21,16 @@ class Qwen3CausalLMModel(CausalLMModel):
 
 
 class Qwen25VLCausalLMModel(CausalLMModel):
-    """Qwen2.5-VL text model with 3D multi-dimensional RoPE (MRoPE).
+    """Qwen2.5-VL text decoder for vision-language generation.
 
-    Features:
-    - 3D position_ids (temporal, height, width)
-    - Dynamic MRoPE cache generation at runtime
-    - FP32 forced computation for LayerNorm and RoPE
-    - Manual RoPE rotation before attention
-
-    MRoPE splits the head dimension into 3 sections corresponding to
-    temporal, height, and width, applying separate rotary embeddings
-    to each section.
+    Extracts the text backbone from the Qwen2.5-VL multimodal model.
+    Strips ``language_model.`` weight prefixes and drops ``visual.`` keys.
+    For text-only inference the standard 1D RoPE is equivalent to MRoPE
+    (all three dimensions are identical for text tokens).
     """
+
+    default_task: str = "vision-language"
+    category: str = "Multimodal"
 
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
@@ -45,3 +43,12 @@ class Qwen25VLCausalLMModel(CausalLMModel):
             elif "visual." in key:
                 state_dict.pop(key)
         return super().preprocess_weights(state_dict)
+
+
+class Qwen3VLCausalLMModel(Qwen25VLCausalLMModel):
+    """Qwen3-VL text decoder for vision-language generation.
+
+    Extends Qwen2.5-VL with Q/K normalization (RMSNorm on query and key
+    projections), configured via ``attn_qk_norm=True``.  Inherits MRoPE-
+    compatible weight preprocessing from :class:`Qwen25VLCausalLMModel`.
+    """

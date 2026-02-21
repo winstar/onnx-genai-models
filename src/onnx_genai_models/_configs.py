@@ -34,6 +34,9 @@ SUPPORTED_ARCHITECTURES = {
     "qwen2",
     "qwen3",
     "qwen2_5_vl",
+    "qwen2_5_vl_text",
+    "qwen3_vl",
+    "qwen3_vl_text",
     "smollm3",
 }
 
@@ -159,7 +162,8 @@ class ArchitectureConfig(BaseModelConfig):
 
     @classmethod
     def from_transformers(cls, config) -> ArchitectureConfig:
-        if config.model_type not in SUPPORTED_ARCHITECTURES:
+        model_type = config.model_type
+        if model_type not in SUPPORTED_ARCHITECTURES:
             raise ValueError(
                 f"Model type '{config.model_type}' not supported. "
                 f"Supported architectures: {SUPPORTED_ARCHITECTURES}"
@@ -192,11 +196,11 @@ class ArchitectureConfig(BaseModelConfig):
                 getattr(
                     config,
                     "attention_bias",
-                    config.model_type == "qwen2",
+                    model_type == "qwen2",
                 )
             ),
             attn_o_bias=(getattr(config, "attention_bias", False)),
-            attn_qk_norm=(config.model_type in ("gemma3_text", "qwen3")),
+            attn_qk_norm=(model_type in ("gemma3_text", "qwen3", "qwen3_vl", "qwen3_vl_text")),
             mlp_bias=(getattr(config, "use_mlp_bias", False)),
             rope_type=(
                 rope_scaling.get("rope_type", None)
@@ -286,7 +290,7 @@ class ArchitectureConfig(BaseModelConfig):
             options["audio_projection_hidden_size"] = config.hidden_size
 
         # Phi4MM-specific: SigLIP vision encoder params (hardcoded in HF model)
-        if config.model_type == "phi4mm":
+        if model_type == "phi4mm":
             options.update(
                 vision_hidden_size=1152,
                 vision_intermediate_size=4304,

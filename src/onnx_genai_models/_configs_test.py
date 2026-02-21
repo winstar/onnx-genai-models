@@ -87,6 +87,9 @@ class TestArchitectureConfig:
             "qwen2",
             "qwen3",
             "qwen2_5_vl",
+            "qwen2_5_vl_text",
+            "qwen3_vl",
+            "qwen3_vl_text",
             "smollm3",
         }
         assert expected == SUPPORTED_ARCHITECTURES

@@ -150,6 +150,9 @@ _BASE_CONFIG_MODELS = [
     "qwen",
     "qwen3",
     "qwen2_5_vl",
+    "qwen2_5_vl_text",
+    "qwen3_vl",
+    "qwen3_vl_text",
     "nemotron",
 ]
 

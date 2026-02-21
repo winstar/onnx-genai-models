@@ -160,6 +160,7 @@ def _create_default_registry() -> ModelRegistry:
         Phi4MMMultiModalModel,
         PhiCausalLMModel,
         Qwen3CausalLMModel,
+        Qwen3VLCausalLMModel,
         Qwen25VLCausalLMModel,
         QwenCausalLMModel,
         SmolLM3CausalLMModel,
@@ -192,6 +193,9 @@ def _create_default_registry() -> ModelRegistry:
         "qwen2": CausalLMModel,
         "qwen3": Qwen3CausalLMModel,
         "qwen2_5_vl": Qwen25VLCausalLMModel,
+        "qwen2_5_vl_text": Qwen25VLCausalLMModel,
+        "qwen3_vl": Qwen3VLCausalLMModel,
+        "qwen3_vl_text": Qwen3VLCausalLMModel,
         "smollm3": SmolLM3CausalLMModel,
         "whisper": WhisperForConditionalGeneration,
     }.items():
@@ -407,15 +411,16 @@ def build(
     import transformers
 
     hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=trust_remote_code)
+    model_type = hf_config.model_type
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
     config = _config_from_hf(hf_config)
 
     if task is None:
-        task = _default_task_for_model(hf_config.model_type)
+        task = _default_task_for_model(model_type)
 
     if module_class is None:
-        module_class = registry.get(hf_config.model_type)
+        module_class = registry.get(model_type)
 
     model_module = module_class(config)
     onnx_model = build_from_module(model_module, config, task, opset_version=opset_version)
@@ -503,15 +508,16 @@ def build_package(
     import transformers
 
     hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=trust_remote_code)
+    model_type = hf_config.model_type
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
     config = _config_from_hf(hf_config)
 
     if task is None:
-        task = _default_task_for_model(hf_config.model_type)
+        task = _default_task_for_model(model_type)
 
     if module_class is None:
-        module_class = registry.get(hf_config.model_type)
+        module_class = registry.get(model_type)
 
     model_module = module_class(config)
     pkg = build_package_from_module(model_module, config, task, opset_version=opset_version)
