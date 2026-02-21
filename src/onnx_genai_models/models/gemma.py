@@ -22,7 +22,7 @@ class GemmaRMSNorm(RMSNorm):
 
     def forward(self, op: builder.OpBuilder, hidden_states):
         weight_plus_one = op.Add(self.weight, 1.0)
-        return apply_rms_norm(op, hidden_states, weight_plus_one, self.eps_param)
+        return apply_rms_norm(op, hidden_states, weight_plus_one, self.variance_epsilon)
 
 
 class GemmaScaledWordEmbedding(Embedding):

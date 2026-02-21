@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import onnx_ir as ir
 from onnxscript import nn
 
 from onnx_genai_models._testing import count_op_type, create_test_builder, create_test_input
@@ -13,8 +12,8 @@ class TestRMSNorm:
     def test_rms_norm_creates_parameters(self):
         norm = RMSNorm(64, eps=1e-6)
         params = list(norm.parameters())
-        # Should have weight and eps_param
-        assert len(params) == 2
+        # Should have weight only (eps is now a float attribute, not a parameter)
+        assert len(params) == 1
 
     def test_rms_norm_weight_shape(self):
         norm = RMSNorm(128)
@@ -26,12 +25,8 @@ class TestRMSNorm:
         norm = RMSNorm(64, eps=1e-5)
         result = norm(op, x)
         assert result is not None
-        # Should have Mul (x*x), ReduceMean, Add (variance+eps),
-        # Sqrt, Reciprocal, Mul (x*rsqrt), Mul (weight*normed)
-        assert count_op_type(graph, "Mul") >= 2
-        assert count_op_type(graph, "ReduceMean") >= 1
-        assert count_op_type(graph, "Sqrt") >= 1
-        assert count_op_type(graph, "Reciprocal") >= 1
+        # Should use the ONNX RMSNormalization op
+        assert count_op_type(graph, "RMSNormalization") >= 1
 
     def test_rms_norm_different_eps(self):
         norm1 = RMSNorm(64, eps=1e-5)
@@ -43,16 +38,14 @@ class TestRMSNorm:
         x = create_test_input(builder, "x", [2, 3, 64])
         weight = nn.Parameter([64], name="test_weight")
         weight._realize(builder)
-        eps = nn.Parameter([], name="test_eps", data=ir.tensor(1e-6))
-        eps._realize(builder)
 
-        result = apply_rms_norm(op, x, weight, eps)
+        result = apply_rms_norm(op, x, weight, 1e-6)
         assert result is not None
-        assert graph.num_nodes() > 0
+        assert count_op_type(graph, "RMSNormalization") >= 1
 
     def test_multiple_rms_norms_in_same_graph(self):
         """Ensure two RMSNorm modules can coexist in the same graph."""
-        builder, op, _graph = create_test_builder()
+        builder, op, graph = create_test_builder()
         x = create_test_input(builder, "x", [2, 3, 64])
 
         norm1 = RMSNorm(64, eps=1e-6)
@@ -73,3 +66,4 @@ class TestRMSNorm:
 
         assert r1 is not None
         assert r2 is not None
+        assert count_op_type(graph, "RMSNormalization") == 2
