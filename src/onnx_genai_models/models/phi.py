@@ -340,8 +340,14 @@ class _Phi4MMImageAudioEmbedding(nn.Module):
         self.image_embed = _Phi4MMImageEmbedding(config)
         self.audio_embed = _Phi4MMAudioEmbedding(config)
 
-    def forward(self, op: builder.OpBuilder, pixel_values):
-        return self.image_embed(op, pixel_values)
+    def forward(self, op: builder.OpBuilder, pixel_values=None, audio_features=None):
+        image_embeddings = None
+        if pixel_values is not None:
+            image_embeddings = self.image_embed(op, pixel_values)
+        audio_embeddings = None
+        if audio_features is not None:
+            audio_embeddings = self.audio_embed(op, audio_features)
+        return image_embeddings, audio_embeddings
 
 
 class _Phi4MMMultiModalTextModel(nn.Module):
@@ -361,7 +367,8 @@ class _Phi4MMMultiModalTextModel(nn.Module):
         ])
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
-        self._input_mixer = InputMixer(image_token_id=config.image_token_id or 200010)
+        self._image_mixer = InputMixer(image_token_id=config.image_token_id or 200010)
+        self._audio_mixer = InputMixer(image_token_id=config.audio_token_id or 200011)
 
     def forward(
         self,
@@ -371,13 +378,23 @@ class _Phi4MMMultiModalTextModel(nn.Module):
         position_ids,
         past_key_values=None,
         pixel_values=None,
+        audio_features=None,
     ):
-        if pixel_values is not None:
+        has_multimodal = pixel_values is not None or audio_features is not None
+        if has_multimodal:
             text_embeddings = self.embed_tokens(op, input_ids)
-            vision_embeddings = self.embed_tokens_extend(op, pixel_values)
-            hidden_states = self._input_mixer(
-                op, text_embeddings, vision_embeddings, input_ids
+            image_embeddings, audio_embeddings = self.embed_tokens_extend(
+                op, pixel_values=pixel_values, audio_features=audio_features
             )
+            hidden_states = text_embeddings
+            if image_embeddings is not None:
+                hidden_states = self._image_mixer(
+                    op, hidden_states, image_embeddings, input_ids
+                )
+            if audio_embeddings is not None:
+                hidden_states = self._audio_mixer(
+                    op, hidden_states, audio_embeddings, input_ids
+                )
         else:
             hidden_states = self.embed_tokens(op, input_ids)
 
@@ -406,9 +423,9 @@ class Phi4MMMultiModalModel(nn.Module):
     """Phi4-MM multimodal model with vision, audio, and LoRA text decoder.
 
     Combines SigLIP vision encoder, Conformer audio encoder, and a text decoder
-    with LoRA adapters. For ``vision-language`` task, processes pixel_values
-    through vision encoder and mixes into text embeddings. For
-    ``text-generation`` task, uses text decoder only.
+    with LoRA adapters. For ``multimodal`` task, processes pixel_values and
+    audio_features through their respective encoders and mixes into text
+    embeddings. For ``text-generation`` task, uses text decoder only.
     """
 
     def __init__(self, config: ArchitectureConfig):
@@ -425,6 +442,7 @@ class Phi4MMMultiModalModel(nn.Module):
         attention_mask,
         position_ids,
         pixel_values=None,
+        audio_features=None,
         past_key_values=None,
     ):
         hidden_states, present_key_values = self.model(
@@ -434,6 +452,7 @@ class Phi4MMMultiModalModel(nn.Module):
             position_ids=position_ids,
             past_key_values=past_key_values,
             pixel_values=pixel_values,
+            audio_features=audio_features,
         )
         logits = self.lm_head(op, hidden_states)
         return logits, present_key_values

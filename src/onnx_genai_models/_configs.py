@@ -139,6 +139,7 @@ class ArchitectureConfig:
     audio_conv_channels: int | None = None
     audio_t5_bias_max_distance: int | None = None
     audio_projection_hidden_size: int | None = None
+    audio_token_id: int | None = None
 
     # LoRA config (for multimodal models like Phi4-MM)
     vision_lora: dict | None = None
@@ -290,6 +291,11 @@ class ArchitectureConfig:
                 vision_norm_eps=1e-6,
                 image_token_id=getattr(config, "special_image_token_id", 200010),
             )
+            # Audio token ID from audio_config
+            audio_config = getattr(config, "audio_config", None)
+            if audio_config is not None:
+                ac = audio_config if isinstance(audio_config, dict) else vars(audio_config)
+                options["audio_token_id"] = ac.get("audio_token_id")
 
         # Model dtype from torch_dtype
         torch_dtype = getattr(config, "torch_dtype", None)

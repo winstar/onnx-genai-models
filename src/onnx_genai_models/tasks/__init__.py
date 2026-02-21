@@ -18,10 +18,11 @@ Example::
 
 from __future__ import annotations
 
-__all__ = ["CausalLMTask", "ModelTask", "TASK_REGISTRY", "VisionLanguageTask", "get_task"]
+__all__ = ["CausalLMTask", "ModelTask", "MultiModalTask", "TASK_REGISTRY", "VisionLanguageTask", "get_task"]
 
 from onnx_genai_models.tasks._base import ModelTask
 from onnx_genai_models.tasks._causal_lm import CausalLMTask
+from onnx_genai_models.tasks._multimodal import MultiModalTask
 from onnx_genai_models.tasks._vision_language import VisionLanguageTask
 
 # ---------------------------------------------------------------------------
@@ -31,6 +32,7 @@ from onnx_genai_models.tasks._vision_language import VisionLanguageTask
 TASK_REGISTRY: dict[str, type[ModelTask]] = {
     "text-generation": CausalLMTask,
     "vision-language": VisionLanguageTask,
+    "multimodal": MultiModalTask,
 }
 
 

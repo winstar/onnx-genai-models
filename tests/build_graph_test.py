@@ -21,7 +21,7 @@ import pytest
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._exporter import DTYPE_MAP, build_from_module, registry
-from onnx_genai_models.tasks import CausalLMTask, VisionLanguageTask
+from onnx_genai_models.tasks import CausalLMTask, MultiModalTask, VisionLanguageTask
 
 # Minimal configs for each architecture. These are hand-crafted small configs
 # that exercise each model class without needing to download from HuggingFace.
@@ -323,3 +323,55 @@ class TestBuildGraphDtype:
             assert init.dtype == expected_dtype, (
                 f"Initializer '{name}' dtype is {init.dtype}, expected {expected_dtype}"
             )
+
+
+class TestBuildGraphMultiModal:
+    """Verify Phi4MM builds with MultiModalTask (vision + audio)."""
+
+    def test_phi4mm_multimodal_graph(self):
+        """Build Phi4MM with MultiModalTask and verify audio + vision inputs."""
+        config = _base_config(
+            partial_rotary_factor=0.5,
+            rope_type="longrope",
+            rope_scaling={
+                "short_factor": _LONGROPE_FACTORS,
+                "long_factor": _LONGROPE_FACTORS,
+            },
+            original_max_position_embeddings=128,
+            vision_lora={"r": 4, "lora_alpha": 8},
+            speech_lora={"r": 8, "lora_alpha": 16},
+            vision_hidden_size=32,
+            vision_intermediate_size=64,
+            vision_num_hidden_layers=1,
+            vision_num_attention_heads=2,
+            vision_image_size=28,
+            vision_patch_size=14,
+            vision_norm_eps=1e-6,
+            audio_attention_dim=32,
+            audio_attention_heads=2,
+            audio_num_blocks=1,
+            audio_linear_units=64,
+            audio_kernel_size=3,
+            audio_input_size=16,
+            audio_conv_channels=32,
+            audio_t5_bias_max_distance=10,
+            image_token_id=200010,
+            audio_token_id=200011,
+        )
+        model_cls = registry.get("phi4mm")
+        module = model_cls(config)
+        task = MultiModalTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "pixel_values" in input_names, "MultiModalTask should add pixel_values input"
+        assert "audio_features" in input_names, "MultiModalTask should add audio_features input"
+        assert "input_ids" in input_names
+        assert "logits" in {out.name for out in model.graph.outputs}
+
+        # Both vision and audio encoder initializers should be present
+        init_names = list(model.graph.initializers)
+        has_img_processor = any("img_processor" in n for n in init_names)
+        has_audio_encoder = any("audio_embed" in n for n in init_names)
+        assert has_img_processor, "Should have SigLIP vision encoder initializers"
+        assert has_audio_encoder, "Should have audio encoder initializers"
