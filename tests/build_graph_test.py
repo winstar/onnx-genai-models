@@ -297,3 +297,33 @@ class TestBuildGraphVisionLanguage:
         has_img_projection = any("img_projection" in n for n in init_names)
         assert has_img_processor, "Should have SigLIP vision encoder initializers"
         assert has_img_projection, "Should have image projection initializers"
+
+
+class TestBuildGraphDtype:
+    """Verify dtype casting for model initializers."""
+
+    @pytest.mark.parametrize("dtype_str,expected", [
+        ("f16", "FLOAT16"),
+        ("bf16", "BFLOAT16"),
+    ])
+    def test_dtype_casts_float_initializers(self, dtype_str, expected):
+        """Build with dtype and verify all FLOAT initializers are cast."""
+        import onnx_ir as ir
+
+        from onnx_genai_models._exporter import build_from_module
+
+        config = _base_config()
+        model_cls = registry.get("llama")
+        module = model_cls(config)
+        model = build_from_module(module, config, dtype=dtype_str)
+
+        expected_dtype = ir.DataType[expected]
+        for name, init in model.graph.initializers.items():
+            assert init.dtype != ir.DataType.FLOAT, (
+                f"Initializer '{name}' should be {expected} not FLOAT"
+            )
+            if "embed_tokens" in name or "lm_head" in name:
+                # These are the main weight params, should be cast
+                assert init.dtype == expected_dtype, (
+                    f"Initializer '{name}' dtype is {init.dtype}, expected {expected_dtype}"
+                )

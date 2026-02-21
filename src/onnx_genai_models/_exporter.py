@@ -31,6 +31,7 @@ Example::
 from __future__ import annotations
 
 __all__ = [
+    "DTYPE_MAP",
     "ModelRegistry",
     "apply_weights",
     "build",
@@ -248,12 +249,37 @@ def _optimize(model: ir.Model) -> None:
     pass_(model)
 
 
+# Mapping of short dtype names to ONNX IR dtypes
+DTYPE_MAP: dict[str, ir.DataType] = {
+    "f32": ir.DataType.FLOAT,
+    "float32": ir.DataType.FLOAT,
+    "f16": ir.DataType.FLOAT16,
+    "float16": ir.DataType.FLOAT16,
+    "bf16": ir.DataType.BFLOAT16,
+    "bfloat16": ir.DataType.BFLOAT16,
+}
+
+
+def _cast_model_dtype(model: ir.Model, dtype: ir.DataType) -> None:
+    """Cast all FLOAT initializers in a model to the target dtype in-place.
+
+    Only recasts initializers that are currently FLOAT (float32). Integer
+    initializers and non-float types are left unchanged.
+    """
+    if dtype == ir.DataType.FLOAT:
+        return
+    for initializer in model.graph.initializers.values():
+        if initializer.dtype == ir.DataType.FLOAT:
+            initializer.type = ir.TensorType(dtype)
+
+
 def build_from_module(
     module: nn.Module,
     config: ArchitectureConfig,
     task: str | ModelTask = "text-generation",
     *,
     opset_version: int = 23,
+    dtype: str | ir.DataType | None = None,
 ) -> ir.Model:
     """Build an ONNX model from a module instance and config.
 
@@ -267,6 +293,10 @@ def build_from_module(
         task: The model task. Either a task name string
             (e.g. ``"text-generation"``) or a :class:`ModelTask` instance.
         opset_version: ONNX opset version.
+        dtype: Target dtype for model weights. Accepts short names
+            (``"f32"``, ``"f16"``, ``"bf16"``), long names
+            (``"float32"``, ``"float16"``, ``"bfloat16"``), or
+            :class:`ir.DataType` values. ``None`` keeps float32.
 
     Returns:
         The built ONNX IR model.
@@ -292,6 +322,9 @@ def build_from_module(
     resolved_task = get_task(task)
     model = resolved_task.build_graph(module, config, opset_version)
     _optimize(model)
+    if dtype is not None:
+        resolved_dtype = DTYPE_MAP[dtype] if isinstance(dtype, str) else dtype
+        _cast_model_dtype(model, resolved_dtype)
     return model
 
 
@@ -303,6 +336,7 @@ def build(
     opset_version: int = 23,
     load_weights: bool = True,
     trust_remote_code: bool = False,
+    dtype: str | ir.DataType | None = None,
 ) -> ir.Model:
     """Build an ONNX model from a HuggingFace model ID.
 
@@ -323,6 +357,9 @@ def build(
         load_weights: Whether to download and apply weights from HuggingFace.
         trust_remote_code: Whether to trust remote code when loading the
             HuggingFace config.
+        dtype: Target dtype for model weights. Accepts short names
+            (``"f32"``, ``"f16"``, ``"bf16"``) or :class:`ir.DataType`
+            values. ``None`` keeps float32.
 
     Returns:
         The built ONNX IR model.
@@ -339,6 +376,9 @@ def build(
 
         # Skeleton only (no weights)
         model = build("meta-llama/Llama-3-8B", load_weights=False)
+
+        # Build in float16
+        model = build("meta-llama/Llama-3-8B", dtype="f16")
     """
     import transformers
 
@@ -351,7 +391,7 @@ def build(
         module_class = registry.get(hf_config.model_type)
 
     model_module = module_class(config)
-    onnx_model = build_from_module(model_module, config, task, opset_version=opset_version)
+    onnx_model = build_from_module(model_module, config, task, opset_version=opset_version, dtype=dtype)
     onnx_model.graph.name = model_id
 
     if load_weights:
@@ -366,6 +406,7 @@ def build_package_from_module(
     task: str | ModelTask = "text-generation",
     *,
     opset_version: int = 23,
+    dtype: str | ir.DataType | None = None,
 ) -> ModelPackage:
     """Build a :class:`ModelPackage` from a module instance and config.
 
@@ -377,6 +418,7 @@ def build_package_from_module(
         config: Architecture configuration.
         task: The model task (string name or :class:`ModelTask` instance).
         opset_version: ONNX opset version.
+        dtype: Target dtype for model weights (see :func:`build_from_module`).
 
     Returns:
         A :class:`ModelPackage` containing the built model(s).
@@ -385,6 +427,9 @@ def build_package_from_module(
     package = resolved_task.build_package(module, config, opset_version)
     for model in package.values():
         _optimize(model)
+        if dtype is not None:
+            resolved_dtype = DTYPE_MAP[dtype] if isinstance(dtype, str) else dtype
+            _cast_model_dtype(model, resolved_dtype)
     return package
 
 
@@ -396,6 +441,7 @@ def build_package(
     opset_version: int = 23,
     load_weights: bool = True,
     trust_remote_code: bool = False,
+    dtype: str | ir.DataType | None = None,
 ) -> ModelPackage:
     """Build a :class:`ModelPackage` from a HuggingFace model ID.
 
@@ -410,6 +456,7 @@ def build_package(
         load_weights: Whether to download and apply weights.
         trust_remote_code: Whether to trust remote code when loading the
             HuggingFace config.
+        dtype: Target dtype for model weights (see :func:`build`).
 
     Returns:
         A :class:`ModelPackage` containing the built model(s).
@@ -437,7 +484,7 @@ def build_package(
         module_class = registry.get(hf_config.model_type)
 
     model_module = module_class(config)
-    pkg = build_package_from_module(model_module, config, task, opset_version=opset_version)
+    pkg = build_package_from_module(model_module, config, task, opset_version=opset_version, dtype=dtype)
 
     # Set graph names
     for name, model in pkg.items():
