@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import math
 
-import onnx_ir as ir
 import numpy as np
+import onnx_ir as ir
 import torch
 from onnxscript import nn
 from onnxscript._internal import builder
@@ -51,7 +51,7 @@ def _sinusoidal_positional_embedding(max_positions: int, d_model: int) -> np.nda
 class WhisperEncoderModel(nn.Module):
     """Whisper encoder: mel features → encoder hidden states.
 
-    Architecture: Conv1d×2 → sinusoidal positional embeddings → encoder layers → LayerNorm.
+    Architecture: Conv1d x 2 → sinusoidal positional embeddings → encoder layers → LayerNorm.
 
     Input:  ``[batch, num_mel_bins, audio_seq_len]``
     Output: ``[batch, audio_seq_len // 2, d_model]``

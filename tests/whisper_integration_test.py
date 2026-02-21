@@ -18,10 +18,9 @@ import pathlib
 import librosa
 import numpy as np
 import pytest
-import torch
 import transformers
 
-from onnx_genai_models import apply_weights, build_package_from_module
+from onnx_genai_models import build_package_from_module
 from onnx_genai_models._configs import WhisperConfig
 from onnx_genai_models._exporter import _download_weights
 from onnx_genai_models._testing.comparison import assert_logits_close

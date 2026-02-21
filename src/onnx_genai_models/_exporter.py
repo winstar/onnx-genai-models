@@ -67,10 +67,10 @@ def _config_from_hf(hf_config) -> BaseModelConfig:
 
 def _default_task_for_model(model_type: str) -> str:
     """Return the default task name for a HuggingFace model type."""
-    _MODEL_TYPE_TO_TASK = {
+    _model_type_to_task = {
         "whisper": "speech-to-text",
     }
-    return _MODEL_TYPE_TO_TASK.get(model_type, "text-generation")
+    return _model_type_to_task.get(model_type, "text-generation")
 
 
 # ---------------------------------------------------------------------------

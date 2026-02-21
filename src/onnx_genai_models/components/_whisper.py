@@ -15,7 +15,7 @@ from __future__ import annotations
 from onnxscript import nn
 from onnxscript._internal import builder
 
-from onnx_genai_models.components._common import Embedding, LayerNorm, Linear
+from onnx_genai_models.components._common import LayerNorm, Linear
 
 
 class Conv1d(nn.Module):

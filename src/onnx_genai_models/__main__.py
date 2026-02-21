@@ -16,7 +16,6 @@ import torch
 import tqdm
 import transformers
 
-from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._exporter import (
     DTYPE_MAP,
     _config_from_hf,
