@@ -19,7 +19,7 @@ from __future__ import annotations
 import pytest
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models._exporter import build_from_module, registry
+from onnx_genai_models._exporter import registry
 from onnx_genai_models.tasks import CausalLMTask
 
 # Minimal configs for each architecture. These are hand-crafted small configs
