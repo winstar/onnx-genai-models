@@ -7,6 +7,9 @@ Verifies that the ONNX model generates the exact same token sequence as
 the HuggingFace model when using greedy decoding. Run with::
 
     pytest tests/generation_test.py -m integration
+
+Note: This test is superseded by integration_test.py which covers all
+model architectures. It is kept for backward compatibility.
 """
 
 from __future__ import annotations
@@ -21,10 +24,7 @@ from onnx_genai_models._testing.ort_inference import OnnxModelSession
 from onnx_genai_models._testing.torch_reference import load_torch_model
 
 _MODELS = [
-    pytest.param(
-        "Qwen/Qwen2.5-0.5B",
-        id="qwen2.5-0.5b",
-    ),
+    pytest.param("Qwen/Qwen2.5-0.5B", id="qwen2.5-0.5b"),
 ]
 
 
@@ -44,7 +44,6 @@ class TestGreedyGeneration:
         input_ids = tokens["input_ids"].astype(np.int64)
         max_new = 15
 
-        # ONNX generation
         session = OnnxModelSession(onnx_model)
         generator = OnnxGenerator(session, config)
         onnx_ids = generator.generate(
@@ -54,7 +53,6 @@ class TestGreedyGeneration:
         )
         session.close()
 
-        # PyTorch generation
         torch_ids = torch_generate_greedy(
             torch_model,
             input_ids,
@@ -75,7 +73,6 @@ class TestGreedyGeneration:
         input_ids = tokens["input_ids"].astype(np.int64)
         max_new = 10
 
-        # ONNX generation
         session = OnnxModelSession(onnx_model)
         generator = OnnxGenerator(session, config)
         onnx_ids = generator.generate(
@@ -85,7 +82,6 @@ class TestGreedyGeneration:
         )
         session.close()
 
-        # PyTorch generation
         torch_ids = torch_generate_greedy(
             torch_model,
             input_ids,
@@ -95,7 +91,6 @@ class TestGreedyGeneration:
 
         onnx_text = tokenizer.decode(onnx_ids[0], skip_special_tokens=True)
         torch_text = tokenizer.decode(torch_ids[0], skip_special_tokens=True)
-        print(onnx_text)
         assert onnx_text == torch_text, (
             f"Generated text differs:\n  ONNX:  {onnx_text!r}\n  Torch: {torch_text!r}"
         )

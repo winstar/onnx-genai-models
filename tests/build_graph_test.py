@@ -1,0 +1,210 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Unit tests: build ONNX graphs for all supported architectures (no weights).
+
+These tests verify that each model architecture can construct a valid ONNX
+graph without downloading any weights. They are fast and require no network
+access. Run with::
+
+    pytest tests/build_graph_test.py -v
+
+To run a single model::
+
+    pytest tests/build_graph_test.py -k "qwen2"
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from onnx_genai_models._configs import ArchitectureConfig
+from onnx_genai_models._exporter import build_from_module, registry
+from onnx_genai_models.tasks import CausalLMTask
+
+# Minimal configs for each architecture. These are hand-crafted small configs
+# that exercise each model class without needing to download from HuggingFace.
+_TINY_HIDDEN = 64
+_TINY_INTERMEDIATE = 128
+_TINY_HEADS = 4
+_TINY_KV_HEADS = 2
+_TINY_HEAD_DIM = _TINY_HIDDEN // _TINY_HEADS
+_TINY_LAYERS = 2
+_TINY_VOCAB = 256
+
+
+def _base_config(**overrides) -> ArchitectureConfig:
+    defaults = dict(
+        hidden_size=_TINY_HIDDEN,
+        intermediate_size=_TINY_INTERMEDIATE,
+        num_attention_heads=_TINY_HEADS,
+        num_key_value_heads=_TINY_KV_HEADS,
+        head_dim=_TINY_HEAD_DIM,
+        num_hidden_layers=_TINY_LAYERS,
+        vocab_size=_TINY_VOCAB,
+        max_position_embeddings=128,
+        hidden_act="silu",
+        rms_norm_eps=1e-6,
+        rope_type="default",
+        rope_theta=10_000.0,
+        pad_token_id=0,
+    )
+    defaults.update(overrides)
+    return ArchitectureConfig(**defaults)
+
+
+_LONGROPE_FACTORS = [1.0] * (int(_TINY_HEAD_DIM * 0.5) // 2)  # 4 factors for dim=8
+
+# Each entry: (model_type, config_overrides)
+_MODEL_CONFIGS: list[tuple[str, dict]] = [
+    ("llama", {}),
+    ("mistral", {}),
+    ("qwen2", {}),
+    ("gemma", {"attn_qkv_bias": True, "attn_o_bias": True}),
+    ("gemma2", {"attn_qkv_bias": True, "attn_o_bias": True}),
+    ("gemma3_text", {
+        "attn_qk_norm": True,
+        "rope_local_base_freq": 10_000.0,
+        "layer_types": ["full_attention", "sliding_attention"],
+    }),
+    ("granite", {}),
+    ("olmo", {}),
+    ("internlm2", {"attn_qkv_bias": True}),
+    ("nemotron", {}),
+    (
+        "phi3",
+        {
+            "partial_rotary_factor": 0.5,
+            "rope_type": "longrope",
+            "rope_scaling": {
+                "short_factor": _LONGROPE_FACTORS,
+                "long_factor": _LONGROPE_FACTORS,
+            },
+            "original_max_position_embeddings": 128,
+        },
+    ),
+    (
+        "phi4mm",
+        {
+            "partial_rotary_factor": 0.5,
+            "rope_type": "longrope",
+            "rope_scaling": {
+                "short_factor": _LONGROPE_FACTORS,
+                "long_factor": _LONGROPE_FACTORS,
+            },
+            "original_max_position_embeddings": 128,
+            "vision_lora": {"r": 4, "lora_alpha": 8},
+            "speech_lora": {"r": 8, "lora_alpha": 16},
+        },
+    ),
+    ("qwen3", {"attn_qk_norm": True}),
+    (
+        "phimoe",
+        {
+            "num_local_experts": 4,
+            "num_experts_per_tok": 2,
+            "partial_rotary_factor": 0.5,
+            "rope_type": "longrope",
+            "rope_scaling": {
+                "short_factor": _LONGROPE_FACTORS,
+                "long_factor": _LONGROPE_FACTORS,
+            },
+            "original_max_position_embeddings": 128,
+        },
+    ),
+    ("smollm3", {}),
+]
+
+_MODEL_PARAMS = [
+    pytest.param(model_type, overrides, id=model_type)
+    for model_type, overrides in _MODEL_CONFIGS
+]
+
+
+@pytest.mark.parametrize("model_type,config_overrides", _MODEL_PARAMS)
+class TestBuildGraph:
+    """Verify that each model type builds a valid ONNX graph."""
+
+    def test_graph_builds_without_weights(self, model_type: str, config_overrides: dict):
+        """Build a model graph from a tiny config and verify basic structure."""
+        config = _base_config(**config_overrides)
+        model_cls = registry.get(model_type)
+        module = model_cls(config)
+        task = CausalLMTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        # Basic structure checks
+        assert model.graph is not None
+        assert len(model.graph.inputs) > 0, "Model should have inputs"
+        assert len(model.graph.outputs) > 0, "Model should have outputs"
+
+        # Check expected inputs exist
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "input_ids" in input_names
+        assert "attention_mask" in input_names
+        assert "position_ids" in input_names
+
+        # Check outputs include logits and KV cache
+        output_names = {out.name for out in model.graph.outputs}
+        assert "logits" in output_names
+
+        # Check KV cache outputs
+        num_layers = config.num_hidden_layers
+        for i in range(num_layers):
+            assert f"present.{i}.key" in output_names, f"Missing present.{i}.key"
+            assert f"present.{i}.value" in output_names, f"Missing present.{i}.value"
+
+    def test_graph_has_initializers(self, model_type: str, config_overrides: dict):
+        """Verify the graph has initializers (parameters) even without weight values."""
+        config = _base_config(**config_overrides)
+        model_cls = registry.get(model_type)
+        module = model_cls(config)
+        task = CausalLMTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        init_names = list(model.graph.initializers)
+        assert len(init_names) > 0, "Model should have initializers"
+
+        # Check for expected parameter patterns
+        has_embed = any("embed_tokens" in n for n in init_names)
+        has_attn = any("self_attn" in n for n in init_names)
+        has_mlp = any("mlp" in n or "expert" in n for n in init_names)
+        assert has_embed, "Should have embedding parameters"
+        assert has_attn, "Should have attention parameters"
+        assert has_mlp, "Should have MLP parameters"
+
+
+class TestBuildGraphLoRA:
+    """Verify LoRA-specific structure in Phi4MM graph."""
+
+    def test_lora_initializers_present(self):
+        config = _base_config(
+            partial_rotary_factor=0.5,
+            rope_type="longrope",
+            rope_scaling={
+                "short_factor": _LONGROPE_FACTORS,
+                "long_factor": _LONGROPE_FACTORS,
+            },
+            original_max_position_embeddings=128,
+            vision_lora={"r": 4, "lora_alpha": 8},
+            speech_lora={"r": 8, "lora_alpha": 16},
+        )
+        model_cls = registry.get("phi4mm")
+        module = model_cls(config)
+        task = CausalLMTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        init_names = list(model.graph.initializers)
+        lora_names = [n for n in init_names if "lora" in n]
+        assert len(lora_names) > 0, "Phi4MM should have LoRA initializers"
+
+        # Each layer should have LoRA for q/k/v/o_proj and gate/up/down_proj
+        # Each proj has lora_A and lora_B for both vision and speech adapters
+        vision_a = [n for n in lora_names if "lora_A.vision" in n]
+        vision_b = [n for n in lora_names if "lora_B.vision" in n]
+        speech_a = [n for n in lora_names if "lora_A.speech" in n]
+        speech_b = [n for n in lora_names if "lora_B.speech" in n]
+        assert len(vision_a) > 0, "Should have vision lora_A"
+        assert len(vision_b) > 0, "Should have vision lora_B"
+        assert len(speech_a) > 0, "Should have speech lora_A"
+        assert len(speech_b) > 0, "Should have speech lora_B"

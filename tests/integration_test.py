@@ -3,10 +3,20 @@
 
 """Integration tests: numerical accuracy of ONNX models vs HuggingFace PyTorch.
 
-These tests download real model weights and compare single-forward-pass logits.
-They require network access and significant memory. Run with::
+These tests download real model weights and compare single-forward-pass logits
+and greedy generation. They require network access and significant memory.
 
-    pytest tests/integration_test.py -m integration
+Run all integration tests::
+
+    pytest tests/integration_test.py -m integration -v
+
+Run a single model::
+
+    pytest tests/integration_test.py -m integration -k "qwen2.5-0.5b"
+
+Run only prefill tests::
+
+    pytest tests/integration_test.py -m integration -k "prefill"
 """
 
 from __future__ import annotations
@@ -14,36 +24,111 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from onnx_genai_models._testing.comparison import assert_logits_close
+from onnx_genai_models._testing.comparison import (
+    assert_generation_match,
+    assert_logits_close,
+)
+from onnx_genai_models._testing.generation import OnnxGenerator, torch_generate_greedy
 from onnx_genai_models._testing.ort_inference import OnnxModelSession
 from onnx_genai_models._testing.torch_reference import load_torch_model, torch_forward
 
-# Small models suitable for CI / local testing
-_MODELS = [
-    pytest.param(
-        "Qwen/Qwen2.5-0.5B",
-        id="qwen2.5-0.5b",
-    ),
+# ---------------------------------------------------------------------------
+# Model catalogue: small models for each supported architecture
+#
+# Each entry is a pytest.param with:
+#   - model_id: HuggingFace model identifier
+#   - trust_remote_code: whether to pass trust_remote_code=True
+#   - id: short test ID for pytest -k selection
+#
+# Guidelines for choosing models:
+#   - Prefer models ≤ 1B parameters for CI speed
+#   - Models must be publicly accessible (no gated/private repos)
+#   - One representative model per distinct model class
+# ---------------------------------------------------------------------------
+
+_TEXT_MODELS = [
+    # CausalLMModel (base: llama/mistral/qwen2 architecture)
+    pytest.param("Qwen/Qwen2.5-0.5B", False, id="qwen2.5-0.5b"),
+    pytest.param("HuggingFaceTB/SmolLM-135M", False, id="smollm-135m"),
+    # Gemma
+    pytest.param("google/gemma-3-1b-pt", False, id="gemma3-1b"),
+    # Granite
+    pytest.param("ibm-granite/granite-3.3-2b-instruct", False, id="granite-3.3-2b"),
+    # Phi3 (LongRoPE)
+    pytest.param("microsoft/Phi-3.5-mini-instruct", True, id="phi3.5-mini"),
+    # Qwen3
+    pytest.param("Qwen/Qwen3-0.6B", False, id="qwen3-0.6b"),
+    # OLMo
+    pytest.param("allenai/OLMo-1B-hf", False, id="olmo-1b"),
+    # MoE
+    pytest.param("microsoft/Phi-tiny-MoE-instruct", True, id="phi-tiny-moe"),
 ]
 
 
+def _get_config(model_id: str, trust_remote_code: bool = False):
+    """Load ArchitectureConfig for a model from HuggingFace."""
+    import transformers
+
+    from onnx_genai_models._configs import ArchitectureConfig
+
+    hf_config = transformers.AutoConfig.from_pretrained(
+        model_id, trust_remote_code=trust_remote_code
+    )
+    if hasattr(hf_config, "text_config"):
+        hf_config = hf_config.text_config
+    return ArchitectureConfig.from_transformers(hf_config)
+
+
+def _make_prefill_feeds(config, input_ids, attention_mask, position_ids):
+    """Create ONNX session feeds for a prefill step."""
+    feeds = {
+        "input_ids": input_ids,
+        "attention_mask": attention_mask,
+        "position_ids": position_ids,
+    }
+    for i in range(config.num_hidden_layers):
+        feeds[f"past_key_values.{i}.key"] = np.zeros(
+            (1, config.num_key_value_heads, 0, config.head_dim),
+            dtype=np.float32,
+        )
+        feeds[f"past_key_values.{i}.value"] = np.zeros(
+            (1, config.num_key_value_heads, 0, config.head_dim),
+            dtype=np.float32,
+        )
+    return feeds
+
+
+def _make_decode_feeds(config, decode_input_ids, decode_attention_mask, decode_position_ids, onnx_prefill_out):
+    """Create ONNX session feeds for a decode step using prior KV cache."""
+    feeds = {
+        "input_ids": decode_input_ids,
+        "attention_mask": decode_attention_mask,
+        "position_ids": decode_position_ids,
+    }
+    for i in range(config.num_hidden_layers):
+        feeds[f"past_key_values.{i}.key"] = onnx_prefill_out[f"present.{i}.key"]
+        feeds[f"past_key_values.{i}.value"] = onnx_prefill_out[f"present.{i}.value"]
+    return feeds
+
+
+# ---------------------------------------------------------------------------
+# Forward pass tests (prefill + decode)
+# ---------------------------------------------------------------------------
+
+
 @pytest.mark.integration
-@pytest.mark.parametrize("model_id", _MODELS)
+@pytest.mark.parametrize("model_id,trust_remote_code", _TEXT_MODELS)
 class TestForwardNumerical:
     """Compare single forward pass logits between ONNX and PyTorch."""
 
-    def test_prefill_logits_match(self, model_id: str):
+    def test_prefill_logits_match(self, model_id: str, trust_remote_code: bool):
         """First forward pass (prefill) with a short prompt."""
         from onnx_genai_models import build
 
-        # Build ONNX model with weights
         onnx_model = build(model_id, load_weights=True)
-
-        # Load reference PyTorch model
         torch_model, tokenizer = load_torch_model(model_id)
-        config_from_build = _get_config(model_id)
+        config = _get_config(model_id, trust_remote_code)
 
-        # Tokenize a test prompt
         prompt = "The capital of France is"
         tokens = tokenizer(prompt, return_tensors="np")
         input_ids = tokens["input_ids"].astype(np.int64)
@@ -51,39 +136,22 @@ class TestForwardNumerical:
         seq_len = input_ids.shape[1]
         position_ids = np.arange(seq_len, dtype=np.int64)[np.newaxis, :]
 
-        # Run PyTorch forward
         torch_logits, _ = torch_forward(torch_model, input_ids, attention_mask, position_ids)
 
-        # Run ONNX forward
         session = OnnxModelSession(onnx_model)
-        feeds = {
-            "input_ids": input_ids,
-            "attention_mask": attention_mask,
-            "position_ids": position_ids,
-        }
-        # Add empty past KV cache
-        for i in range(config_from_build.num_hidden_layers):
-            feeds[f"past_key_values.{i}.key"] = np.zeros(
-                (1, config_from_build.num_key_value_heads, 0, config_from_build.head_dim),
-                dtype=np.float32,
-            )
-            feeds[f"past_key_values.{i}.value"] = np.zeros(
-                (1, config_from_build.num_key_value_heads, 0, config_from_build.head_dim),
-                dtype=np.float32,
-            )
+        feeds = _make_prefill_feeds(config, input_ids, attention_mask, position_ids)
         onnx_outputs = session.run(feeds)
-        onnx_logits = onnx_outputs["logits"]
         session.close()
 
-        assert_logits_close(onnx_logits, torch_logits, rtol=1e-3, atol=1e-3)
+        assert_logits_close(onnx_outputs["logits"], torch_logits, rtol=1e-3, atol=1e-3)
 
-    def test_decode_step_logits_match(self, model_id: str):
+    def test_decode_step_logits_match(self, model_id: str, trust_remote_code: bool):
         """Second forward pass (single-token decode with KV cache)."""
         from onnx_genai_models import build
 
         onnx_model = build(model_id, load_weights=True)
         torch_model, tokenizer = load_torch_model(model_id)
-        config_from_build = _get_config(model_id)
+        config = _get_config(model_id, trust_remote_code)
 
         prompt = "Hello world"
         tokens = tokenizer(prompt, return_tensors="np")
@@ -92,29 +160,16 @@ class TestForwardNumerical:
         seq_len = input_ids.shape[1]
         position_ids = np.arange(seq_len, dtype=np.int64)[np.newaxis, :]
 
-        # Prefill on both models
+        # Prefill
         torch_logits_1, torch_kv = torch_forward(
             torch_model, input_ids, attention_mask, position_ids
         )
 
         session = OnnxModelSession(onnx_model)
-        feeds: dict[str, np.ndarray] = {
-            "input_ids": input_ids,
-            "attention_mask": attention_mask,
-            "position_ids": position_ids,
-        }
-        for i in range(config_from_build.num_hidden_layers):
-            feeds[f"past_key_values.{i}.key"] = np.zeros(
-                (1, config_from_build.num_key_value_heads, 0, config_from_build.head_dim),
-                dtype=np.float32,
-            )
-            feeds[f"past_key_values.{i}.value"] = np.zeros(
-                (1, config_from_build.num_key_value_heads, 0, config_from_build.head_dim),
-                dtype=np.float32,
-            )
+        feeds = _make_prefill_feeds(config, input_ids, attention_mask, position_ids)
         onnx_out_1 = session.run(feeds)
 
-        # Decode step: feed next token from prefill
+        # Decode step
         next_token = np.argmax(torch_logits_1[:, -1, :], axis=-1, keepdims=True)
         decode_input_ids = next_token.astype(np.int64)
         decode_attention_mask = np.ones((1, seq_len + 1), dtype=np.int64)
@@ -128,27 +183,52 @@ class TestForwardNumerical:
             past_key_values=torch_kv,
         )
 
-        decode_feeds: dict[str, np.ndarray] = {
-            "input_ids": decode_input_ids,
-            "attention_mask": decode_attention_mask,
-            "position_ids": decode_position_ids,
-        }
-        for i in range(config_from_build.num_hidden_layers):
-            decode_feeds[f"past_key_values.{i}.key"] = onnx_out_1[f"present.{i}.key"]
-            decode_feeds[f"past_key_values.{i}.value"] = onnx_out_1[f"present.{i}.value"]
+        decode_feeds = _make_decode_feeds(
+            config, decode_input_ids, decode_attention_mask, decode_position_ids, onnx_out_1
+        )
         onnx_out_2 = session.run(decode_feeds)
         session.close()
 
         assert_logits_close(onnx_out_2["logits"], torch_logits_2, rtol=1e-3, atol=1e-3)
 
 
-def _get_config(model_id: str):
-    """Load ArchitectureConfig for a model from HuggingFace."""
-    import transformers
+# ---------------------------------------------------------------------------
+# Generation tests
+# ---------------------------------------------------------------------------
 
-    from onnx_genai_models._configs import ArchitectureConfig
 
-    hf_config = transformers.AutoConfig.from_pretrained(model_id)
-    if hasattr(hf_config, "text_config"):
-        hf_config = hf_config.text_config
-    return ArchitectureConfig.from_transformers(hf_config)
+@pytest.mark.integration
+@pytest.mark.parametrize("model_id,trust_remote_code", _TEXT_MODELS)
+class TestGreedyGeneration:
+    """Compare greedy text generation between ONNX and PyTorch."""
+
+    def test_generate_tokens_match(self, model_id: str, trust_remote_code: bool):
+        """Generated token IDs should be identical for greedy decoding."""
+        from onnx_genai_models import build
+
+        onnx_model = build(model_id, load_weights=True)
+        torch_model, tokenizer = load_torch_model(model_id)
+        config = _get_config(model_id, trust_remote_code)
+
+        prompt = "Once upon a time"
+        tokens = tokenizer(prompt, return_tensors="np")
+        input_ids = tokens["input_ids"].astype(np.int64)
+        max_new = 10
+
+        session = OnnxModelSession(onnx_model)
+        generator = OnnxGenerator(session, config)
+        onnx_ids = generator.generate(
+            input_ids,
+            max_new_tokens=max_new,
+            eos_token_id=tokenizer.eos_token_id,
+        )
+        session.close()
+
+        torch_ids = torch_generate_greedy(
+            torch_model,
+            input_ids,
+            max_new_tokens=max_new,
+            eos_token_id=tokenizer.eos_token_id,
+        )
+
+        assert_generation_match(onnx_ids[0].tolist(), torch_ids[0].tolist())
