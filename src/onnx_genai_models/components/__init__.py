@@ -9,6 +9,7 @@ __all__ = [
     "InputMixer",
     "LayerNorm",
     "Linear",
+    "LoRALinear",
     "LinearMultiModalProjector",
     "MLP",
     "MLPMultiModalProjector",
@@ -36,6 +37,7 @@ from onnx_genai_models.components._common import (
     create_attention_bias,
 )
 from onnx_genai_models.components._decoder import DecoderLayer
+from onnx_genai_models.components._lora import LoRALinear
 from onnx_genai_models.components._mlp import MLP
 from onnx_genai_models.components._moe import MoELayer, SparseMixerGate, TopKGate
 from onnx_genai_models.components._multimodal import (

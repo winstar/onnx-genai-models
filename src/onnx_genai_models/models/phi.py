@@ -3,8 +3,24 @@
 
 from __future__ import annotations
 
-import torch
+import math
 
+import torch
+from onnxscript import nn
+
+from onnx_genai_models._configs import ArchitectureConfig
+from onnx_genai_models.components import (
+    Embedding,
+    Linear,
+    RMSNorm,
+    initialize_rope,
+)
+from onnx_genai_models.components._activations import get_activation
+from onnx_genai_models.components._attention import Attention
+from onnx_genai_models.components._decoder import DecoderLayer
+from onnx_genai_models.components._lora import LoRALinear
+from onnx_genai_models.components._mlp import MLP
+from onnx_genai_models.models.base import TextModel
 from onnx_genai_models.models.phi3 import Phi3CausalLMModel
 
 
@@ -25,19 +41,172 @@ class Phi3VCausalLMModel(Phi3CausalLMModel):
     """
 
 
-class Phi4MMCausalLMModel(Phi3VCausalLMModel):
-    """Phi4-MM multi-modal model with LoRA support.
+def _parse_lora_adapters(
+    config: ArchitectureConfig,
+) -> list[tuple[str, int, float]]:
+    """Extract LoRA adapter specs from the config."""
+    adapters = []
+    for attr in ("vision_lora", "speech_lora"):
+        lora_cfg = getattr(config, attr, None)
+        if lora_cfg is None:
+            continue
+        name = attr.replace("_lora", "")
+        rank = lora_cfg["r"]
+        alpha = lora_cfg["lora_alpha"]
+        scale = alpha / rank
+        adapters.append((name, rank, scale))
+    return adapters
 
-    Extends Phi3-V with LoRA adapters on QKV and output projections.
-    LoRA weights are applied during weight preprocessing.
+
+class _LoRAAttention(Attention):
+    """Attention with LoRA adapters on all projections."""
+
+    def __init__(self, config: ArchitectureConfig, lora_adapters: list[tuple[str, int, float]]):
+        nn.Module.__init__(self)
+        self.hidden_size = config.hidden_size
+        self.head_dim = config.head_dim
+        self.num_attention_heads = config.num_attention_heads
+        self.num_key_value_heads = config.num_key_value_heads
+        self.scaling = self.head_dim**-0.5
+
+        self.rotary_embedding_dim = (
+            0
+            if math.isclose(config.partial_rotary_factor, 1.0)
+            else int(self.head_dim * config.partial_rotary_factor)
+        )
+
+        q_size = self.num_attention_heads * self.head_dim
+        kv_size = self.num_key_value_heads * self.head_dim
+
+        self.q_proj = LoRALinear(self.hidden_size, q_size, bias=config.attn_qkv_bias, lora_adapters=lora_adapters)
+        self.k_proj = LoRALinear(self.hidden_size, kv_size, bias=config.attn_qkv_bias, lora_adapters=lora_adapters)
+        self.v_proj = LoRALinear(self.hidden_size, kv_size, bias=config.attn_qkv_bias, lora_adapters=lora_adapters)
+        self.o_proj = LoRALinear(q_size, self.hidden_size, bias=config.attn_o_bias, lora_adapters=lora_adapters)
+
+        self.q_norm = None
+        self.k_norm = None
+
+
+class _LoRAMLP(MLP):
+    """MLP with LoRA adapters on all projections."""
+
+    def __init__(self, config: ArchitectureConfig, lora_adapters: list[tuple[str, int, float]]):
+        nn.Module.__init__(self)
+        self.gate_proj = LoRALinear(config.hidden_size, config.intermediate_size, bias=config.mlp_bias, lora_adapters=lora_adapters)
+        self.up_proj = LoRALinear(config.hidden_size, config.intermediate_size, bias=config.mlp_bias, lora_adapters=lora_adapters)
+        self.down_proj = LoRALinear(config.intermediate_size, config.hidden_size, bias=config.mlp_bias, lora_adapters=lora_adapters)
+        self.act_fn = get_activation(config.hidden_act)
+
+
+class _LoRADecoderLayer(DecoderLayer):
+    """Decoder layer with LoRA adapters."""
+
+    def __init__(self, config: ArchitectureConfig, lora_adapters: list[tuple[str, int, float]]):
+        nn.Module.__init__(self)
+        self.self_attn = _LoRAAttention(config, lora_adapters)
+        self.mlp = _LoRAMLP(config, lora_adapters)
+        self.input_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.post_attention_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+
+
+class _LoRATextModel(TextModel):
+    """Text model with LoRA-aware decoder layers."""
+
+    def __init__(self, config: ArchitectureConfig, lora_adapters: list[tuple[str, int, float]]):
+        nn.Module.__init__(self)
+        self.embed_tokens = Embedding(config.vocab_size, config.hidden_size, config.pad_token_id)
+        self.layers = [
+            _LoRADecoderLayer(config, lora_adapters)
+            for _ in range(config.num_hidden_layers)
+        ]
+        for i, layer in enumerate(self.layers):
+            setattr(self, f"layers.{i}", layer)
+        self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.rotary_emb = initialize_rope(config)
+
+
+class Phi4MMCausalLMModel(Phi3CausalLMModel):
+    """Phi4-MM multi-modal model with LoRA adapters.
+
+    LoRA weights are kept as separate parameters in the ONNX model.
+    The forward pass computes the LoRA contribution alongside the base linear.
     """
+
+    def __init__(self, config: ArchitectureConfig):
+        nn.Module.__init__(self)
+        self.config = config
+        lora_adapters = _parse_lora_adapters(config)
+
+        self.model = _LoRATextModel(config, lora_adapters)
+        self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=False)
 
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        state_dict = super().preprocess_weights(state_dict)
-        # LoRA weight merging would happen here
-        # For each layer, merge lora_A @ lora_B * scaling into base weights
+        """Split qkv/gate_up weights including LoRA, then apply parent preprocessing."""
+        q_size = self.config.num_attention_heads * self.config.head_dim
+        kv_size = self.config.num_key_value_heads * self.config.head_dim
+        intermediate_size = self.config.intermediate_size
+
+        for key in list(state_dict.keys()):
+            # Split qkv_proj base weight/bias
+            if ("qkv_proj.weight" in key or "qkv_proj.bias" in key) and "lora" not in key:
+                w = state_dict.pop(key)
+                base = key.split("qkv_proj.")[0]
+                suffix = key.split("qkv_proj.")[1]
+                state_dict[f"{base}q_proj.{suffix}"] = w[:q_size]
+                state_dict[f"{base}k_proj.{suffix}"] = w[q_size : q_size + kv_size]
+                state_dict[f"{base}v_proj.{suffix}"] = w[q_size + kv_size :]
+
+            # Split qkv_proj LoRA B weights (output dim split)
+            elif "qkv_proj.lora_B." in key:
+                w = state_dict.pop(key)
+                base = key.split("qkv_proj.")[0]
+                suffix = key.split("qkv_proj.")[1]
+                state_dict[f"{base}q_proj.{suffix}"] = w[:q_size]
+                state_dict[f"{base}k_proj.{suffix}"] = w[q_size : q_size + kv_size]
+                state_dict[f"{base}v_proj.{suffix}"] = w[q_size + kv_size :]
+
+            # Split qkv_proj LoRA A weights (same A for q/k/v)
+            elif "qkv_proj.lora_A." in key:
+                w = state_dict.pop(key)
+                base = key.split("qkv_proj.")[0]
+                suffix = key.split("qkv_proj.")[1]
+                state_dict[f"{base}q_proj.{suffix}"] = w
+                state_dict[f"{base}k_proj.{suffix}"] = w.clone()
+                state_dict[f"{base}v_proj.{suffix}"] = w.clone()
+
+            # Split gate_up_proj base weight/bias
+            elif ("gate_up_proj.weight" in key or "gate_up_proj.bias" in key) and "lora" not in key:
+                w = state_dict.pop(key)
+                base = key.split("gate_up_proj.")[0]
+                suffix = key.split("gate_up_proj.")[1]
+                state_dict[f"{base}gate_proj.{suffix}"] = w[:intermediate_size]
+                state_dict[f"{base}up_proj.{suffix}"] = w[intermediate_size:]
+
+            # Split gate_up_proj LoRA B weights (output dim split)
+            elif "gate_up_proj.lora_B." in key:
+                w = state_dict.pop(key)
+                base = key.split("gate_up_proj.")[0]
+                suffix = key.split("gate_up_proj.")[1]
+                state_dict[f"{base}gate_proj.{suffix}"] = w[:intermediate_size]
+                state_dict[f"{base}up_proj.{suffix}"] = w[intermediate_size:]
+
+            # Split gate_up_proj LoRA A weights (same A for gate/up)
+            elif "gate_up_proj.lora_A." in key:
+                w = state_dict.pop(key)
+                base = key.split("gate_up_proj.")[0]
+                suffix = key.split("gate_up_proj.")[1]
+                state_dict[f"{base}gate_proj.{suffix}"] = w
+                state_dict[f"{base}up_proj.{suffix}"] = w.clone()
+
+        # Weight tying
+        if self.config.tie_word_embeddings:
+            embed_key = "model.embed_tokens.weight"
+            lm_head_key = "lm_head.weight"
+            if lm_head_key not in state_dict and embed_key in state_dict:
+                state_dict[lm_head_key] = state_dict[embed_key]
+
         return state_dict
 
 

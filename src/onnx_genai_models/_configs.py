@@ -125,6 +125,10 @@ class ArchitectureConfig:
     mm_tokens_per_image: int | None = None
     image_token_id: int | None = None
 
+    # LoRA config (for multimodal models like Phi4-MM)
+    vision_lora: dict | None = None
+    speech_lora: dict | None = None
+
     @classmethod
     def from_transformers(cls, config) -> ArchitectureConfig:
         if config.model_type not in SUPPORTED_ARCHITECTURES:
@@ -219,5 +223,13 @@ class ArchitectureConfig:
             mm_tokens_per_image=getattr(config, "mm_tokens_per_image", None),
             image_token_id=getattr(config, "image_token_id", None),
         )
+
+        # LoRA config (e.g. Phi4-MM)
+        for attr in ("vision_lora", "speech_lora"):
+            lora_cfg = getattr(config, attr, None)
+            if lora_cfg is not None:
+                options[attr] = (
+                    lora_cfg if isinstance(lora_cfg, dict) else vars(lora_cfg)
+                )
 
         return cls(**options)
