@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import dataclasses
 
+import onnx_ir as ir
+
 # https://github.com/huggingface/transformers/blob/3e975acc8bf6d029ec0a54b1c5d0691489dfb051/src/transformers/models/auto/configuration_auto.py#L36
 SUPPORTED_ARCHITECTURES = {
     "chatglm",
@@ -142,6 +144,9 @@ class ArchitectureConfig:
 
     # Phi4MM image embedding config
     image_crop_size: int | None = None
+
+    # Model dtype (from HF config torch_dtype)
+    dtype: ir.DataType = ir.DataType.FLOAT
 
     @classmethod
     def from_transformers(cls, config) -> ArchitectureConfig:
@@ -283,5 +288,16 @@ class ArchitectureConfig:
                 vision_norm_eps=1e-6,
                 image_token_id=getattr(config, "special_image_token_id", 200010),
             )
+
+        # Model dtype from torch_dtype
+        torch_dtype = getattr(config, "torch_dtype", None)
+        if torch_dtype is not None and torch_dtype != "auto":
+            import torch
+            from onnx_ir import tensor_adapters
+
+            if isinstance(torch_dtype, str):
+                torch_dtype = getattr(torch, torch_dtype, None)
+            if torch_dtype is not None:
+                options["dtype"] = tensor_adapters.from_torch_dtype(torch_dtype)
 
         return cls(**options)

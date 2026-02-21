@@ -310,12 +310,13 @@ class TestBuildGraphDtype:
         """Build with dtype and verify Parameter-derived initializers are cast."""
         import onnx_ir as ir
 
-        from onnx_genai_models._exporter import build_from_module
+        from onnx_genai_models._exporter import DTYPE_MAP, build_from_module
 
         config = _base_config()
+        config.dtype = DTYPE_MAP[dtype_str]
         model_cls = registry.get("llama")
         module = model_cls(config)
-        model = build_from_module(module, config, dtype=dtype_str)
+        model = build_from_module(module, config)
 
         expected_dtype = ir.DataType[expected]
         for name, init in model.graph.initializers.items():

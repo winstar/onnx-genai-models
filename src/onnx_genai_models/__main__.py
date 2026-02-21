@@ -19,7 +19,6 @@ import transformers
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._exporter import (
     DTYPE_MAP,
-    _dtype_from_hf_config,
     apply_weights,
     build,
     build_from_module,
@@ -108,7 +107,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
     trust_remote_code = args.trust_remote_code
     output_dir = args.output_dir
     os.makedirs(output_dir, exist_ok=True)
-    dtype = args.dtype
+    dtype_override = DTYPE_MAP[args.dtype] if args.dtype else None
 
     if args.split_components:
         # Build as a multi-component package
@@ -118,18 +117,18 @@ def _cmd_build(args: argparse.Namespace) -> None:
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
             config = ArchitectureConfig.from_transformers(hf_config)
-            if dtype is None:
-                dtype = _dtype_from_hf_config(hf_config)
+            if dtype_override is not None:
+                config.dtype = dtype_override
             module_class = registry.get(hf_config.model_type)
             model_module = module_class(config)
-            pkg = build_package_from_module(model_module, config, task=task, dtype=dtype)
+            pkg = build_package_from_module(model_module, config, task=task)
             if load_weights:
                 state_dict = _load_weights_from_dir(config_path)
                 if hasattr(model_module, "preprocess_weights"):
                     state_dict = model_module.preprocess_weights(state_dict)
                 pkg.apply_weights(state_dict)
         else:
-            pkg = build_package(args.model, task=task, load_weights=load_weights, trust_remote_code=trust_remote_code, dtype=dtype)
+            pkg = build_package(args.model, task=task, load_weights=load_weights, trust_remote_code=trust_remote_code)
 
         for name, model in pkg.items():
             model_path = os.path.join(output_dir, f"{name}.onnx")
@@ -143,11 +142,11 @@ def _cmd_build(args: argparse.Namespace) -> None:
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
             config = ArchitectureConfig.from_transformers(hf_config)
-            if dtype is None:
-                dtype = _dtype_from_hf_config(hf_config)
+            if dtype_override is not None:
+                config.dtype = dtype_override
             module_class = registry.get(hf_config.model_type)
             model_module = module_class(config)
-            onnx_model = build_from_module(model_module, config, task=task, dtype=dtype)
+            onnx_model = build_from_module(model_module, config, task=task)
             onnx_model.graph.name = config_path
             if load_weights:
                 # TODO: Support cache dir
@@ -156,7 +155,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
                     state_dict = model_module.preprocess_weights(state_dict)
                 apply_weights(onnx_model, state_dict)
         else:
-            onnx_model = build(args.model, task=task, load_weights=load_weights, trust_remote_code=trust_remote_code, dtype=dtype)
+            onnx_model = build(args.model, task=task, load_weights=load_weights, trust_remote_code=trust_remote_code)
 
         model_path = os.path.join(output_dir, "model.onnx")
         _save_model(onnx_model, model_path, args.external_data, args.max_shard_size)
