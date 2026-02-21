@@ -14,6 +14,9 @@ requires-python = ">=3.10"
 license = "Apache-2.0"
 dependencies = ["onnxscript", "onnx_ir", "numpy", "torch", "tqdm"]
 
+[project.scripts]
+onnx-genai-models = "onnx_genai_models.__main__:main"
+
 [project.optional-dependencies]
 transformers = ["transformers", "safetensors"]
 testing = ["onnxruntime-easy", "torch", "transformers", "safetensors"]

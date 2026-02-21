@@ -1,0 +1,210 @@
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Command-line interface for onnx-genai-models."""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+
+import onnx_ir as ir
+import safetensors.torch
+import torch
+import tqdm
+import transformers
+
+from onnx_genai_models._configs import ArchitectureConfig
+from onnx_genai_models._exporter import (
+    apply_weights,
+    build,
+    build_from_module,
+    build_package,
+    build_package_from_module,
+    registry,
+)
+
+
+def _parse_size(size_str: str) -> int:
+    """Parse a human-readable size string (e.g. '5GB') to bytes."""
+    size_str = size_str.strip().upper()
+    multipliers = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3, "TB": 1000**4}
+    for suffix, mult in sorted(multipliers.items(), key=lambda x: -len(x[0])):
+        if size_str.endswith(suffix):
+            return int(float(size_str[: -len(suffix)]) * mult)
+    return int(size_str)
+
+
+def _load_weights_from_dir(model_dir: str) -> dict[str, torch.Tensor]:
+    """Load safetensors weights from a local model directory."""
+    model_dir = os.path.abspath(model_dir)
+    if os.path.isfile(model_dir):
+        model_dir = os.path.dirname(model_dir)
+
+    index_path = os.path.join(model_dir, "model.safetensors.index.json")
+
+    if os.path.exists(index_path):
+        with open(index_path) as f:
+            index = json.load(f)
+        all_files = sorted(set(index["weight_map"].values()))
+        paths = [os.path.join(model_dir, f) for f in all_files]
+    else:
+        paths = sorted(glob.glob(os.path.join(model_dir, "*.safetensors")))
+
+    if not paths:
+        raise FileNotFoundError(
+            f"No safetensors files found in {model_dir}"
+        )
+
+    state_dict: dict[str, torch.Tensor] = {}
+    for path in tqdm.tqdm(paths, desc="Loading weights"):
+        state_dict.update(safetensors.torch.load_file(path))
+    return state_dict
+
+
+def _save_model(
+    model: ir.Model,
+    model_path: str,
+    external_data_format: str,
+    max_shard_size: str | None,
+) -> None:
+    """Save an ONNX model with the specified external data format."""
+    with tqdm.tqdm() as pbar:
+        total_set = False
+
+        def callback(
+            tensor: ir.TensorProtocol, metadata: ir.external_data.CallbackInfo
+        ) -> None:
+            nonlocal total_set
+            if not total_set:
+                pbar.total = metadata.total
+                total_set = True
+            pbar.update()
+            pbar.set_description(
+                f"Saving {tensor.name} ({tensor.dtype.short_name()}, {tensor.shape}) at offset {metadata.offset}"
+            )
+
+        if external_data_format == "safetensors":
+            max_shard_size_bytes = _parse_size(max_shard_size) if max_shard_size else None
+            ir.save_safetensors(
+                model,
+                model_path,
+                max_shard_size_bytes=max_shard_size_bytes,
+                callback=callback,
+            )
+        else:
+            data_name = os.path.basename(model_path) + ".data"
+            ir.save(model, model_path, external_data=data_name, callback=callback)
+
+
+def _cmd_build(args: argparse.Namespace) -> None:
+    """Execute the 'build' subcommand."""
+    load_weights = not args.no_weights
+    output_dir = args.output_dir
+    os.makedirs(output_dir, exist_ok=True)
+
+    if args.split_components:
+        # Build as a multi-component package
+        if args.config:
+            config_path = args.config
+            hf_config = transformers.AutoConfig.from_pretrained(config_path)
+            if hasattr(hf_config, "text_config"):
+                hf_config = hf_config.text_config
+            config = ArchitectureConfig.from_transformers(hf_config)
+            module_class = registry.get(hf_config.model_type)
+            model_module = module_class(config)
+            pkg = build_package_from_module(model_module, config)
+            if load_weights:
+                state_dict = _load_weights_from_dir(config_path)
+                if hasattr(model_module, "preprocess_weights"):
+                    state_dict = model_module.preprocess_weights(state_dict)
+                pkg.apply_weights(state_dict)
+        else:
+            pkg = build_package(args.model, load_weights=load_weights)
+
+        for name, model in pkg.items():
+            model_path = os.path.join(output_dir, f"{name}.onnx")
+            _save_model(model, model_path, args.external_data, args.max_shard_size)
+            print(f"Saved {name} to {model_path}")
+    else:
+        # Build as a single model
+        if args.config:
+            config_path = args.config
+            hf_config = transformers.AutoConfig.from_pretrained(config_path)
+            if hasattr(hf_config, "text_config"):
+                hf_config = hf_config.text_config
+            config = ArchitectureConfig.from_transformers(hf_config)
+            module_class = registry.get(hf_config.model_type)
+            model_module = module_class(config)
+            onnx_model = build_from_module(model_module, config)
+            onnx_model.graph.name = config_path
+            if load_weights:
+                state_dict = _load_weights_from_dir(config_path)
+                if hasattr(model_module, "preprocess_weights"):
+                    state_dict = model_module.preprocess_weights(state_dict)
+                apply_weights(onnx_model, state_dict)
+        else:
+            onnx_model = build(args.model, load_weights=load_weights)
+
+        model_path = os.path.join(output_dir, "model.onnx")
+        _save_model(onnx_model, model_path, args.external_data, args.max_shard_size)
+        print(f"Model saved to {model_path}")
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Entry point for the CLI."""
+    parser = argparse.ArgumentParser(
+        prog="onnx-genai-models",
+        description="Build ONNX models for GenAI from HuggingFace model architectures.",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # --- build ---
+    build_parser = subparsers.add_parser("build", help="Build an ONNX model.")
+    source_group = build_parser.add_mutually_exclusive_group(required=True)
+    source_group.add_argument(
+        "--model",
+        metavar="MODEL_ID",
+        help="HuggingFace model ID (e.g. 'meta-llama/Llama-3-8B').",
+    )
+    source_group.add_argument(
+        "--config",
+        metavar="CONFIG_PATH",
+        help="Path to a local model directory containing config.json (and optionally safetensors weights).",
+    )
+    build_parser.add_argument(
+        "output_dir",
+        help="Output directory for the ONNX model.",
+    )
+    build_parser.add_argument(
+        "--external-data",
+        choices=["onnx", "safetensors"],
+        default="onnx",
+        help="External data format (default: onnx).",
+    )
+    build_parser.add_argument(
+        "--max-shard-size",
+        metavar="SIZE",
+        default=None,
+        help="Max shard size for safetensors (e.g. '5GB'). Only used with --external-data safetensors.",
+    )
+    build_parser.add_argument(
+        "--no-weights",
+        action="store_true",
+        help="Do not include weights in the output ONNX model.",
+    )
+    build_parser.add_argument(
+        "--split-components",
+        action="store_true",
+        help="Save vision, text, and audio models as separate ONNX files.",
+    )
+    build_parser.set_defaults(func=_cmd_build)
+
+    args = parser.parse_args(argv)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
