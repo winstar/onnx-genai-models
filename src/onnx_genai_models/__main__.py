@@ -143,6 +143,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
             onnx_model = build_from_module(model_module, config, task=task)
             onnx_model.graph.name = config_path
             if load_weights:
+                # TODO: Support cache dir
                 state_dict = _load_weights_from_dir(config_path)
                 if hasattr(model_module, "preprocess_weights"):
                     state_dict = model_module.preprocess_weights(state_dict)
