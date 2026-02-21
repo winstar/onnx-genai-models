@@ -19,6 +19,7 @@ import transformers
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._exporter import (
     DTYPE_MAP,
+    _dtype_from_hf_config,
     apply_weights,
     build,
     build_from_module,
@@ -117,6 +118,8 @@ def _cmd_build(args: argparse.Namespace) -> None:
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
             config = ArchitectureConfig.from_transformers(hf_config)
+            if dtype is None:
+                dtype = _dtype_from_hf_config(hf_config)
             module_class = registry.get(hf_config.model_type)
             model_module = module_class(config)
             pkg = build_package_from_module(model_module, config, task=task, dtype=dtype)
@@ -140,6 +143,8 @@ def _cmd_build(args: argparse.Namespace) -> None:
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
             config = ArchitectureConfig.from_transformers(hf_config)
+            if dtype is None:
+                dtype = _dtype_from_hf_config(hf_config)
             module_class = registry.get(hf_config.model_type)
             model_module = module_class(config)
             onnx_model = build_from_module(model_module, config, task=task, dtype=dtype)

@@ -290,6 +290,22 @@ def _cast_module_dtype(module: nn.Module, dtype: ir.DataType) -> None:
             param.const_value = tensor_adapters.TorchTensor(cast_tensor)
 
 
+def _dtype_from_hf_config(hf_config) -> ir.DataType | None:
+    """Extract the model dtype from a HuggingFace config's ``torch_dtype``.
+
+    Returns an :class:`ir.DataType` if the config specifies a ``torch_dtype``,
+    or ``None`` if the attribute is missing or set to ``"auto"``.
+    """
+    torch_dtype = getattr(hf_config, "torch_dtype", None)
+    if torch_dtype is None or torch_dtype == "auto":
+        return None
+    if isinstance(torch_dtype, str):
+        torch_dtype = getattr(torch, torch_dtype, None)
+        if torch_dtype is None:
+            return None
+    return tensor_adapters.from_torch_dtype(torch_dtype)
+
+
 def build_from_module(
     module: nn.Module,
     config: ArchitectureConfig,
@@ -313,7 +329,8 @@ def build_from_module(
         dtype: Target dtype for model weights. Accepts short names
             (``"f32"``, ``"f16"``, ``"bf16"``), long names
             (``"float32"``, ``"float16"``, ``"bfloat16"``), or
-            :class:`ir.DataType` values. ``None`` keeps float32.
+            :class:`ir.DataType` values. ``None`` keeps the default
+            weight dtype (float32).
 
     Returns:
         The built ONNX IR model.
@@ -375,7 +392,8 @@ def build(
             HuggingFace config.
         dtype: Target dtype for model weights. Accepts short names
             (``"f32"``, ``"f16"``, ``"bf16"``) or :class:`ir.DataType`
-            values. ``None`` keeps float32.
+            values. ``None`` auto-detects from the HuggingFace config's
+            ``torch_dtype``.
 
     Returns:
         The built ONNX IR model.
@@ -402,6 +420,9 @@ def build(
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
     config = ArchitectureConfig.from_transformers(hf_config)
+
+    if dtype is None:
+        dtype = _dtype_from_hf_config(hf_config)
 
     if module_class is None:
         module_class = registry.get(hf_config.model_type)
@@ -494,6 +515,9 @@ def build_package(
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
     config = ArchitectureConfig.from_transformers(hf_config)
+
+    if dtype is None:
+        dtype = _dtype_from_hf_config(hf_config)
 
     if module_class is None:
         module_class = registry.get(hf_config.model_type)
