@@ -33,6 +33,7 @@ def assert_logits_close(
         expected,
         rtol=rtol,
         atol=atol,
+        strict=True,
         err_msg="Logits differ between ONNX and reference model",
     )
 
