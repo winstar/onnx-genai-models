@@ -102,6 +102,7 @@ def _save_model(
 def _cmd_build(args: argparse.Namespace) -> None:
     """Execute the 'build' subcommand."""
     load_weights = not args.no_weights
+    task = args.task
     output_dir = args.output_dir
     os.makedirs(output_dir, exist_ok=True)
 
@@ -109,20 +110,20 @@ def _cmd_build(args: argparse.Namespace) -> None:
         # Build as a multi-component package
         if args.config:
             config_path = args.config
-            hf_config = transformers.AutoConfig.from_pretrained(config_path)
+            hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=True)
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
             config = ArchitectureConfig.from_transformers(hf_config)
             module_class = registry.get(hf_config.model_type)
             model_module = module_class(config)
-            pkg = build_package_from_module(model_module, config)
+            pkg = build_package_from_module(model_module, config, task=task)
             if load_weights:
                 state_dict = _load_weights_from_dir(config_path)
                 if hasattr(model_module, "preprocess_weights"):
                     state_dict = model_module.preprocess_weights(state_dict)
                 pkg.apply_weights(state_dict)
         else:
-            pkg = build_package(args.model, load_weights=load_weights)
+            pkg = build_package(args.model, task=task, load_weights=load_weights)
 
         for name, model in pkg.items():
             model_path = os.path.join(output_dir, f"{name}.onnx")
@@ -132,13 +133,13 @@ def _cmd_build(args: argparse.Namespace) -> None:
         # Build as a single model
         if args.config:
             config_path = args.config
-            hf_config = transformers.AutoConfig.from_pretrained(config_path)
+            hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=False)
             if hasattr(hf_config, "text_config"):
                 hf_config = hf_config.text_config
             config = ArchitectureConfig.from_transformers(hf_config)
             module_class = registry.get(hf_config.model_type)
             model_module = module_class(config)
-            onnx_model = build_from_module(model_module, config)
+            onnx_model = build_from_module(model_module, config, task=task)
             onnx_model.graph.name = config_path
             if load_weights:
                 state_dict = _load_weights_from_dir(config_path)
@@ -146,7 +147,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
                     state_dict = model_module.preprocess_weights(state_dict)
                 apply_weights(onnx_model, state_dict)
         else:
-            onnx_model = build(args.model, load_weights=load_weights)
+            onnx_model = build(args.model, task=task, load_weights=load_weights)
 
         model_path = os.path.join(output_dir, "model.onnx")
         _save_model(onnx_model, model_path, args.external_data, args.max_shard_size)
@@ -177,6 +178,11 @@ def main(argv: list[str] | None = None) -> None:
     build_parser.add_argument(
         "output_dir",
         help="Output directory for the ONNX model.",
+    )
+    build_parser.add_argument(
+        "--task",
+        default="text-generation",
+        help="Model task (default: text-generation). Available: text-generation, vision-language.",
     )
     build_parser.add_argument(
         "--external-data",

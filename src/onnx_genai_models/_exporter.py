@@ -338,7 +338,7 @@ def build(
     """
     import transformers
 
-    hf_config = transformers.AutoConfig.from_pretrained(model_id)
+    hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=False)
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
     config = ArchitectureConfig.from_transformers(hf_config)
@@ -421,7 +421,7 @@ def build_package(
     """
     import transformers
 
-    hf_config = transformers.AutoConfig.from_pretrained(model_id)
+    hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=True)
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
     config = ArchitectureConfig.from_transformers(hf_config)
