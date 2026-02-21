@@ -32,6 +32,54 @@ def _swish(op: builder.OpBuilder, x):
 # ---------------------------------------------------------------------------
 
 
+class _SwishModule(nn.Module):
+    """Swish activation as an nn.Module (no parameters)."""
+
+    def forward(self, op: builder.OpBuilder, x):
+        return op.Mul(x, op.Sigmoid(x))
+
+
+class _IdentityModule(nn.Module):
+    """Identity (no-op) module, placeholder for dropout layers."""
+
+    def forward(self, op: builder.OpBuilder, x):
+        return x
+
+
+class _Conv2d(nn.Module):
+    """Conv2d with stored convolution parameters."""
+
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        kernel_size: int,
+        stride: int = 1,
+        padding: int = 0,
+        groups: int = 1,
+    ):
+        super().__init__()
+        self.weight = nn.Parameter(
+            [out_channels, in_channels // groups, kernel_size, kernel_size]
+        )
+        self.bias = nn.Parameter([out_channels])
+        self._kernel_shape = [kernel_size, kernel_size]
+        self._strides = [stride, stride]
+        self._pads = [padding, padding, padding, padding]
+        self._groups = groups
+
+    def forward(self, op: builder.OpBuilder, x):
+        return op.Conv(
+            x,
+            self.weight,
+            self.bias,
+            kernel_shape=self._kernel_shape,
+            strides=self._strides,
+            pads=self._pads,
+            group=self._groups,
+        )
+
+
 class _ConvWeight(nn.Module):
     """Container for convolution weight and bias parameters."""
 
@@ -42,11 +90,16 @@ class _ConvWeight(nn.Module):
 
 
 class _GLULinear(nn.Module):
-    """GLU linear layer: wraps a Linear(in, out*2) for gated linear unit."""
+    """GLU linear layer: Linear(in, out*2) → split → swish gate."""
 
     def __init__(self, input_dim: int, output_dim: int):
         super().__init__()
         self.linear = Linear(input_dim, output_dim * 2)
+
+    def forward(self, op: builder.OpBuilder, x):
+        x = self.linear(op, x)  # [B, T, output_dim * 2]
+        first, second = op.Split(x, axis=-1, num_outputs=2, _outputs=2)
+        return op.Mul(first, _swish(op, second))
 
 
 class _GLUPointWiseConv(nn.Module):
@@ -89,69 +142,31 @@ class NeMoConvSubsampling(nn.Module):
 
     def __init__(self, input_size: int, conv_channels: int, feat_out: int):
         super().__init__()
-        self._conv_channels = conv_channels
 
         # Compute output frequency dimension after 3 stride-2 convolutions
         freq = input_size
         for _ in range(3):
             freq = (freq + 2 - 3) // 2 + 1
 
-        # Conv2d weights (indexed to match HF sequential container)
-        conv0 = _ConvWeight([conv_channels, 1, 3, 3])
-        conv2 = _ConvWeight([conv_channels, 1, 3, 3])
-        conv3 = _ConvWeight([conv_channels, conv_channels, 1, 1])
-        conv5 = _ConvWeight([conv_channels, 1, 3, 3])
-        conv6 = _ConvWeight([conv_channels, conv_channels, 1, 1])
-        setattr(self, "conv.0", conv0)
-        setattr(self, "conv.2", conv2)
-        setattr(self, "conv.3", conv3)
-        setattr(self, "conv.5", conv5)
-        setattr(self, "conv.6", conv6)
-        self._conv_children = [conv0, conv2, conv3, conv5, conv6]
-
+        c = conv_channels
+        self.conv = nn.ModuleList([
+            _Conv2d(1, c, kernel_size=3, stride=2, padding=1),              # 0
+            _SwishModule(),                                                  # 1
+            _Conv2d(c, c, kernel_size=3, stride=2, padding=1, groups=c),    # 2
+            _Conv2d(c, c, kernel_size=1),                                    # 3
+            _SwishModule(),                                                  # 4
+            _Conv2d(c, c, kernel_size=3, stride=2, padding=1, groups=c),    # 5
+            _Conv2d(c, c, kernel_size=1),                                    # 6
+            _SwishModule(),                                                  # 7
+        ])
         self.out = Linear(conv_channels * freq, feat_out)
 
     def forward(self, op: builder.OpBuilder, x):
         # x: [B, T, input_size]
         x = op.Unsqueeze(x, [1])  # [B, 1, T, F]
-        conv0, conv2, conv3, conv5, conv6 = self._conv_children
 
-        # Stage 1: Conv2d(1 → C, stride 2) + Swish
-        x = op.Conv(
-            x,
-            conv0.weight,
-            conv0.bias,
-            kernel_shape=[3, 3],
-            strides=[2, 2],
-            pads=[1, 1, 1, 1],
-        )
-        x = _swish(op, x)
-
-        # Stage 2: Depthwise(stride 2) + Pointwise + Swish
-        x = op.Conv(
-            x,
-            conv2.weight,
-            conv2.bias,
-            kernel_shape=[3, 3],
-            strides=[2, 2],
-            pads=[1, 1, 1, 1],
-            group=self._conv_channels,
-        )
-        x = op.Conv(x, conv3.weight, conv3.bias, kernel_shape=[1, 1])
-        x = _swish(op, x)
-
-        # Stage 3: Depthwise(stride 2) + Pointwise + Swish
-        x = op.Conv(
-            x,
-            conv5.weight,
-            conv5.bias,
-            kernel_shape=[3, 3],
-            strides=[2, 2],
-            pads=[1, 1, 1, 1],
-            group=self._conv_channels,
-        )
-        x = op.Conv(x, conv6.weight, conv6.bias, kernel_shape=[1, 1])
-        x = _swish(op, x)
+        for layer in self.conv:
+            x = layer(op, x)
 
         # Reshape: [B, C, T', F'] → [B, T', C * F']
         x = op.Transpose(x, perm=[0, 2, 1, 3])
@@ -231,23 +246,17 @@ class ConformerFeedForward(nn.Module):
     def __init__(self, d_model: int, d_inner: int):
         super().__init__()
         self.layer_norm = LayerNorm(d_model)
-        glu = _GLULinear(d_model, d_inner)
-        setattr(self, "net.0", glu)
-        proj_out = Linear(d_inner, d_model)
-        setattr(self, "net.2", proj_out)
-        self._net_children = [glu, proj_out]
+        self.net = nn.ModuleList([
+            _GLULinear(d_model, d_inner),   # 0: GLU (linear + split + gate)
+            _IdentityModule(),               # 1: dropout (no-op in inference)
+            Linear(d_inner, d_model),        # 2: projection
+        ])
 
     def forward(self, op: builder.OpBuilder, x):
         x = self.layer_norm(op, x)
-
-        glu, proj_out = self._net_children
-
-        # GLU: Linear → split → gate
-        x = glu.linear(op, x)  # [B, T, d_inner * 2]
-        first, second = op.Split(x, axis=-1, num_outputs=2, _outputs=2)
-        x = op.Mul(first, _swish(op, second))  # [B, T, d_inner]
-
-        return proj_out(op, x)  # [B, T, d_model]
+        for layer in self.net:
+            x = layer(op, x)
+        return x
 
 
 class ConformerConvModule(nn.Module):

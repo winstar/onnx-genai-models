@@ -255,24 +255,31 @@ class _Phi4MMSigLIPEncoder(nn.Module):
         return self.encoder(op, hidden_states)
 
 
-class _Phi4MMProjectionMLP(nn.Module):
+class _GELUModule(nn.Module):
+    """GELU activation as an nn.Module (no parameters)."""
+
+    def forward(self, op: builder.OpBuilder, x):
+        return op.Gelu(x)
+
+
+class _Phi4MMProjectionMLP(nn.ModuleList):
     """Sequential MLP: Linear → GELU → Linear.
 
-    Children named ``0`` and ``2`` to match HF Sequential indices.
+    Subclasses ModuleList so children are registered at indices 0, 1, 2,
+    matching HF Sequential naming convention.
     """
 
     def __init__(self, in_features: int, out_features: int):
-        super().__init__()
-        linear_0 = Linear(in_features, out_features)
-        linear_2 = Linear(out_features, out_features)
-        setattr(self, "0", linear_0)
-        setattr(self, "2", linear_2)
-        self._linears = (linear_0, linear_2)
+        super().__init__([
+            Linear(in_features, out_features),
+            _GELUModule(),
+            Linear(out_features, out_features),
+        ])
 
     def forward(self, op: builder.OpBuilder, x):
-        x = self._linears[0](op, x)
-        x = op.Gelu(x)
-        return self._linears[1](op, x)
+        for layer in self:
+            x = layer(op, x)
+        return x
 
 
 class _Phi4MMImageEmbedding(nn.Module):
