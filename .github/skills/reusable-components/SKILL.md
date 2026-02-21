@@ -144,6 +144,16 @@ Attention(config)
 Handles MHA, GQA, and MQA via `num_key_value_heads`.  Supports optional QK
 norm (`attn_qk_norm=True`) and bias on Q/K/V/O projections.
 
+The ONNX `Attention` op (opset 23) has an `is_causal` attribute.  For
+decoder self-attention in encoder-decoder models (e.g., Whisper), set
+`is_causal=1` instead of building an explicit causal mask with
+`create_attention_bias`.
+
+Some models (Whisper) require **Q pre-scaling** for numerical parity with
+HuggingFace: multiply Q by `head_dim**-0.5` before passing to `op.Attention`
+and set `scale=1.0`.  This matches HF's order of operations and avoids
+floating-point divergence in softmax.
+
 ### MLP
 
 ```python
@@ -202,6 +212,17 @@ class GemmaRMSNorm(RMSNorm):
         weight_plus_one = op.Add(self.weight, 1.0)
         return apply_rms_norm(op, hidden_states, weight_plus_one, self.variance_epsilon)
 ```
+
+### LayerNorm
+
+```python
+LayerNorm(hidden_size, eps=1e-6)
+```
+
+Uses the ONNX `LayerNormalization` op.  **Always check the model's HF
+config for the correct epsilon** — the default `1e-6` does not match all
+models.  For example, Whisper uses `1e-5`.  A wrong epsilon causes large
+numerical drift that amplifies through the network.
 
 ### Linear
 

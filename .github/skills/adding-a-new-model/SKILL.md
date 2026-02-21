@@ -116,6 +116,9 @@ Common variations to look for:
 | Sliding window attention | Gemma2, Gemma3 | Alternating layer types + `sliding_window` config |
 | Different activation | Various | Set `hidden_act` in config (handled by `MLP`) |
 | Biased attention projections | Phi, PhiMoE | Set `attn_qkv_bias=True`, `attn_o_bias=True` |
+| LayerNorm epsilon | Whisper (`1e-5`) | Pass eps from config to `LayerNorm(hidden_size, eps=...)` — default `1e-6` is wrong for many models |
+| Q pre-scaling | Whisper | Multiply Q by `head_dim**-0.5` before Attention op, set `scale=1.0` in op |
+| Causal self-attention (decoder) | Whisper | Set `is_causal=1` attribute on Attention op instead of explicit mask |
 | MoE layers | PhiMoE, GPTOSS | See the MoE skill |
 | Vision encoder | Gemma3 | See the multimodal skill |
 

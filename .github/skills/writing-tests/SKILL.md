@@ -152,11 +152,23 @@ class TestGreedyGeneration:
 | Test type | Recommended rtol/atol |
 |-----------|----------------------|
 | Standard text models | `1e-3` / `1e-3` |
+| Encoder-decoder (Whisper) | `1e-3` / `1e-3` |
 | Multimodal models | `1e-2` / `1e-2` |
 | Generation (token IDs) | Exact match |
 
 Multimodal models use looser tolerances because the vision pipeline
 introduces additional floating-point variance.
+
+`assert_logits_close` uses `strict=True` in `np.testing.assert_allclose`,
+which also checks shape and dtype match. If tolerances fail, verify:
+
+1. **Norm epsilon** — LayerNorm/RMSNorm eps must match HF config exactly
+   (e.g., Whisper uses `1e-5`, not the default `1e-6`)
+2. **Q scaling order** — some models (Whisper) pre-scale Q before attention
+   and pass `scale=1.0` to the op, which is numerically different from
+   passing `scale=head_dim**-0.5`
+3. **Weight loading** — compare ONNX initializers against HF state_dict to
+   rule out name mapping bugs
 
 ## Testing utilities reference
 
