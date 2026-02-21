@@ -230,8 +230,8 @@ def apply_weights(model: ir.Model, state_dict: dict[str, torch.Tensor]) -> None:
 # ---------------------------------------------------------------------------
 
 _DEFAULT_PASSES = [
-    common_passes.CommonSubexpressionEliminationPass(),
     common_passes.DeduplicateInitializersPass(),
+    common_passes.CommonSubexpressionEliminationPass(),
     common_passes.IdentityEliminationPass(),
     common_passes.RemoveUnusedNodesPass(),
     common_passes.RemoveUnusedOpsetsPass(),
@@ -240,8 +240,8 @@ _DEFAULT_PASSES = [
 
 def _optimize(model: ir.Model) -> None:
     """Apply default optimization passes to a model in-place."""
-    for pass_ in _DEFAULT_PASSES:
-        pass_(model)
+    pass_ = ir.passes.PassManager(_DEFAULT_PASSES, steps=2)
+    pass_(model)
 
 
 def build_from_module(
