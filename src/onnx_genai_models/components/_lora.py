@@ -56,7 +56,7 @@ class LoRALinear(Linear):
                 scale_param = nn.Parameter(
                     [],
                     name=f"lora_scale.{name}",
-                    data=ir.tensor(numpy.array(scale, dtype=numpy.float32)),
+                    data=ir.tensor(numpy.array(scale)),
                 )
                 setattr(self, f"_lora_scale_{name}", scale_param)
                 self._adapters.append((name, scale_param))

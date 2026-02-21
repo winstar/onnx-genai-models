@@ -10,7 +10,7 @@ import sys
 # -- Project information -----------------------------------------------------
 
 project = "onnx-genai-models"
-copyright = "2026, ONNX Project Contributors"  # noqa: A001
+copyright = "2026, ONNX Project Contributors"
 author = "ONNX Project Contributors"
 
 # -- General configuration ---------------------------------------------------

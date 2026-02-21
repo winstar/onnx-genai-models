@@ -290,10 +290,6 @@ def _cast_module_dtype(module: nn.Module, dtype: ir.DataType) -> None:
     values. For parameters with precomputed ``const_value`` (e.g. RoPE
     caches), the underlying data is also cast.
 
-    LoRA adapter parameters (``lora_A``, ``lora_B``, ``lora_scale``) are
-    kept in float32 for numerical stability, matching HuggingFace PEFT
-    convention.
-
     Only recasts parameters that are currently FLOAT (float32). Integer
     parameters and non-float types are left unchanged.
     """
@@ -302,9 +298,6 @@ def _cast_module_dtype(module: nn.Module, dtype: ir.DataType) -> None:
     torch_dtype = tensor_adapters.to_torch_dtype(dtype)
     for param in module.parameters():
         if param.dtype != ir.DataType.FLOAT:
-            continue
-        # Keep LoRA adapter weights and scales in f32 for stability
-        if param.name and param.name.startswith("lora_"):
             continue
         param.type = ir.TensorType(dtype)
         if param.const_value is not None:
