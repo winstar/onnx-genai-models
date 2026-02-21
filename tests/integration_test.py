@@ -76,9 +76,10 @@ def _get_config(model_id: str, trust_remote_code: bool = False):
     hf_config = transformers.AutoConfig.from_pretrained(
         model_id, trust_remote_code=trust_remote_code
     )
+    parent_config = hf_config
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
-    return ArchitectureConfig.from_transformers(hf_config)
+    return ArchitectureConfig.from_transformers(hf_config, parent_config=parent_config)
 
 
 def _make_prefill_feeds(config, input_ids, attention_mask, position_ids):
