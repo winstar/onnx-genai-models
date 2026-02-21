@@ -34,7 +34,7 @@ from onnx_genai_models._exporter import registry
 from onnx_genai_models.models.base import CausalLMModel
 
 registry.register("my_model_type", CausalLMModel)
-model = build("org/my-model-id", with_weights=True)
+model = build("org/my-model-id", load_weights=True)
 ```
 
 If the logits match HuggingFace, you only need the registry entry.
@@ -44,6 +44,9 @@ If the logits match HuggingFace, you only need the registry entry.
 Create `src/onnx_genai_models/models/<model_name>.py`.  The minimal template:
 
 ```python
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
 from __future__ import annotations
 
 import torch
@@ -185,7 +188,7 @@ Add the new architecture to the supported models table in `README.md`.
 
 ## Checklist
 
-- [ ] Model file in `src/onnx_genai_models/models/`
+- [ ] Model file in `src/onnx_genai_models/models/` with Apache-2.0 copyright header
 - [ ] `preprocess_weights` handles any key mismatches
 - [ ] Registered in `_create_default_registry()`
 - [ ] Exported from `models/__init__.py`
@@ -193,6 +196,10 @@ Add the new architecture to the supported models table in `README.md`.
 - [ ] Parametrized build test in `_models_test.py`
 - [ ] Integration test (if small checkpoint available)
 - [ ] README updated
+
+**Note:** Default optimizer passes (CSE, deduplicate initializers, identity
+elimination, remove unused nodes/opsets) are applied automatically by
+`build_from_module` and `build_package_from_module`.
 
 ## Example: minimal diff for a LLaMA-compatible model
 

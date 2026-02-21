@@ -142,7 +142,7 @@ from onnx_genai_models._testing.torch_reference import load_torch_model, torch_f
 class TestMyModelNumerical:
     def test_prefill_logits_match(self):
         # Build ONNX model with weights
-        onnx_model = build("org/small-model-id", with_weights=True)
+        onnx_model = build("org/small-model-id", load_weights=True)
         torch_model, tokenizer = load_torch_model("org/small-model-id")
 
         # Prepare inputs

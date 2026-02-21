@@ -143,7 +143,7 @@ To create a new gate, implement a class with this interface:
 class MyGate(nn.Module):
     def __init__(self, config):
         super().__init__()
-        self.weight = nn.Parameter([config.num_local_experts, config.hidden_size], name="weight")
+        self.weight = nn.Parameter([config.num_local_experts, config.hidden_size])
         # ... other params
 
     def forward(self, op, hidden_states):

@@ -31,7 +31,7 @@ components/
 ├── _mlp.py                # Gate-up-down MLP
 ├── _moe.py                # MoELayer, TopKGate, SparseMixerGate
 ├── _multimodal.py         # Projectors + InputMixer
-├── _rms_norm.py           # RMSNorm + apply_rms_norm helper
+├── _rms_norm.py           # RMSNorm (uses ONNX RMSNormalization op) + apply_rms_norm helper
 ├── _rotary_embedding.py   # RoPE variants + initialize_rope()
 └── _vision.py             # PatchEmbedding, VisionEncoder, VisionModel
 ```
@@ -48,8 +48,8 @@ from onnxscript._internal import builder
 class MyComponent(nn.Module):
     def __init__(self, hidden_size: int):
         super().__init__()
-        # Learnable parameters
-        self.weight = nn.Parameter([hidden_size], name="weight")
+        # Name is automatically "weight" from the attribute name
+        self.weight = nn.Parameter([hidden_size])
 
     def forward(self, op: builder.OpBuilder, hidden_states):
         # Build ONNX ops
@@ -58,7 +58,20 @@ class MyComponent(nn.Module):
 
 ### 2. Parameter naming
 
-The `name` argument to `nn.Parameter` determines the ONNX initializer name.
+Parameter names are **automatically set** from the attribute name by
+`nn.Module.__setattr__`.  You do **not** need to pass `name=` when the
+attribute name matches the desired ONNX name:
+
+```python
+# GOOD — name is automatically "weight"
+self.weight = nn.Parameter([hidden_size])
+
+# Only use name= when the attribute name differs from the desired ONNX name
+self.patch_embedding = nn.Parameter(
+    [out_ch, in_ch, kH, kW], name="patch_embedding.weight"
+)
+```
+
 When the component is nested in a module tree, names are automatically
 prefixed by parent attribute names:
 
@@ -68,17 +81,8 @@ prefixed by parent attribute names:
 ```
 
 **Critical:** Parameter names must be unique within a component.  If two
-parameters share the same `name`, one will silently overwrite the other:
-
-```python
-# BAD — both get name "weight", second overwrites first
-self.a = nn.Parameter([64], name="weight")
-self.b = nn.Parameter([64], name="weight")
-
-# GOOD — unique names
-self.a = nn.Parameter([64], name="a.weight")
-self.b = nn.Parameter([64], name="b.weight")
-```
+parameters share the same attribute name at different levels, one will
+silently overwrite the other.
 
 ### 3. Export from `__init__.py`
 
@@ -171,13 +175,16 @@ and looked up at runtime via `Gather` on `position_ids`.
 RMSNorm(hidden_size, eps=1e-6)
 ```
 
+Uses the ONNX `RMSNormalization` op from opset 23.  The `eps` is a float
+attribute (not a Parameter).
+
 For Gemma's `weight + 1` variant, subclass:
 
 ```python
 class GemmaRMSNorm(RMSNorm):
     def forward(self, op, hidden_states):
         weight_plus_one = op.Add(self.weight, 1.0)
-        return apply_rms_norm(op, hidden_states, weight_plus_one, self.eps_param)
+        return apply_rms_norm(op, hidden_states, weight_plus_one, self.variance_epsilon)
 ```
 
 ### Linear
