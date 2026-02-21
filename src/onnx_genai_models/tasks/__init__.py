@@ -43,6 +43,7 @@ class ModelTask(ABC):
         module: nn.Module,
         config: ArchitectureConfig,
         opset_version: int = 23,
+        dtype: ir.DataType = ir.DataType.FLOAT,
     ) -> ir.Model:
         """Build the complete ONNX model for this task.
 
@@ -61,6 +62,7 @@ class ModelTask(ABC):
         module: nn.Module,
         config: ArchitectureConfig,
         opset_version: int = 23,
+        dtype: ir.DataType = ir.DataType.FLOAT,
     ) -> ModelPackage:
         """Build a :class:`ModelPackage` for this task.
 
@@ -72,11 +74,12 @@ class ModelTask(ABC):
             module: The onnxscript.nn.Module to wire into the graph.
             config: Architecture configuration.
             opset_version: ONNX opset version.
+            dtype: Data type for float graph inputs (e.g. KV cache).
 
         Returns:
             A :class:`ModelPackage` containing the built model(s).
         """
-        model = self.build_graph(module, config, opset_version)
+        model = self.build_graph(module, config, opset_version, dtype=dtype)
         return ModelPackage({"model": model}, config=config)
 
 
@@ -105,6 +108,7 @@ class CausalLMTask(ModelTask):
         module: nn.Module,
         config: ArchitectureConfig,
         opset_version: int = 23,
+        dtype: ir.DataType = ir.DataType.FLOAT,
     ) -> ir.Model:
         batch = ir.SymbolicDim("batch")
         seq_len = ir.SymbolicDim("sequence_len")
@@ -137,12 +141,12 @@ class CausalLMTask(ModelTask):
             past_key = ir.Value(
                 name=f"past_key_values.{i}.key",
                 shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
-                type=ir.TensorType(ir.DataType.FLOAT),
+                type=ir.TensorType(dtype),
             )
             past_value = ir.Value(
                 name=f"past_key_values.{i}.value",
                 shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
-                type=ir.TensorType(ir.DataType.FLOAT),
+                type=ir.TensorType(dtype),
             )
             graph_inputs.extend([past_key, past_value])
             past_key_values.append((past_key, past_value))
@@ -207,6 +211,7 @@ class VisionLanguageTask(ModelTask):
         module: nn.Module,
         config: ArchitectureConfig,
         opset_version: int = 23,
+        dtype: ir.DataType = ir.DataType.FLOAT,
     ) -> ir.Model:
         batch = ir.SymbolicDim("batch")
         seq_len = ir.SymbolicDim("sequence_len")
@@ -232,7 +237,7 @@ class VisionLanguageTask(ModelTask):
         pixel_values = ir.Value(
             name="pixel_values",
             shape=ir.Shape([batch, 3, image_size, image_size]),
-            type=ir.TensorType(ir.DataType.FLOAT),
+            type=ir.TensorType(dtype),
         )
 
         graph_inputs = [input_ids, attention_mask, position_ids, pixel_values]
@@ -246,12 +251,12 @@ class VisionLanguageTask(ModelTask):
             past_key = ir.Value(
                 name=f"past_key_values.{i}.key",
                 shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
-                type=ir.TensorType(ir.DataType.FLOAT),
+                type=ir.TensorType(dtype),
             )
             past_value = ir.Value(
                 name=f"past_key_values.{i}.value",
                 shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
-                type=ir.TensorType(ir.DataType.FLOAT),
+                type=ir.TensorType(dtype),
             )
             graph_inputs.extend([past_key, past_value])
             past_key_values.append((past_key, past_value))
@@ -293,6 +298,7 @@ class VisionLanguageTask(ModelTask):
         module: nn.Module,
         config: ArchitectureConfig,
         opset_version: int = 23,
+        dtype: ir.DataType = ir.DataType.FLOAT,
     ) -> ModelPackage:
         """Build a ModelPackage with the full multimodal model.
 
@@ -300,7 +306,7 @@ class VisionLanguageTask(ModelTask):
         vision+text model. For split vision/text export, users can build
         components individually with CausalLMTask.
         """
-        model = self.build_graph(module, config, opset_version)
+        model = self.build_graph(module, config, opset_version, dtype=dtype)
         return ModelPackage({"model": model}, config=config)
 
 

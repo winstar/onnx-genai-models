@@ -307,7 +307,7 @@ class TestBuildGraphDtype:
         ("bf16", "BFLOAT16"),
     ])
     def test_dtype_casts_float_initializers(self, dtype_str, expected):
-        """Build with dtype and verify all FLOAT initializers are cast."""
+        """Build with dtype and verify Parameter-derived initializers are cast."""
         import onnx_ir as ir
 
         from onnx_genai_models._exporter import build_from_module
@@ -319,11 +319,11 @@ class TestBuildGraphDtype:
 
         expected_dtype = ir.DataType[expected]
         for name, init in model.graph.initializers.items():
-            assert init.dtype != ir.DataType.FLOAT, (
-                f"Initializer '{name}' should be {expected} not FLOAT"
+            if init.dtype == ir.DataType.INT64:
+                continue
+            # Lifted scalar constants (e.g. const_1.0_f32) stay f32
+            if name.startswith("const_"):
+                continue
+            assert init.dtype == expected_dtype, (
+                f"Initializer '{name}' dtype is {init.dtype}, expected {expected_dtype}"
             )
-            if "embed_tokens" in name or "lm_head" in name:
-                # These are the main weight params, should be cast
-                assert init.dtype == expected_dtype, (
-                    f"Initializer '{name}' dtype is {init.dtype}, expected {expected_dtype}"
-                )

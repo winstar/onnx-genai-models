@@ -260,17 +260,34 @@ DTYPE_MAP: dict[str, ir.DataType] = {
 }
 
 
-def _cast_model_dtype(model: ir.Model, dtype: ir.DataType) -> None:
-    """Cast all FLOAT initializers in a model to the target dtype in-place.
+def _cast_module_dtype(module: nn.Module, dtype: ir.DataType) -> None:
+    """Cast all FLOAT parameters in a module to the target dtype before graph building.
 
-    Only recasts initializers that are currently FLOAT (float32). Integer
-    initializers and non-float types are left unchanged.
+    This must be called **before** tracing/building the graph so that ONNX
+    type inference propagates the correct dtype through all intermediate
+    values. For parameters with precomputed ``const_value`` (e.g. RoPE
+    caches), the underlying data is also cast.
+
+    LoRA adapter parameters (``lora_A``, ``lora_B``, ``lora_scale``) are
+    kept in float32 for numerical stability, matching HuggingFace PEFT
+    convention.
+
+    Only recasts parameters that are currently FLOAT (float32). Integer
+    parameters and non-float types are left unchanged.
     """
     if dtype == ir.DataType.FLOAT:
         return
-    for initializer in model.graph.initializers.values():
-        if initializer.dtype == ir.DataType.FLOAT:
-            initializer.type = ir.TensorType(dtype)
+    torch_dtype = tensor_adapters.to_torch_dtype(dtype)
+    for param in module.parameters():
+        if param.dtype != ir.DataType.FLOAT:
+            continue
+        # Keep LoRA adapter weights and scales in f32 for stability
+        if param.name and param.name.startswith("lora_"):
+            continue
+        param.type = ir.TensorType(dtype)
+        if param.const_value is not None:
+            cast_tensor = torch.from_numpy(param.const_value.numpy()).to(torch_dtype)
+            param.const_value = tensor_adapters.TorchTensor(cast_tensor)
 
 
 def build_from_module(
@@ -319,12 +336,11 @@ def build_from_module(
         config = ArchitectureConfig(vocab_size=32000, hidden_size=4096, ...)
         model = build_from_module(MyModel(config), config)
     """
+    resolved_dtype = (DTYPE_MAP[dtype] if isinstance(dtype, str) else dtype) if dtype is not None else ir.DataType.FLOAT
+    _cast_module_dtype(module, resolved_dtype)
     resolved_task = get_task(task)
-    model = resolved_task.build_graph(module, config, opset_version)
+    model = resolved_task.build_graph(module, config, opset_version, dtype=resolved_dtype)
     _optimize(model)
-    if dtype is not None:
-        resolved_dtype = DTYPE_MAP[dtype] if isinstance(dtype, str) else dtype
-        _cast_model_dtype(model, resolved_dtype)
     return model
 
 
@@ -423,13 +439,12 @@ def build_package_from_module(
     Returns:
         A :class:`ModelPackage` containing the built model(s).
     """
+    resolved_dtype = (DTYPE_MAP[dtype] if isinstance(dtype, str) else dtype) if dtype is not None else ir.DataType.FLOAT
+    _cast_module_dtype(module, resolved_dtype)
     resolved_task = get_task(task)
-    package = resolved_task.build_package(module, config, opset_version)
+    package = resolved_task.build_package(module, config, opset_version, dtype=resolved_dtype)
     for model in package.values():
         _optimize(model)
-        if dtype is not None:
-            resolved_dtype = DTYPE_MAP[dtype] if isinstance(dtype, str) else dtype
-            _cast_model_dtype(model, resolved_dtype)
     return package
 
 
