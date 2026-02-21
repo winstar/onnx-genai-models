@@ -148,6 +148,13 @@ class Phi4MMCausalLMModel(Phi3CausalLMModel):
         kv_size = self.config.num_key_value_heads * self.config.head_dim
         intermediate_size = self.config.intermediate_size
 
+        # Strip "base_layer." from LoRA-wrapped weight names
+        # HF stores e.g. "qkv_proj.base_layer.weight" → we need "qkv_proj.weight"
+        for key in list(state_dict.keys()):
+            if ".base_layer." in key:
+                new_key = key.replace(".base_layer.", ".")
+                state_dict[new_key] = state_dict.pop(key)
+
         for key in list(state_dict.keys()):
             # Split qkv_proj base weight/bias
             if ("qkv_proj.weight" in key or "qkv_proj.bias" in key) and "lora" not in key:
