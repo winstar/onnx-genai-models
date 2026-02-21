@@ -3,6 +3,7 @@
 
 __all__ = [
     "Attention",
+    "ConformerEncoder",
     "DecoderLayer",
     "Embedding",
     "Gemma3MultiModalProjector",
@@ -30,6 +31,7 @@ __all__ = [
 
 from onnx_genai_models.components._activations import get_activation
 from onnx_genai_models.components._attention import Attention
+from onnx_genai_models.components._audio import ConformerEncoder
 from onnx_genai_models.components._common import (
     Embedding,
     LayerNorm,

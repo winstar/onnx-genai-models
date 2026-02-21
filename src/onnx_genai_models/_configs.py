@@ -125,9 +125,23 @@ class ArchitectureConfig:
     mm_tokens_per_image: int | None = None
     image_token_id: int | None = None
 
+    # Audio config (for multimodal models like Phi4-MM)
+    audio_attention_dim: int | None = None
+    audio_attention_heads: int | None = None
+    audio_num_blocks: int | None = None
+    audio_linear_units: int | None = None
+    audio_kernel_size: int | None = None
+    audio_input_size: int | None = None
+    audio_conv_channels: int | None = None
+    audio_t5_bias_max_distance: int | None = None
+    audio_projection_hidden_size: int | None = None
+
     # LoRA config (for multimodal models like Phi4-MM)
     vision_lora: dict | None = None
     speech_lora: dict | None = None
+
+    # Phi4MM image embedding config
+    image_crop_size: int | None = None
 
     @classmethod
     def from_transformers(cls, config) -> ArchitectureConfig:
@@ -231,5 +245,43 @@ class ArchitectureConfig:
                 options[attr] = (
                     lora_cfg if isinstance(lora_cfg, dict) else vars(lora_cfg)
                 )
+
+        # Audio config (e.g. Phi4-MM conformer)
+        audio_processor = getattr(config, "audio_processor", None)
+        if isinstance(audio_processor, dict) and "config" in audio_processor:
+            ac = audio_processor["config"]
+            nemo = ac.get("nemo_conv_settings", {})
+            rel_bias = ac.get("relative_attention_bias_args", {})
+            options.update(
+                audio_attention_dim=ac.get("attention_dim"),
+                audio_attention_heads=ac.get("attention_heads"),
+                audio_num_blocks=ac.get("num_blocks"),
+                audio_linear_units=ac.get("linear_units"),
+                audio_kernel_size=ac.get("kernel_size"),
+                audio_input_size=ac.get("input_size"),
+                audio_conv_channels=nemo.get("conv_channels", ac.get("attention_dim")),
+                audio_t5_bias_max_distance=rel_bias.get("t5_bias_max_distance"),
+            )
+
+        # Phi4MM image embedding config
+        embd_layer = getattr(config, "embd_layer", None)
+        if isinstance(embd_layer, dict):
+            img_cfg = embd_layer.get("image_embd_layer", {})
+            options["image_crop_size"] = img_cfg.get("crop_size")
+            # The audio projection hidden size is the text hidden_size
+            options["audio_projection_hidden_size"] = config.hidden_size
+
+        # Phi4MM-specific: SigLIP vision encoder params (hardcoded in HF model)
+        if config.model_type == "phi4mm":
+            options.update(
+                vision_hidden_size=1152,
+                vision_intermediate_size=4304,
+                vision_num_hidden_layers=27,
+                vision_num_attention_heads=16,
+                vision_image_size=options.get("image_crop_size") or 448,
+                vision_patch_size=14,
+                vision_norm_eps=1e-6,
+                image_token_id=getattr(config, "special_image_token_id", 200010),
+            )
 
         return cls(**options)

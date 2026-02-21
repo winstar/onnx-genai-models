@@ -21,6 +21,7 @@ __all__ = [
     "Phi3SmallCausalLMModel",
     "Phi3VCausalLMModel",
     "Phi4MMCausalLMModel",
+    "Phi4MMMultiModalModel",
     "PhiCausalLMModel",
     "Qwen25VLCausalLMModel",
     "Qwen3CausalLMModel",
@@ -43,6 +44,7 @@ from onnx_genai_models.models.phi import (
     Phi3SmallCausalLMModel,
     Phi3VCausalLMModel,
     Phi4MMCausalLMModel,
+    Phi4MMMultiModalModel,
     PhiCausalLMModel,
 )
 from onnx_genai_models.models.phi3 import Phi3CausalLMModel

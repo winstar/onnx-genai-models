@@ -7,12 +7,18 @@ import math
 
 import torch
 from onnxscript import nn
+from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components import (
+    ConformerEncoder,
     Embedding,
+    InputMixer,
     Linear,
+    PatchEmbedding,
     RMSNorm,
+    VisionEncoder,
+    create_attention_bias,
     initialize_rope,
 )
 from onnx_genai_models.components._activations import get_activation
@@ -125,8 +131,85 @@ class _LoRATextModel(TextModel):
         self.rotary_emb = initialize_rope(config)
 
 
+def _preprocess_phi4mm_weights(
+    config: ArchitectureConfig, state_dict: dict[str, torch.Tensor]
+) -> dict[str, torch.Tensor]:
+    """Shared weight preprocessing for Phi4MM models (LoRA + fused weight splitting)."""
+    q_size = config.num_attention_heads * config.head_dim
+    kv_size = config.num_key_value_heads * config.head_dim
+    intermediate_size = config.intermediate_size
+
+    # Strip "base_layer." from LoRA-wrapped weight names
+    # HF stores e.g. "qkv_proj.base_layer.weight" → we need "qkv_proj.weight"
+    for key in list(state_dict.keys()):
+        if ".base_layer." in key:
+            new_key = key.replace(".base_layer.", ".")
+            state_dict[new_key] = state_dict.pop(key)
+
+    for key in list(state_dict.keys()):
+        # Split qkv_proj base weight/bias
+        if ("qkv_proj.weight" in key or "qkv_proj.bias" in key) and "lora" not in key:
+            w = state_dict.pop(key)
+            base = key.split("qkv_proj.")[0]
+            suffix = key.split("qkv_proj.")[1]
+            state_dict[f"{base}q_proj.{suffix}"] = w[:q_size]
+            state_dict[f"{base}k_proj.{suffix}"] = w[q_size : q_size + kv_size]
+            state_dict[f"{base}v_proj.{suffix}"] = w[q_size + kv_size :]
+
+        # Split qkv_proj LoRA B weights (output dim split)
+        elif "qkv_proj.lora_B." in key:
+            w = state_dict.pop(key)
+            base = key.split("qkv_proj.")[0]
+            suffix = key.split("qkv_proj.")[1]
+            state_dict[f"{base}q_proj.{suffix}"] = w[:q_size]
+            state_dict[f"{base}k_proj.{suffix}"] = w[q_size : q_size + kv_size]
+            state_dict[f"{base}v_proj.{suffix}"] = w[q_size + kv_size :]
+
+        # Split qkv_proj LoRA A weights (same A for q/k/v)
+        elif "qkv_proj.lora_A." in key:
+            w = state_dict.pop(key)
+            base = key.split("qkv_proj.")[0]
+            suffix = key.split("qkv_proj.")[1]
+            state_dict[f"{base}q_proj.{suffix}"] = w
+            state_dict[f"{base}k_proj.{suffix}"] = w.clone()
+            state_dict[f"{base}v_proj.{suffix}"] = w.clone()
+
+        # Split gate_up_proj base weight/bias
+        elif ("gate_up_proj.weight" in key or "gate_up_proj.bias" in key) and "lora" not in key:
+            w = state_dict.pop(key)
+            base = key.split("gate_up_proj.")[0]
+            suffix = key.split("gate_up_proj.")[1]
+            state_dict[f"{base}gate_proj.{suffix}"] = w[:intermediate_size]
+            state_dict[f"{base}up_proj.{suffix}"] = w[intermediate_size:]
+
+        # Split gate_up_proj LoRA B weights (output dim split)
+        elif "gate_up_proj.lora_B." in key:
+            w = state_dict.pop(key)
+            base = key.split("gate_up_proj.")[0]
+            suffix = key.split("gate_up_proj.")[1]
+            state_dict[f"{base}gate_proj.{suffix}"] = w[:intermediate_size]
+            state_dict[f"{base}up_proj.{suffix}"] = w[intermediate_size:]
+
+        # Split gate_up_proj LoRA A weights (same A for gate/up)
+        elif "gate_up_proj.lora_A." in key:
+            w = state_dict.pop(key)
+            base = key.split("gate_up_proj.")[0]
+            suffix = key.split("gate_up_proj.")[1]
+            state_dict[f"{base}gate_proj.{suffix}"] = w
+            state_dict[f"{base}up_proj.{suffix}"] = w.clone()
+
+    # Weight tying
+    if config.tie_word_embeddings:
+        embed_key = "model.embed_tokens.weight"
+        lm_head_key = "lm_head.weight"
+        if lm_head_key not in state_dict and embed_key in state_dict:
+            state_dict[lm_head_key] = state_dict[embed_key]
+
+    return state_dict
+
+
 class Phi4MMCausalLMModel(Phi3CausalLMModel):
-    """Phi4-MM multi-modal model with LoRA adapters.
+    """Phi4-MM text-only model with LoRA adapters.
 
     LoRA weights are kept as separate parameters in the ONNX model.
     The forward pass computes the LoRA contribution alongside the base linear.
@@ -143,76 +226,226 @@ class Phi4MMCausalLMModel(Phi3CausalLMModel):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Split qkv/gate_up weights including LoRA, then apply parent preprocessing."""
-        q_size = self.config.num_attention_heads * self.config.head_dim
-        kv_size = self.config.num_key_value_heads * self.config.head_dim
-        intermediate_size = self.config.intermediate_size
+        return _preprocess_phi4mm_weights(self.config, state_dict)
 
-        # Strip "base_layer." from LoRA-wrapped weight names
-        # HF stores e.g. "qkv_proj.base_layer.weight" → we need "qkv_proj.weight"
+
+# -----------------------------------------------------------------------
+# Phi4-MM Multimodal Model (Vision + Audio + Text with LoRA)
+# -----------------------------------------------------------------------
+
+
+class _Phi4MMSigLIPEncoder(nn.Module):
+    """SigLIP vision encoder for Phi4MM (no post_layernorm)."""
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        self.embeddings = PatchEmbedding(
+            image_size=config.vision_image_size,
+            patch_size=config.vision_patch_size,
+            hidden_size=config.vision_hidden_size,
+        )
+        self.encoder = VisionEncoder(
+            num_layers=config.vision_num_hidden_layers,
+            hidden_size=config.vision_hidden_size,
+            intermediate_size=config.vision_intermediate_size,
+            num_heads=config.vision_num_attention_heads,
+            norm_eps=config.vision_norm_eps,
+        )
+
+    def forward(self, op: builder.OpBuilder, pixel_values):
+        hidden_states = self.embeddings(op, pixel_values)
+        return self.encoder(op, hidden_states)
+
+
+class _Phi4MMProjectionMLP(nn.Module):
+    """Sequential MLP: Linear → GELU → Linear.
+
+    Children named ``0`` and ``2`` to match HF Sequential indices.
+    """
+
+    def __init__(self, in_features: int, out_features: int):
+        super().__init__()
+        linear_0 = Linear(in_features, out_features)
+        linear_2 = Linear(out_features, out_features)
+        setattr(self, "0", linear_0)
+        setattr(self, "2", linear_2)
+        self._linears = (linear_0, linear_2)
+
+    def forward(self, op: builder.OpBuilder, x):
+        x = self._linears[0](op, x)
+        x = op.Gelu(x)
+        return self._linears[1](op, x)
+
+
+class _Phi4MMImageEmbedding(nn.Module):
+    """Phi4MM image embedding: SigLIP + projection + HD transform params."""
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        vision_hidden_size = config.vision_hidden_size
+        text_hidden_size = config.hidden_size
+
+        self.img_processor = _Phi4MMSigLIPEncoder(config)
+        self.img_projection = _Phi4MMProjectionMLP(vision_hidden_size, text_hidden_size)
+        self.glb_GN = nn.Parameter([1, 1, vision_hidden_size])
+        self.sub_GN = nn.Parameter([1, 1, 1, vision_hidden_size])
+
+    def forward(self, op: builder.OpBuilder, pixel_values):
+        vision_features = self.img_processor(op, pixel_values)
+        return self.img_projection(op, vision_features)
+
+
+class _Phi4MMAudioEmbedding(nn.Module):
+    """Phi4MM audio embedding: Conformer encoder + speech/vision projections."""
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        audio_dim = config.audio_attention_dim
+        text_hidden_size = config.hidden_size
+
+        self.encoder = ConformerEncoder(
+            input_size=config.audio_input_size or 80,
+            attention_dim=audio_dim,
+            attention_heads=config.audio_attention_heads,
+            num_blocks=config.audio_num_blocks,
+            linear_units=config.audio_linear_units,
+            kernel_size=config.audio_kernel_size or 3,
+            conv_channels=config.audio_conv_channels or audio_dim,
+            t5_bias_max_distance=config.audio_t5_bias_max_distance or 500,
+        )
+
+        # Audio projection ModuleDict: "speech" and "vision" branches
+        setattr(self, "audio_projection.speech", _Phi4MMProjectionMLP(audio_dim, text_hidden_size))
+        setattr(self, "audio_projection.vision", _Phi4MMProjectionMLP(audio_dim, text_hidden_size))
+        self._projections = (
+            getattr(self, "audio_projection.speech"),
+            getattr(self, "audio_projection.vision"),
+        )
+
+    def forward(self, op: builder.OpBuilder, audio_features):
+        audio_hidden = self.encoder(op, audio_features)
+        return self._projections[0](op, audio_hidden)
+
+
+class _Phi4MMImageAudioEmbedding(nn.Module):
+    """Combined image + audio embedding (embed_tokens_extend)."""
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        self.image_embed = _Phi4MMImageEmbedding(config)
+        self.audio_embed = _Phi4MMAudioEmbedding(config)
+
+    def forward(self, op: builder.OpBuilder, pixel_values):
+        return self.image_embed(op, pixel_values)
+
+
+class _Phi4MMMultiModalTextModel(nn.Module):
+    """Phi4MM inner model: text embeddings + multimodal mixing + LoRA decoder."""
+
+    def __init__(
+        self,
+        config: ArchitectureConfig,
+        lora_adapters: list[tuple[str, int, float]],
+    ):
+        super().__init__()
+        self.embed_tokens = Embedding(config.vocab_size, config.hidden_size, config.pad_token_id)
+        self.embed_tokens_extend = _Phi4MMImageAudioEmbedding(config)
+        self.layers = [
+            _LoRADecoderLayer(config, lora_adapters)
+            for _ in range(config.num_hidden_layers)
+        ]
+        for i, layer in enumerate(self.layers):
+            setattr(self, f"layers.{i}", layer)
+        self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.rotary_emb = initialize_rope(config)
+        self._input_mixer = InputMixer(image_token_id=config.image_token_id or 200010)
+
+    def forward(
+        self,
+        op: builder.OpBuilder,
+        input_ids,
+        attention_mask,
+        position_ids,
+        past_key_values=None,
+        pixel_values=None,
+    ):
+        if pixel_values is not None:
+            text_embeddings = self.embed_tokens(op, input_ids)
+            vision_embeddings = self.embed_tokens_extend(op, pixel_values)
+            hidden_states = self._input_mixer(
+                op, text_embeddings, vision_embeddings, input_ids
+            )
+        else:
+            hidden_states = self.embed_tokens(op, input_ids)
+
+        position_embeddings = self.rotary_emb(op, position_ids)
+        attention_bias = create_attention_bias(
+            op, input_ids=input_ids, attention_mask=attention_mask
+        )
+
+        present_key_values = []
+        past_kvs = past_key_values or [None] * len(self.layers)
+        for layer, past_kv in zip(self.layers, past_kvs):
+            hidden_states, present_kv = layer(
+                op,
+                hidden_states=hidden_states,
+                attention_bias=attention_bias,
+                position_embeddings=position_embeddings,
+                past_key_value=past_kv,
+            )
+            present_key_values.append(present_kv)
+
+        hidden_states = self.norm(op, hidden_states)
+        return hidden_states, present_key_values
+
+
+class Phi4MMMultiModalModel(nn.Module):
+    """Phi4-MM multimodal model with vision, audio, and LoRA text decoder.
+
+    Combines SigLIP vision encoder, Conformer audio encoder, and a text decoder
+    with LoRA adapters. For ``vision-language`` task, processes pixel_values
+    through vision encoder and mixes into text embeddings. For
+    ``text-generation`` task, uses text decoder only.
+    """
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        self.config = config
+        lora_adapters = _parse_lora_adapters(config)
+        self.model = _Phi4MMMultiModalTextModel(config, lora_adapters)
+        self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=False)
+
+    def forward(
+        self,
+        op: builder.OpBuilder,
+        input_ids,
+        attention_mask,
+        position_ids,
+        pixel_values=None,
+        past_key_values=None,
+    ):
+        hidden_states, present_key_values = self.model(
+            op,
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+            pixel_values=pixel_values,
+        )
+        logits = self.lm_head(op, hidden_states)
+        return logits, present_key_values
+
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
+        """Preprocess weights for the full multimodal model."""
+        state_dict = _preprocess_phi4mm_weights(self.config, state_dict)
+
+        # Fix vision position embedding shape: [num_patches, hidden] → [1, num_patches, hidden]
         for key in list(state_dict.keys()):
-            if ".base_layer." in key:
-                new_key = key.replace(".base_layer.", ".")
-                state_dict[new_key] = state_dict.pop(key)
-
-        for key in list(state_dict.keys()):
-            # Split qkv_proj base weight/bias
-            if ("qkv_proj.weight" in key or "qkv_proj.bias" in key) and "lora" not in key:
-                w = state_dict.pop(key)
-                base = key.split("qkv_proj.")[0]
-                suffix = key.split("qkv_proj.")[1]
-                state_dict[f"{base}q_proj.{suffix}"] = w[:q_size]
-                state_dict[f"{base}k_proj.{suffix}"] = w[q_size : q_size + kv_size]
-                state_dict[f"{base}v_proj.{suffix}"] = w[q_size + kv_size :]
-
-            # Split qkv_proj LoRA B weights (output dim split)
-            elif "qkv_proj.lora_B." in key:
-                w = state_dict.pop(key)
-                base = key.split("qkv_proj.")[0]
-                suffix = key.split("qkv_proj.")[1]
-                state_dict[f"{base}q_proj.{suffix}"] = w[:q_size]
-                state_dict[f"{base}k_proj.{suffix}"] = w[q_size : q_size + kv_size]
-                state_dict[f"{base}v_proj.{suffix}"] = w[q_size + kv_size :]
-
-            # Split qkv_proj LoRA A weights (same A for q/k/v)
-            elif "qkv_proj.lora_A." in key:
-                w = state_dict.pop(key)
-                base = key.split("qkv_proj.")[0]
-                suffix = key.split("qkv_proj.")[1]
-                state_dict[f"{base}q_proj.{suffix}"] = w
-                state_dict[f"{base}k_proj.{suffix}"] = w.clone()
-                state_dict[f"{base}v_proj.{suffix}"] = w.clone()
-
-            # Split gate_up_proj base weight/bias
-            elif ("gate_up_proj.weight" in key or "gate_up_proj.bias" in key) and "lora" not in key:
-                w = state_dict.pop(key)
-                base = key.split("gate_up_proj.")[0]
-                suffix = key.split("gate_up_proj.")[1]
-                state_dict[f"{base}gate_proj.{suffix}"] = w[:intermediate_size]
-                state_dict[f"{base}up_proj.{suffix}"] = w[intermediate_size:]
-
-            # Split gate_up_proj LoRA B weights (output dim split)
-            elif "gate_up_proj.lora_B." in key:
-                w = state_dict.pop(key)
-                base = key.split("gate_up_proj.")[0]
-                suffix = key.split("gate_up_proj.")[1]
-                state_dict[f"{base}gate_proj.{suffix}"] = w[:intermediate_size]
-                state_dict[f"{base}up_proj.{suffix}"] = w[intermediate_size:]
-
-            # Split gate_up_proj LoRA A weights (same A for gate/up)
-            elif "gate_up_proj.lora_A." in key:
-                w = state_dict.pop(key)
-                base = key.split("gate_up_proj.")[0]
-                suffix = key.split("gate_up_proj.")[1]
-                state_dict[f"{base}gate_proj.{suffix}"] = w
-                state_dict[f"{base}up_proj.{suffix}"] = w.clone()
-
-        # Weight tying
-        if self.config.tie_word_embeddings:
-            embed_key = "model.embed_tokens.weight"
-            lm_head_key = "lm_head.weight"
-            if lm_head_key not in state_dict and embed_key in state_dict:
-                state_dict[lm_head_key] = state_dict[embed_key]
+            if "img_processor.embeddings.position_embedding.weight" in key:
+                if state_dict[key].dim() == 2:
+                    state_dict[key] = state_dict[key].unsqueeze(0)
 
         return state_dict
 

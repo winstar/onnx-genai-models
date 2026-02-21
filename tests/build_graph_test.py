@@ -95,6 +95,24 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
             "original_max_position_embeddings": 128,
             "vision_lora": {"r": 4, "lora_alpha": 8},
             "speech_lora": {"r": 8, "lora_alpha": 16},
+            # Vision config (SigLIP, tiny)
+            "vision_hidden_size": 32,
+            "vision_intermediate_size": 64,
+            "vision_num_hidden_layers": 1,
+            "vision_num_attention_heads": 2,
+            "vision_image_size": 28,
+            "vision_patch_size": 14,
+            "vision_norm_eps": 1e-6,
+            # Audio config (Conformer, tiny)
+            "audio_attention_dim": 32,
+            "audio_attention_heads": 2,
+            "audio_num_blocks": 1,
+            "audio_linear_units": 64,
+            "audio_kernel_size": 3,
+            "audio_input_size": 16,
+            "audio_conv_channels": 32,
+            "audio_t5_bias_max_distance": 10,
+            "image_token_id": 200010,
         },
     ),
     ("qwen3", {"attn_qk_norm": True}),
@@ -177,8 +195,8 @@ class TestBuildGraph:
 class TestBuildGraphLoRA:
     """Verify LoRA-specific structure in Phi4MM graph."""
 
-    def test_lora_initializers_present(self):
-        config = _base_config(
+    def _phi4mm_config(self):
+        return _base_config(
             partial_rotary_factor=0.5,
             rope_type="longrope",
             rope_scaling={
@@ -188,7 +206,26 @@ class TestBuildGraphLoRA:
             original_max_position_embeddings=128,
             vision_lora={"r": 4, "lora_alpha": 8},
             speech_lora={"r": 8, "lora_alpha": 16},
+            vision_hidden_size=32,
+            vision_intermediate_size=64,
+            vision_num_hidden_layers=1,
+            vision_num_attention_heads=2,
+            vision_image_size=28,
+            vision_patch_size=14,
+            vision_norm_eps=1e-6,
+            audio_attention_dim=32,
+            audio_attention_heads=2,
+            audio_num_blocks=1,
+            audio_linear_units=64,
+            audio_kernel_size=3,
+            audio_input_size=16,
+            audio_conv_channels=32,
+            audio_t5_bias_max_distance=10,
+            image_token_id=200010,
         )
+
+    def test_lora_initializers_present(self):
+        config = self._phi4mm_config()
         model_cls = registry.get("phi4mm")
         module = model_cls(config)
         task = CausalLMTask()
@@ -208,3 +245,55 @@ class TestBuildGraphLoRA:
         assert len(vision_b) > 0, "Should have vision lora_B"
         assert len(speech_a) > 0, "Should have speech lora_A"
         assert len(speech_b) > 0, "Should have speech lora_B"
+
+
+class TestBuildGraphVisionLanguage:
+    """Verify Phi4MM builds with VisionLanguageTask."""
+
+    def test_phi4mm_vision_language_graph(self):
+        """Build Phi4MM with VisionLanguageTask and verify vision inputs/outputs."""
+        from onnx_genai_models.tasks import VisionLanguageTask
+
+        config = _base_config(
+            partial_rotary_factor=0.5,
+            rope_type="longrope",
+            rope_scaling={
+                "short_factor": _LONGROPE_FACTORS,
+                "long_factor": _LONGROPE_FACTORS,
+            },
+            original_max_position_embeddings=128,
+            vision_lora={"r": 4, "lora_alpha": 8},
+            speech_lora={"r": 8, "lora_alpha": 16},
+            vision_hidden_size=32,
+            vision_intermediate_size=64,
+            vision_num_hidden_layers=1,
+            vision_num_attention_heads=2,
+            vision_image_size=28,
+            vision_patch_size=14,
+            vision_norm_eps=1e-6,
+            audio_attention_dim=32,
+            audio_attention_heads=2,
+            audio_num_blocks=1,
+            audio_linear_units=64,
+            audio_kernel_size=3,
+            audio_input_size=16,
+            audio_conv_channels=32,
+            audio_t5_bias_max_distance=10,
+            image_token_id=200010,
+        )
+        model_cls = registry.get("phi4mm")
+        module = model_cls(config)
+        task = VisionLanguageTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "pixel_values" in input_names, "VisionLanguageTask should add pixel_values input"
+        assert "input_ids" in input_names
+        assert "logits" in {out.name for out in model.graph.outputs}
+
+        # Vision encoder initializers should be present in the graph
+        init_names = list(model.graph.initializers)
+        has_img_processor = any("img_processor" in n for n in init_names)
+        has_img_projection = any("img_projection" in n for n in init_names)
+        assert has_img_processor, "Should have SigLIP vision encoder initializers"
+        assert has_img_projection, "Should have image projection initializers"
