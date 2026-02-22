@@ -23,7 +23,13 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+import torch
+import transformers
+from PIL import Image
+from transformers.cache_utils import DynamicCache
 
+from onnx_genai_models import build, models
+from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._testing.comparison import (
     assert_generation_match,
     assert_logits_close,
@@ -84,10 +90,6 @@ _VL_TEXT_MODELS = [
 
 def _get_config(model_id: str, trust_remote_code: bool = False):
     """Load ArchitectureConfig for a model from HuggingFace."""
-    import transformers
-
-    from onnx_genai_models._configs import ArchitectureConfig
-
     hf_config = transformers.AutoConfig.from_pretrained(
         model_id, trust_remote_code=trust_remote_code
     )
@@ -141,8 +143,6 @@ class TestForwardNumerical:
 
     def test_prefill_logits_match(self, model_id: str, trust_remote_code: bool):
         """First forward pass (prefill) with a short prompt."""
-        from onnx_genai_models import build
-
         onnx_model = build(model_id, load_weights=True)
         torch_model, tokenizer = load_torch_model(model_id)
         config = _get_config(model_id, trust_remote_code)
@@ -165,8 +165,6 @@ class TestForwardNumerical:
 
     def test_decode_step_logits_match(self, model_id: str, trust_remote_code: bool):
         """Second forward pass (single-token decode with KV cache)."""
-        from onnx_genai_models import build
-
         onnx_model = build(model_id, load_weights=True)
         torch_model, tokenizer = load_torch_model(model_id)
         config = _get_config(model_id, trust_remote_code)
@@ -222,16 +220,14 @@ class TestGreedyGeneration:
 
     def test_generate_tokens_match(self, model_id: str, trust_remote_code: bool):
         """Generated token IDs should be identical for greedy decoding."""
-        from onnx_genai_models import build
-
-        onnx_model = build(model_id, load_weights=True)
+        onnx_model = build(model_id, dtype="f32", load_weights=True)
         torch_model, tokenizer = load_torch_model(model_id)
         config = _get_config(model_id, trust_remote_code)
 
         prompt = "Once upon a time"
         tokens = tokenizer(prompt, return_tensors="np")
         input_ids = tokens["input_ids"].astype(np.int64)
-        max_new = 10
+        max_new = 20
 
         session = OnnxModelSession(onnx_model)
         generator = OnnxGenerator(session, config)
@@ -249,6 +245,11 @@ class TestGreedyGeneration:
             eos_token_id=tokenizer.eos_token_id,
         )
 
+        onnx_text = tokenizer.decode(onnx_ids[0], skip_special_tokens=True)
+        torch_text = tokenizer.decode(torch_ids[0], skip_special_tokens=True)
+        print(f"\n[{model_id}] ONNX:  {onnx_text!r}")
+        print(f"[{model_id}] Torch: {torch_text!r}")
+
         assert_generation_match(onnx_ids[0].tolist(), torch_ids[0].tolist())
 
 
@@ -262,9 +263,6 @@ def _vl_text_forward(model, input_ids, attention_mask, position_ids, past_key_va
 
     Calls the model without visual inputs so only the text decoder runs.
     """
-    import torch
-    from transformers.cache_utils import DynamicCache
-
     device = next(model.parameters()).device
 
     ids_t = torch.from_numpy(input_ids).to(device)
@@ -316,8 +314,6 @@ class TestVLTextForward:
         self, model_id: str, module_class_name: str, trust_remote_code: bool,
     ):
         """Prefill with a short prompt, no image inputs."""
-        from onnx_genai_models import build, models
-
         module_class = getattr(models, module_class_name)
         onnx_model = build(
             model_id, module_class=module_class,
@@ -328,9 +324,7 @@ class TestVLTextForward:
         config = _get_config(model_id, trust_remote_code)
 
         prompt = "The capital of France is"
-        from transformers import AutoTokenizer
-
-        tokenizer = AutoTokenizer.from_pretrained(model_id)
+        tokenizer = transformers.AutoTokenizer.from_pretrained(model_id)
         tokens = tokenizer(prompt, return_tensors="np")
         input_ids = tokens["input_ids"].astype(np.int64)
         attention_mask = tokens["attention_mask"].astype(np.int64)
@@ -352,8 +346,6 @@ class TestVLTextForward:
         self, model_id: str, module_class_name: str, trust_remote_code: bool,
     ):
         """Single-token decode step with KV cache, no image inputs."""
-        from onnx_genai_models import build, models
-
         module_class = getattr(models, module_class_name)
         onnx_model = build(
             model_id, module_class=module_class,
@@ -364,9 +356,7 @@ class TestVLTextForward:
         config = _get_config(model_id, trust_remote_code)
 
         prompt = "Hello world"
-        from transformers import AutoTokenizer
-
-        tokenizer = AutoTokenizer.from_pretrained(model_id)
+        tokenizer = transformers.AutoTokenizer.from_pretrained(model_id)
         tokens = tokenizer(prompt, return_tensors="np")
         input_ids = tokens["input_ids"].astype(np.int64)
         attention_mask = tokens["attention_mask"].astype(np.int64)
@@ -403,6 +393,54 @@ class TestVLTextForward:
         session.close()
 
         assert_logits_close(onnx_out_2["logits"], torch_logits_2, rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("model_id,module_class_name,trust_remote_code", _VL_TEXT_MODELS)
+class TestVLTextGeneration:
+    """Compare greedy text generation between ONNX (text-only VL) and PyTorch."""
+
+    def test_generate_tokens_match(
+        self, model_id: str, module_class_name: str, trust_remote_code: bool,
+    ):
+        """Generated token IDs should be identical for greedy decoding."""
+        module_class = getattr(models, module_class_name)
+        onnx_model = build(
+            model_id, module_class=module_class,
+            task="text-generation", dtype="f32", load_weights=True,
+        )
+
+        torch_model, _, _ = load_torch_multimodal_model(model_id)
+        config = _get_config(model_id, trust_remote_code)
+
+        prompt = "Once upon a time"
+        tokenizer = transformers.AutoTokenizer.from_pretrained(model_id)
+        tokens = tokenizer(prompt, return_tensors="np")
+        input_ids = tokens["input_ids"].astype(np.int64)
+        max_new = 20
+
+        session = OnnxModelSession(onnx_model)
+        generator = OnnxGenerator(session, config)
+        onnx_ids = generator.generate(
+            input_ids,
+            max_new_tokens=max_new,
+            eos_token_id=tokenizer.eos_token_id,
+        )
+        session.close()
+
+        torch_ids = torch_generate_greedy(
+            torch_model,
+            input_ids,
+            max_new_tokens=max_new,
+            eos_token_id=tokenizer.eos_token_id,
+        )
+
+        onnx_text = tokenizer.decode(onnx_ids[0], skip_special_tokens=True)
+        torch_text = tokenizer.decode(torch_ids[0], skip_special_tokens=True)
+        print(f"\n[{model_id} text-only] ONNX:  {onnx_text!r}")
+        print(f"[{model_id} text-only] Torch: {torch_text!r}")
+
+        assert_generation_match(onnx_ids[0].tolist(), torch_ids[0].tolist())
 
 
 # ---------------------------------------------------------------------------
@@ -469,18 +507,12 @@ class TestVLFullForward:
 
     def test_prefill_logits_match(self, model_id: str, module_class_name: str):
         """Prefill with image + text prompt."""
-        import torch
-        from transformers import AutoProcessor
-
-        from onnx_genai_models import build, models
-
         module_class = getattr(models, module_class_name)
 
         # HF reference
         torch_model, _, _ = load_torch_multimodal_model(model_id)
 
-        processor = AutoProcessor.from_pretrained(model_id)
-        from PIL import Image
+        processor = transformers.AutoProcessor.from_pretrained(model_id)
 
         image = Image.open("testdata/pipeline-cat-chonk.jpeg")
         messages = [
@@ -564,4 +596,111 @@ class TestVLFullForward:
 
         assert_logits_close(
             onnx_out["logits"], hf_logits, rtol=2e-2, atol=2e-1,
+        )
+
+    def test_first_generated_token_matches(self, model_id: str, module_class_name: str):
+        """Generated tokens from VL prefill logits match HuggingFace generation."""
+        module_class = getattr(models, module_class_name)
+
+        torch_model, _, _ = load_torch_multimodal_model(model_id)
+
+        processor = transformers.AutoProcessor.from_pretrained(model_id)
+
+        image = Image.open("testdata/pipeline-cat-chonk.jpeg")
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image", "image": image},
+                    {"type": "text", "text": "Describe the image briefly."},
+                ],
+            }
+        ]
+        hf_inputs = processor.apply_chat_template(
+            messages,
+            tokenize=True,
+            add_generation_prompt=True,
+            return_dict=True,
+            return_tensors="pt",
+        )
+
+        # HF greedy generation
+        max_new = 20
+        with torch.no_grad():
+            hf_generated = torch_model.generate(
+                **hf_inputs, max_new_tokens=max_new, do_sample=False,
+            )
+        prompt_len = hf_inputs["input_ids"].shape[1]
+        hf_new_tokens = hf_generated[0, prompt_len:].tolist()
+        hf_text = processor.decode(hf_generated[0], skip_special_tokens=True)
+
+        # ONNX prefill
+        onnx_model = build(
+            model_id,
+            module_class=module_class,
+            dtype="f32",
+            load_weights=True,
+        )
+
+        config = _get_config(model_id)
+
+        input_ids = hf_inputs["input_ids"].numpy().astype(np.int64)
+        attention_mask = hf_inputs["attention_mask"].numpy().astype(np.int64)
+        pixel_values = hf_inputs["pixel_values"].numpy().astype(np.float32)
+        grid_thw = hf_inputs["image_grid_thw"].numpy().astype(np.int64)
+
+        with torch.no_grad():
+            embed = torch_model.model.language_model.get_input_embeddings()
+            inputs_embeds = embed(hf_inputs["input_ids"])
+            position_ids_3d = torch_model.model.compute_3d_position_ids(
+                input_ids=hf_inputs["input_ids"],
+                image_grid_thw=hf_inputs["image_grid_thw"],
+                attention_mask=hf_inputs["attention_mask"],
+                inputs_embeds=inputs_embeds,
+            )
+        position_ids = position_ids_3d.numpy().astype(np.int64)
+
+        spatial_merge_size = config.spatial_merge_size
+        cu_seqlens, rotary_pos_ids = _compute_vision_inputs(
+            grid_thw, spatial_merge_size,
+        )
+
+        with torch.no_grad():
+            vision_pos_embeds = torch_model.model.visual.fast_pos_embed_interpolate(
+                hf_inputs["image_grid_thw"]
+            ).numpy().astype(np.float32)
+
+        feeds = {
+            "input_ids": input_ids,
+            "attention_mask": attention_mask,
+            "position_ids": position_ids,
+            "pixel_values": pixel_values,
+            "cu_seqlens": cu_seqlens,
+            "rotary_pos_ids": rotary_pos_ids,
+            "vision_pos_embeds": vision_pos_embeds,
+        }
+        for i in range(config.num_hidden_layers):
+            kv_shape = (1, config.num_key_value_heads, 0, config.head_dim)
+            feeds[f"past_key_values.{i}.key"] = np.zeros(kv_shape, dtype=np.float32)
+            feeds[f"past_key_values.{i}.value"] = np.zeros(kv_shape, dtype=np.float32)
+
+        session = OnnxModelSession(onnx_model)
+        onnx_out = session.run(feeds)
+        session.close()
+
+        # Compare first generated token (argmax of last prefill logit)
+        onnx_first_token = int(np.argmax(onnx_out["logits"][0, -1, :]))
+        onnx_text = processor.decode(
+            list(input_ids[0]) + [onnx_first_token],
+            skip_special_tokens=True,
+        )
+
+        print(f"\n[{model_id} VL] HF generated:           {hf_text!r}")
+        print(f"[{model_id} VL] ONNX first token decode: {onnx_text!r}")
+        print(f"[{model_id} VL] HF  new token IDs: {hf_new_tokens}")
+        print(f"[{model_id} VL] ONNX first token:  {onnx_first_token}")
+
+        assert onnx_first_token == hf_new_tokens[0], (
+            f"First generated token differs: ONNX={onnx_first_token}, "
+            f"HF={hf_new_tokens[0]}"
         )
