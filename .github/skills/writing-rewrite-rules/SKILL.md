@@ -147,7 +147,7 @@ result = op.Squeeze(x, [0])
 
 ### Custom / domain-specific ops
 
-Use `op.op(...)` to emit ops from non-default domains:
+Use `op.op(...)` to emit single-output ops from non-default domains:
 
 ```python
 op.op(
@@ -160,13 +160,66 @@ op.op(
 
 Pass `None` in the inputs list for optional inputs that should be left empty.
 
+### Multi-output custom ops
+
+Use `op.op_multi_out(...)` for ops with multiple outputs.
+**`op.op()` returns a single `ir.Value`; `op.op_multi_out()` returns
+`Sequence[ir.Value]`.**
+
+```python
+outputs = op.op_multi_out(
+    "GroupQueryAttention",
+    inputs=[q, k, v, past_key, past_value, seqlens_k, total_seq_len],
+    domain="com.microsoft",
+    attributes={"num_heads": num_heads, "kv_num_heads": kv_num_heads},
+    num_outputs=3,
+)
+attn_out, present_key, present_value = outputs[0], outputs[1], outputs[2]
+```
+
+### Matching patterns with shared intermediate values
+
+The rewriter will **not** match a pattern if an intermediate node's output
+has consumers outside the matched subgraph.  For example, matching
+`Add → RMSNorm` will fail if the `Add` output is also used by a downstream
+residual connection.
+
+**Workaround:** Match only the end node, then trace back in `check()`:
+
+```python
+def pattern(self, op, add_out, weight):
+    # Only match RMSNorm — don't include Add in the pattern
+    return op.RMSNormalization(add_out, weight, _allow_other_attributes=True)
+
+def check(self, context, add_out, **_):
+    result = MatchResult()
+    producer = add_out.producer()
+    if producer is None or producer.op_type != "Add":
+        return result.fail("Input is not from Add")
+    if len(list(add_out.uses())) < 2:
+        return result.fail("Add has only 1 consumer")
+    return result
+
+def rewrite(self, op, add_out, weight, **_):
+    add_node = add_out.producer()
+    input_a, input_b = add_node.inputs[0], add_node.inputs[1]
+    # Create fused op and reroute the shared output
+    outputs = op.op_multi_out("FusedOp", inputs=[input_a, input_b, weight], ...)
+    add_out.replace_all_uses_with(outputs[1])  # reroute skip connection
+    return outputs[0]  # return the primary output
+```
+
 ## File organization
 
 ```
 src/onnx_genai_models/rewrite_rules/
-├── __init__.py                    # Public exports
-├── _packed_attention.py           # Rule implementation (private module)
-└── _packed_attention_test.py      # Unit tests (next to source)
+├── __init__.py                          # Public exports
+├── _packed_attention.py                 # Rule implementation (private module)
+├── _packed_attention_test.py            # Unit tests (next to source)
+├── _group_query_attention.py            # Attention → GQA rule
+├── _group_query_attention_test.py       # GQA rule tests
+├── _skip_norm.py                        # Add+RMSNorm → SkipNorm rule
+└── _skip_norm_test.py                   # SkipNorm rule tests
 ```
 
 ### Conventions
@@ -236,9 +289,13 @@ class TestPackedAttentionRules:
 
 ## Reference files
 
-- **Full rule implementation:**
-  `src/onnx_genai_models/rewrite_rules/_packed_attention.py`
-- **Test example:**
-  `src/onnx_genai_models/rewrite_rules/_packed_attention_test.py`
+- **Full rule implementations:**
+  - `src/onnx_genai_models/rewrite_rules/_packed_attention.py` — Block-diagonal → PackedMHA
+  - `src/onnx_genai_models/rewrite_rules/_group_query_attention.py` — Attention → GQA
+  - `src/onnx_genai_models/rewrite_rules/_skip_norm.py` — Add+RMSNorm → SkipNorm
+- **Test examples:**
+  - `src/onnx_genai_models/rewrite_rules/_packed_attention_test.py`
+  - `src/onnx_genai_models/rewrite_rules/_group_query_attention_test.py`
+  - `src/onnx_genai_models/rewrite_rules/_skip_norm_test.py`
 - **Exports:**
   `src/onnx_genai_models/rewrite_rules/__init__.py`
