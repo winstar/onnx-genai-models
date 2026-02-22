@@ -348,7 +348,6 @@ class Qwen3VLVisionModel(nn.Module):
         in_channels: int = 3,
         out_hidden_size: int | None = None,
         spatial_merge_size: int = 2,
-        num_position_embeddings: int = 2304,
         deepstack_visual_indexes: list[int] | None = None,
     ):
         super().__init__()
@@ -373,12 +372,6 @@ class Qwen3VLVisionModel(nn.Module):
 
         self.rotary_pos_emb = Qwen3VLVisionRotaryEmbedding(
             head_dim=head_dim,
-        )
-
-        # Learned position embeddings (nn.Embedding in HF)
-        self.pos_embed = nn.Parameter(
-            [num_position_embeddings, hidden_size],
-            name="pos_embed.weight",
         )
 
         self.blocks = nn.ModuleList([
@@ -409,7 +402,7 @@ class Qwen3VLVisionModel(nn.Module):
         hidden_states,
         cu_seqlens,
         rotary_pos_ids,
-        position_ids,
+        vision_pos_embeds,
     ):
         """Run the vision encoder.
 
@@ -420,8 +413,9 @@ class Qwen3VLVisionModel(nn.Module):
                 for packed attention boundaries.
             rotary_pos_ids: 2D position indices ``(total_patches, 2)``
                 with ``[h_pos, w_pos]`` per token for rotary embeddings.
-            position_ids: Indices for learned position embedding lookup
-                ``(total_patches,)``.
+            vision_pos_embeds: Precomputed interpolated position embeddings
+                ``(total_patches, hidden_size)``. Computed on the host via
+                bilinear interpolation from the learned 2D position grid.
 
         Returns:
             Tuple of ``(merged_hidden_states, *deepstack_features)`` where
@@ -432,9 +426,8 @@ class Qwen3VLVisionModel(nn.Module):
         # Patch embedding
         hidden_states = self.patch_embed(op, hidden_states)
 
-        # Add learned position embeddings
-        pos_emb = op.Gather(self.pos_embed, position_ids)
-        hidden_states = op.Add(hidden_states, pos_emb)
+        # Add precomputed interpolated position embeddings
+        hidden_states = op.Add(hidden_states, vision_pos_embeds)
 
         # Compute rotary embeddings for vision attention
         position_embeddings = self.rotary_pos_emb(op, rotary_pos_ids)

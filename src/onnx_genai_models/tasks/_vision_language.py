@@ -148,7 +148,7 @@ class Qwen3VLVisionLanguageTask(ModelTask):
         - pixel_values: [total_patches, pixel_dim] FLOAT
         - cu_seqlens: [num_sub_seqs + 1] INT64
         - rotary_pos_ids: [total_patches, 2] INT64 (h_pos, w_pos)
-        - vision_position_ids: [total_patches] INT64
+        - vision_pos_embeds: [total_patches, vision_hidden_size] FLOAT
         - past_key_values.{i}.key/value
 
     Outputs:
@@ -206,11 +206,12 @@ class Qwen3VLVisionLanguageTask(ModelTask):
             shape=ir.Shape([total_patches, 2]),
             type=ir.TensorType(ir.DataType.INT64),
         )
-        # Learned position embedding indices for vision
-        vision_position_ids = ir.Value(
-            name="vision_position_ids",
-            shape=ir.Shape([total_patches]),
-            type=ir.TensorType(ir.DataType.INT64),
+        # Precomputed interpolated position embeddings for vision encoder
+        vision_hidden_size = ir.SymbolicDim("vision_hidden_size")
+        vision_pos_embeds = ir.Value(
+            name="vision_pos_embeds",
+            shape=ir.Shape([total_patches, vision_hidden_size]),
+            type=ir.TensorType(config.dtype),
         )
 
         graph_inputs = [
@@ -220,7 +221,7 @@ class Qwen3VLVisionLanguageTask(ModelTask):
             pixel_values,
             cu_seqlens,
             rotary_pos_ids,
-            vision_position_ids,
+            vision_pos_embeds,
         ]
 
         num_hidden_layers = config.num_hidden_layers
@@ -260,7 +261,7 @@ class Qwen3VLVisionLanguageTask(ModelTask):
             pixel_values=pixel_values,
             cu_seqlens=cu_seqlens,
             rotary_pos_ids=rotary_pos_ids,
-            vision_position_ids=vision_position_ids,
+            vision_pos_embeds=vision_pos_embeds,
             past_key_values=past_key_values,
         )
 

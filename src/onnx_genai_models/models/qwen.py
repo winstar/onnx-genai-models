@@ -102,6 +102,9 @@ class _Qwen3VLTextModel(nn.Module):
         )
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
+        self.input_mixer = InputMixer(
+            image_token_id=config.image_token_id or 0,
+        )
 
     def forward(
         self,
@@ -111,9 +114,15 @@ class _Qwen3VLTextModel(nn.Module):
         position_ids,
         past_key_values: list | None = None,
         inputs_embeds=None,
+        vision_embeddings=None,
         deepstack_visual_embeds: list | None = None,
     ):
-        if inputs_embeds is not None:
+        if vision_embeddings is not None and inputs_embeds is None:
+            text_embeddings = self.embed_tokens(op, input_ids)
+            hidden_states = self.input_mixer(
+                op, text_embeddings, vision_embeddings, input_ids,
+            )
+        elif inputs_embeds is not None:
             hidden_states = inputs_embeds
         else:
             hidden_states = self.embed_tokens(op, input_ids)
@@ -193,9 +202,6 @@ class _Qwen3VLForMultimodalLM(nn.Module):
         self.config = config
         self.model = _Qwen3VLTextModel(config)
         self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=False)
-        self.input_mixer = InputMixer(
-            image_token_id=config.image_token_id or 0,
-        )
 
     def forward(
         self,
@@ -207,21 +213,13 @@ class _Qwen3VLForMultimodalLM(nn.Module):
         vision_embeddings=None,
         deepstack_visual_embeds: list | None = None,
     ):
-        if vision_embeddings is not None:
-            text_embeddings = self.model.embed_tokens(op, input_ids)
-            inputs_embeds = self.input_mixer(
-                op, text_embeddings, vision_embeddings, input_ids,
-            )
-        else:
-            inputs_embeds = None
-
         hidden_states, present_key_values = self.model(
             op,
             input_ids=input_ids,
             attention_mask=attention_mask,
             position_ids=position_ids,
             past_key_values=past_key_values,
-            inputs_embeds=inputs_embeds,
+            vision_embeddings=vision_embeddings,
             deepstack_visual_embeds=deepstack_visual_embeds,
         )
         logits = self.lm_head(op, hidden_states)
@@ -265,7 +263,6 @@ class Qwen3VLCausalLMModel(nn.Module):
             in_channels=config.vision_in_channels,
             out_hidden_size=config.vision_out_hidden_size or config.hidden_size,
             spatial_merge_size=config.spatial_merge_size,
-            num_position_embeddings=config.vision_num_position_embeddings or 2304,
             deepstack_visual_indexes=config.deepstack_visual_indexes or [],
         )
 
@@ -281,7 +278,7 @@ class Qwen3VLCausalLMModel(nn.Module):
         pixel_values,
         cu_seqlens,
         rotary_pos_ids,
-        vision_position_ids,
+        vision_pos_embeds,
         past_key_values: list | None = None,
     ):
         """Full vision-language forward pass.
@@ -297,8 +294,8 @@ class Qwen3VLCausalLMModel(nn.Module):
                 attention ``(num_sub_seqs + 1,)``.
             rotary_pos_ids: 2D vision rotary position IDs
                 ``(total_patches, 2)`` with ``[h_pos, w_pos]``.
-            vision_position_ids: Indices for learned vision position
-                embeddings ``(total_patches,)``.
+            vision_pos_embeds: Precomputed interpolated position embeddings
+                ``(total_patches, vision_hidden_size)``.
             past_key_values: Optional KV cache.
 
         Returns:
@@ -310,7 +307,7 @@ class Qwen3VLCausalLMModel(nn.Module):
             hidden_states=pixel_values,
             cu_seqlens=cu_seqlens,
             rotary_pos_ids=rotary_pos_ids,
-            position_ids=vision_position_ids,
+            vision_pos_embeds=vision_pos_embeds,
         )
 
         # Separate merged features from deepstack features
@@ -339,13 +336,37 @@ class Qwen3VLCausalLMModel(nn.Module):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Handle weight tying for the language model component."""
+        """Map HuggingFace weight names to the ONNX model's parameter names.
+
+        HF keys use ``model.`` prefix and flatten the language model:
+        ``model.language_model.layers.*``, ``model.visual.*``.
+        Our model uses ``language_model.model.layers.*``, ``visual.*``.
+        """
+        renamed: dict[str, torch.Tensor] = {}
+        for key, value in state_dict.items():
+            new_key = key
+            # Strip outer ``model.`` prefix
+            if new_key.startswith("model."):
+                new_key = new_key[len("model."):]
+            # Skip pos_embed — interpolated on the host, not in the graph
+            if "pos_embed" in new_key and "visual" in key:
+                continue
+            # HF flattens language_model.model → language_model; restore it
+            if new_key.startswith("language_model.") and not new_key.startswith(
+                "language_model.lm_head"
+            ):
+                new_key = new_key.replace(
+                    "language_model.", "language_model.model.", 1
+                )
+            renamed[new_key] = value
+
+        # Handle weight tying
         config = self.config
         if config.tie_word_embeddings:
             embed_key = "language_model.model.embed_tokens.weight"
             head_key = "language_model.lm_head.weight"
-            if head_key not in state_dict and embed_key in state_dict:
-                state_dict[head_key] = state_dict[embed_key]
-            elif embed_key not in state_dict and head_key in state_dict:
-                state_dict[embed_key] = state_dict[head_key]
-        return state_dict
+            if head_key not in renamed and embed_key in renamed:
+                renamed[head_key] = renamed[embed_key]
+            elif embed_key not in renamed and head_key in renamed:
+                renamed[embed_key] = renamed[head_key]
+        return renamed

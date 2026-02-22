@@ -403,3 +403,165 @@ class TestVLTextForward:
         session.close()
 
         assert_logits_close(onnx_out_2["logits"], torch_logits_2, rtol=1e-3, atol=1e-3)
+
+
+# ---------------------------------------------------------------------------
+# Full VL model integration tests (with image input)
+# ---------------------------------------------------------------------------
+
+
+def _compute_vision_inputs(grid_thw: np.ndarray, spatial_merge_size: int = 2):
+    """Compute cu_seqlens and rotary_pos_ids from grid_thw.
+
+    Replicates the preprocessing done internally by HuggingFace's
+    Qwen3VLVisionModel to produce the explicit inputs needed by the ONNX model.
+
+    Args:
+        grid_thw: (num_images, 3) int64 array with [T, H, W] per image.
+        spatial_merge_size: Spatial merge factor (default 2).
+
+    Returns:
+        Tuple of (cu_seqlens, rotary_pos_ids) as numpy arrays.
+    """
+    cu_lens = []
+    pos_ids_list = []
+    total = 0
+    for t, h, w in grid_thw:
+        patch_count = h * w
+        for _ in range(t):
+            total += patch_count
+            cu_lens.append(total)
+
+        # Compute 2D rotary position IDs (row, col) for each patch
+        merged_h, merged_w = h // spatial_merge_size, w // spatial_merge_size
+        for _ in range(t):
+            for bh in range(merged_h):
+                for bw in range(merged_w):
+                    for ih in range(spatial_merge_size):
+                        for iw in range(spatial_merge_size):
+                            row = bh * spatial_merge_size + ih
+                            col = bw * spatial_merge_size + iw
+                            pos_ids_list.append([row, col])
+
+    cu_seqlens = np.array([0] + cu_lens, dtype=np.int64)
+    rotary_pos_ids = np.array(pos_ids_list, dtype=np.int64)
+
+    return cu_seqlens, rotary_pos_ids
+
+
+_VL_FULL_MODELS = [
+    pytest.param(
+        "Qwen/Qwen3-VL-2B-Instruct",
+        "Qwen3VLCausalLMModel",
+        id="qwen3-vl-2b-full",
+    ),
+]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("model_id,module_class_name", _VL_FULL_MODELS)
+class TestVLFullForward:
+    """Full VL forward pass parity (with image pixels).
+
+    Builds the ONNX VL model with vision encoder and text decoder,
+    processes an image, and compares logits against HuggingFace.
+    """
+
+    def test_prefill_logits_match(self, model_id: str, module_class_name: str):
+        """Prefill with image + text prompt."""
+        import torch
+        from transformers import AutoProcessor
+
+        from onnx_genai_models import build, models
+
+        module_class = getattr(models, module_class_name)
+
+        # HF reference
+        torch_model, _, _ = load_torch_multimodal_model(model_id)
+
+        processor = AutoProcessor.from_pretrained(model_id)
+        from PIL import Image
+
+        image = Image.open("testdata/pipeline-cat-chonk.jpeg")
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image", "image": image},
+                    {"type": "text", "text": "What is this?"},
+                ],
+            }
+        ]
+        hf_inputs = processor.apply_chat_template(
+            messages,
+            tokenize=True,
+            add_generation_prompt=True,
+            return_dict=True,
+            return_tensors="pt",
+        )
+
+        with torch.no_grad():
+            hf_out = torch_model(**hf_inputs, use_cache=False)
+        hf_logits = hf_out.logits.cpu().numpy()
+
+        # Build ONNX model
+        onnx_model = build(
+            model_id,
+            module_class=module_class,
+            dtype="f32",
+            load_weights=True,
+        )
+
+        config = _get_config(model_id)
+
+        # Prepare ONNX feeds
+        input_ids = hf_inputs["input_ids"].numpy().astype(np.int64)
+        attention_mask = hf_inputs["attention_mask"].numpy().astype(np.int64)
+        pixel_values = hf_inputs["pixel_values"].numpy().astype(np.float32)
+        grid_thw = hf_inputs["image_grid_thw"].numpy().astype(np.int64)
+
+        # Compute 3D position_ids using HF model helper
+        with torch.no_grad():
+            embed = torch_model.model.language_model.get_input_embeddings()
+            inputs_embeds = embed(hf_inputs["input_ids"])
+            position_ids_3d = torch_model.model.compute_3d_position_ids(
+                input_ids=hf_inputs["input_ids"],
+                image_grid_thw=hf_inputs["image_grid_thw"],
+                attention_mask=hf_inputs["attention_mask"],
+                inputs_embeds=inputs_embeds,
+            )
+        position_ids = position_ids_3d.numpy().astype(np.int64)
+
+        # Compute vision inputs from grid_thw
+        spatial_merge_size = config.spatial_merge_size
+        cu_seqlens, rotary_pos_ids = _compute_vision_inputs(
+            grid_thw, spatial_merge_size,
+        )
+
+        # Compute interpolated position embeddings using HF's method
+        with torch.no_grad():
+            vision_pos_embeds = torch_model.model.visual.fast_pos_embed_interpolate(
+                hf_inputs["image_grid_thw"]
+            ).numpy().astype(np.float32)
+
+        feeds = {
+            "input_ids": input_ids,
+            "attention_mask": attention_mask,
+            "position_ids": position_ids,
+            "pixel_values": pixel_values,
+            "cu_seqlens": cu_seqlens,
+            "rotary_pos_ids": rotary_pos_ids,
+            "vision_pos_embeds": vision_pos_embeds,
+        }
+        for i in range(config.num_hidden_layers):
+            kv_shape = (1, config.num_key_value_heads, 0, config.head_dim)
+            feeds[f"past_key_values.{i}.key"] = np.zeros(kv_shape, dtype=np.float32)
+            feeds[f"past_key_values.{i}.value"] = np.zeros(kv_shape, dtype=np.float32)
+
+        session = OnnxModelSession(onnx_model)
+        onnx_out = session.run(feeds)
+        session.close()
+
+        assert_logits_close(
+            onnx_out["logits"], hf_logits, rtol=2e-2, atol=2e-1,
+        )
