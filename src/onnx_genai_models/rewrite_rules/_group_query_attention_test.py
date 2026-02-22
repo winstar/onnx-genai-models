@@ -32,6 +32,30 @@ class TestGroupQueryAttentionRules:
         assert counts_after.get("Attention", 0) == 0
         assert counts_after["GroupQueryAttention"] == 28
 
+    def test_absorbs_rotary_embedding(self):
+        """RotaryEmbedding ops are absorbed into GQA with do_rotary=1."""
+        model = build("Qwen/Qwen3-0.6B", load_weights=False)
+        counts_before = _count_ops(model)
+        assert counts_before["RotaryEmbedding"] == 56
+
+        rewrite(model, pattern_rewrite_rules=group_query_attention_rules())
+
+        counts_after = _count_ops(model)
+        assert counts_after.get("RotaryEmbedding", 0) == 0
+        assert counts_after["GroupQueryAttention"] == 28
+
+    def test_absorbs_rotary_without_qk_norm(self):
+        """Models without QK norm also get rotary absorbed."""
+        model = build("HuggingFaceTB/SmolLM2-135M-Instruct", load_weights=False)
+        counts_before = _count_ops(model)
+        assert counts_before["RotaryEmbedding"] == 60
+
+        rewrite(model, pattern_rewrite_rules=group_query_attention_rules())
+
+        counts_after = _count_ops(model)
+        assert counts_after.get("RotaryEmbedding", 0) == 0
+        assert counts_after["GroupQueryAttention"] == 30
+
     def test_preserves_non_matching_model(self):
         """Vision encoder attention (no KV cache) is not replaced."""
         model = build(
