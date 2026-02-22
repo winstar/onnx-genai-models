@@ -12,7 +12,7 @@ Example::
     from onnxscript.rewriter import rewrite
 
     model = build("Qwen/Qwen3-VL-2B-Instruct")
-    rewrite(model, rules=packed_attention_rules())
+    rewrite(model, pattern_rewrite_rules=packed_attention_rules())
 """
 
 __all__ = ["packed_attention_rules"]
