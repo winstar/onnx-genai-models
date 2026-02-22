@@ -30,7 +30,11 @@ from onnx_genai_models._testing.comparison import (
 )
 from onnx_genai_models._testing.generation import OnnxGenerator, torch_generate_greedy
 from onnx_genai_models._testing.ort_inference import OnnxModelSession
-from onnx_genai_models._testing.torch_reference import load_torch_model, torch_forward
+from onnx_genai_models._testing.torch_reference import (
+    load_torch_model,
+    load_torch_multimodal_model,
+    torch_forward,
+)
 
 # ---------------------------------------------------------------------------
 # Model catalogue: small models for each supported architecture
@@ -62,8 +66,19 @@ _TEXT_MODELS = [
     pytest.param("allenai/OLMo-1B-hf", False, id="olmo-1b"),
     # MoE
     pytest.param("microsoft/Phi-tiny-MoE-instruct", True, id="phi-tiny-moe"),
-    # Qwen3-VL (text decoder only — tests language_model prefix stripping)
-    pytest.param("Qwen/Qwen3-VL-2B-Instruct", False, id="qwen3-vl-2b"),
+]
+
+# ---------------------------------------------------------------------------
+# Vision-language models tested with text-only forward
+#
+# These use AutoModelForImageTextToText + text-only forward (no pixel_values)
+# and build the ONNX text-only variant with an explicit module_class override.
+# ---------------------------------------------------------------------------
+
+_VL_TEXT_MODELS = [
+    # (model_id, module_class_name, trust_remote_code)
+    pytest.param("Qwen/Qwen2.5-VL-3B-Instruct", "Qwen25VLCausalLMModel", False, id="qwen2.5-vl-3b-text"),
+    pytest.param("Qwen/Qwen3-VL-2B-Instruct", "Qwen3VLTextModel", False, id="qwen3-vl-2b-text"),
 ]
 
 
@@ -235,3 +250,156 @@ class TestGreedyGeneration:
         )
 
         assert_generation_match(onnx_ids[0].tolist(), torch_ids[0].tolist())
+
+
+# ---------------------------------------------------------------------------
+# Vision-language text-only forward tests
+# ---------------------------------------------------------------------------
+
+
+def _vl_text_forward(model, input_ids, attention_mask, position_ids, past_key_values=None):
+    """Text-only forward pass on a HuggingFace VL model (no pixel_values).
+
+    Calls the model without visual inputs so only the text decoder runs.
+    """
+    import torch
+    from transformers.cache_utils import DynamicCache
+
+    device = next(model.parameters()).device
+
+    ids_t = torch.from_numpy(input_ids).to(device)
+    mask_t = torch.from_numpy(attention_mask).to(device)
+    pos_t = torch.from_numpy(position_ids).to(device)
+
+    kwargs: dict = {
+        "input_ids": ids_t,
+        "attention_mask": mask_t,
+        "position_ids": pos_t,
+        "use_cache": True,
+    }
+
+    if past_key_values is not None:
+        cache = DynamicCache()
+        for layer_idx, (k, v) in enumerate(past_key_values):
+            cache.update(
+                torch.from_numpy(k).to(device),
+                torch.from_numpy(v).to(device),
+                layer_idx,
+            )
+        kwargs["past_key_values"] = cache
+
+    with torch.no_grad():
+        outputs = model(**kwargs)
+
+    logits = outputs.logits.cpu().numpy()
+
+    present_kv = []
+    cache = outputs.past_key_values
+    for layer_idx in range(len(cache.layers)):
+        k = cache.layers[layer_idx].keys.cpu().numpy()
+        v = cache.layers[layer_idx].values.cpu().numpy()
+        present_kv.append((k, v))
+
+    return logits, present_kv
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("model_id,module_class_name,trust_remote_code", _VL_TEXT_MODELS)
+class TestVLTextForward:
+    """Text-only forward pass parity for VL models.
+
+    Builds the ONNX text-only variant (stripping visual weights) and
+    compares against the HuggingFace VL model called without pixel_values.
+    """
+
+    def test_prefill_logits_match(
+        self, model_id: str, module_class_name: str, trust_remote_code: bool,
+    ):
+        """Prefill with a short prompt, no image inputs."""
+        from onnx_genai_models import build, models
+
+        module_class = getattr(models, module_class_name)
+        onnx_model = build(
+            model_id, module_class=module_class,
+            task="text-generation", dtype="f32", load_weights=True,
+        )
+
+        torch_model, _, _ = load_torch_multimodal_model(model_id)
+        config = _get_config(model_id, trust_remote_code)
+
+        prompt = "The capital of France is"
+        from transformers import AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(model_id)
+        tokens = tokenizer(prompt, return_tensors="np")
+        input_ids = tokens["input_ids"].astype(np.int64)
+        attention_mask = tokens["attention_mask"].astype(np.int64)
+        seq_len = input_ids.shape[1]
+        position_ids = np.arange(seq_len, dtype=np.int64)[np.newaxis, :]
+
+        torch_logits, _ = _vl_text_forward(
+            torch_model, input_ids, attention_mask, position_ids,
+        )
+
+        session = OnnxModelSession(onnx_model)
+        feeds = _make_prefill_feeds(config, input_ids, attention_mask, position_ids)
+        onnx_outputs = session.run(feeds)
+        session.close()
+
+        assert_logits_close(onnx_outputs["logits"], torch_logits, rtol=1e-3, atol=1e-3)
+
+    def test_decode_step_logits_match(
+        self, model_id: str, module_class_name: str, trust_remote_code: bool,
+    ):
+        """Single-token decode step with KV cache, no image inputs."""
+        from onnx_genai_models import build, models
+
+        module_class = getattr(models, module_class_name)
+        onnx_model = build(
+            model_id, module_class=module_class,
+            task="text-generation", dtype="f32", load_weights=True,
+        )
+
+        torch_model, _, _ = load_torch_multimodal_model(model_id)
+        config = _get_config(model_id, trust_remote_code)
+
+        prompt = "Hello world"
+        from transformers import AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(model_id)
+        tokens = tokenizer(prompt, return_tensors="np")
+        input_ids = tokens["input_ids"].astype(np.int64)
+        attention_mask = tokens["attention_mask"].astype(np.int64)
+        seq_len = input_ids.shape[1]
+        position_ids = np.arange(seq_len, dtype=np.int64)[np.newaxis, :]
+
+        # Prefill
+        torch_logits_1, torch_kv = _vl_text_forward(
+            torch_model, input_ids, attention_mask, position_ids,
+        )
+
+        session = OnnxModelSession(onnx_model)
+        feeds = _make_prefill_feeds(config, input_ids, attention_mask, position_ids)
+        onnx_out_1 = session.run(feeds)
+
+        # Decode step
+        next_token = np.argmax(torch_logits_1[:, -1, :], axis=-1, keepdims=True)
+        decode_input_ids = next_token.astype(np.int64)
+        decode_attention_mask = np.ones((1, seq_len + 1), dtype=np.int64)
+        decode_position_ids = np.array([[seq_len]], dtype=np.int64)
+
+        torch_logits_2, _ = _vl_text_forward(
+            torch_model,
+            decode_input_ids,
+            decode_attention_mask,
+            decode_position_ids,
+            past_key_values=torch_kv,
+        )
+
+        decode_feeds = _make_decode_feeds(
+            config, decode_input_ids, decode_attention_mask, decode_position_ids, onnx_out_1,
+        )
+        onnx_out_2 = session.run(decode_feeds)
+        session.close()
+
+        assert_logits_close(onnx_out_2["logits"], torch_logits_2, rtol=1e-3, atol=1e-3)

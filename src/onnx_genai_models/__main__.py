@@ -103,6 +103,8 @@ def _save_model(
 
 def _cmd_build(args: argparse.Namespace) -> None:
     """Execute the 'build' subcommand."""
+    import dataclasses
+
     load_weights = not args.no_weights
     task = args.task
     trust_remote_code = args.trust_remote_code
@@ -121,7 +123,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
                 hf_config = hf_config.text_config
             config = _config_from_hf(hf_config, parent_config=parent_config)
             if dtype_override is not None:
-                config.dtype = dtype_override
+                config = dataclasses.replace(config, dtype=dtype_override)
             if task is None:
                 task = _default_task_for_model(model_type)
             module_class = registry.get(model_type)
@@ -133,7 +135,10 @@ def _cmd_build(args: argparse.Namespace) -> None:
                     state_dict = model_module.preprocess_weights(state_dict)
                 pkg.apply_weights(state_dict)
         else:
-            pkg = build_package(args.model, task=task, load_weights=load_weights, trust_remote_code=trust_remote_code)
+            pkg = build_package(
+                args.model, task=task, dtype=dtype_override,
+                load_weights=load_weights, trust_remote_code=trust_remote_code,
+            )
 
         for name, model in pkg.items():
             model_path = os.path.join(output_dir, f"{name}.onnx")
@@ -150,7 +155,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
                 hf_config = hf_config.text_config
             config = _config_from_hf(hf_config, parent_config=parent_config)
             if dtype_override is not None:
-                config.dtype = dtype_override
+                config = dataclasses.replace(config, dtype=dtype_override)
             if task is None:
                 task = _default_task_for_model(model_type)
             module_class = registry.get(model_type)
@@ -164,7 +169,10 @@ def _cmd_build(args: argparse.Namespace) -> None:
                     state_dict = model_module.preprocess_weights(state_dict)
                 apply_weights(onnx_model, state_dict)
         else:
-            onnx_model = build(args.model, task=task, load_weights=load_weights, trust_remote_code=trust_remote_code)
+            onnx_model = build(
+                args.model, task=task, dtype=dtype_override,
+                load_weights=load_weights, trust_remote_code=trust_remote_code,
+            )
 
         model_path = os.path.join(output_dir, "model.onnx")
         _save_model(onnx_model, model_path, args.external_data, args.max_shard_size)

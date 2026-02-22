@@ -268,10 +268,25 @@ class InterleavedMRope(BaseRope):
         Args:
             position_ids: Either ``(batch, seq)`` for text-only or
                 ``(3, batch, seq)`` for multimodal (T, H, W dimensions).
+                For 2D input, the same positions are used for all 3 dims.
 
         Returns:
             Tuple of ``(cos, sin)`` each with shape ``(batch, seq, rotary_dim)``.
         """
+        # For 2D text-only position_ids (batch, seq), expand to (3, batch, seq)
+        # by stacking the same positions for T, H, W dimensions.
+        # For 3D position_ids, this is a no-op reshape.
+        pos_shape = op.Shape(position_ids)
+        ndim = op.Shape(pos_shape)  # [ndim_scalar]
+        # Reshape to (3, batch, seq) — works for both 2D and 3D:
+        # 2D (batch, seq): Unsqueeze → (1, batch, seq) → Expand → (3, batch, seq)
+        # 3D (3, batch, seq): passes through directly
+        batch_seq = op.Slice(pos_shape, [-2], [9223372036854775807], [0])
+        target_shape = op.Concat(op.Constant(value_ints=[3]), batch_seq, axis=0)
+        position_ids = op.Expand(op.Unsqueeze(position_ids, [0]), target_shape)
+        # Ensure exactly (3, batch, seq) — remove extra leading dims from 3D input
+        position_ids = op.Reshape(position_ids, target_shape)
+
         # Gather cos/sin for T dimension (dimension 0)
         pos_t = op.Gather(position_ids, [0], axis=0)
         pos_t = op.Squeeze(pos_t, [0])  # (batch, seq)

@@ -366,6 +366,7 @@ def build(
     task: str | ModelTask | None = None,
     *,
     module_class: type[nn.Module] | None = None,
+    dtype: str | ir.DataType | None = None,
     opset_version: int = 23,
     load_weights: bool = True,
     trust_remote_code: bool = False,
@@ -377,7 +378,7 @@ def build(
     selects the appropriate module class, and builds the ONNX graph.
 
     The model dtype is auto-detected from the HuggingFace config's
-    ``torch_dtype`` field.
+    ``torch_dtype`` field unless overridden by *dtype*.
 
     Args:
         model_id: HuggingFace model repository ID
@@ -389,6 +390,10 @@ def build(
             one. The class must accept an :class:`ArchitectureConfig` as its
             constructor argument and have a ``forward()`` method compatible
             with the task.
+        dtype: Override the model dtype. Accepts short names (``"f32"``,
+            ``"f16"``, ``"bf16"``) or :class:`ir.DataType` values.
+            When ``None``, the dtype is auto-detected from the HuggingFace
+            config.
         opset_version: ONNX opset version.
         load_weights: Whether to download and apply weights from HuggingFace.
         trust_remote_code: Whether to trust remote code when loading the
@@ -409,7 +414,12 @@ def build(
 
         # Skeleton only (no weights)
         model = build("meta-llama/Llama-3-8B", load_weights=False)
+
+        # Force float32 for CPU inference
+        model = build("meta-llama/Llama-3-8B", dtype="f32")
     """
+    import dataclasses
+
     import transformers
 
     hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=trust_remote_code)
@@ -418,6 +428,11 @@ def build(
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
     config = _config_from_hf(hf_config, parent_config=parent_config)
+
+    if dtype is not None:
+        if isinstance(dtype, str):
+            dtype = DTYPE_MAP[dtype]
+        config = dataclasses.replace(config, dtype=dtype)
 
     if task is None:
         task = _default_task_for_model(model_type)
@@ -471,6 +486,7 @@ def build_package(
     task: str | ModelTask | None = None,
     *,
     module_class: type[nn.Module] | None = None,
+    dtype: str | ir.DataType | None = None,
     opset_version: int = 23,
     load_weights: bool = True,
     trust_remote_code: bool = False,
@@ -481,13 +497,16 @@ def build_package(
     multiple component models (e.g. for multimodal architectures).
 
     The model dtype is auto-detected from the HuggingFace config's
-    ``torch_dtype`` field.
+    ``torch_dtype`` field unless overridden by *dtype*.
 
     Args:
         model_id: HuggingFace model repository ID.
         task: The model task (string name or :class:`ModelTask` instance).
             When ``None``, the task is auto-detected from the model type.
         module_class: Custom module class override.
+        dtype: Override the model dtype. Accepts short names (``"f32"``,
+            ``"f16"``, ``"bf16"``) or :class:`ir.DataType` values.
+            When ``None``, the dtype is auto-detected.
         opset_version: ONNX opset version.
         load_weights: Whether to download and apply weights.
         trust_remote_code: Whether to trust remote code when loading the
@@ -508,6 +527,8 @@ def build_package(
         for name, model in pkg.items():
             print(f"{name}: {model.graph.num_nodes()} nodes")
     """
+    import dataclasses
+
     import transformers
 
     hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=trust_remote_code)
@@ -516,6 +537,11 @@ def build_package(
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
     config = _config_from_hf(hf_config, parent_config=parent_config)
+
+    if dtype is not None:
+        if isinstance(dtype, str):
+            dtype = DTYPE_MAP[dtype]
+        config = dataclasses.replace(config, dtype=dtype)
 
     if task is None:
         task = _default_task_for_model(model_type)

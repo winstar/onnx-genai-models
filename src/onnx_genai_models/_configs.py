@@ -207,7 +207,7 @@ class ArchitectureConfig(BaseModelConfig):
                 getattr(
                     config,
                     "attention_bias",
-                    model_type == "qwen2",
+                    model_type in ("qwen2", "qwen2_5_vl_text"),
                 )
             ),
             attn_o_bias=(getattr(config, "attention_bias", False)),
@@ -239,7 +239,11 @@ class ArchitectureConfig(BaseModelConfig):
                 )
             ),
             max_position_embeddings=config.max_position_embeddings,
-            tie_word_embeddings=(getattr(config, "tie_word_embeddings", False)),
+            tie_word_embeddings=(
+                getattr(config, "tie_word_embeddings", None)
+                if getattr(config, "tie_word_embeddings", None) is not None
+                else getattr(parent_config, "tie_word_embeddings", False)
+            ),
             # MoE
             num_local_experts=(getattr(config, "num_local_experts", None)),
             num_experts_per_tok=(getattr(config, "num_experts_per_tok", None)),
