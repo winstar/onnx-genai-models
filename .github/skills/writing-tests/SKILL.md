@@ -46,6 +46,18 @@ Located in `tests/build_graph_test.py`. Uses tiny synthetic
 `ArchitectureConfig` objects (64 hidden, 2 layers, 256 vocab) to test
 every model type without downloading weights or requiring network access.
 
+### Rewrite rule unit tests
+
+Rewrite rule unit tests should be placed **next to** the source file they
+test, not in the `tests/` directory. For example:
+
+- Source: `src/onnx_genai_models/rewrite_rules/_packed_attention.py`
+- Test: `src/onnx_genai_models/rewrite_rules/_packed_attention_test.py`
+
+This keeps rewrite rule tests co-located with their implementation since
+they test internal graph transformation patterns rather than public API
+behavior.
+
 ### Pattern: adding a new model type
 
 Add an entry to `_MODEL_CONFIGS` with the model type name and any config
