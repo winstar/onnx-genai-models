@@ -491,13 +491,14 @@ _VL_FULL_MODELS = [
     pytest.param(
         "Qwen/Qwen3-VL-2B-Instruct",
         "Qwen3VLCausalLMModel",
+        "Qwen3VLTextModel",
         id="qwen3-vl-2b-full",
     ),
 ]
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("model_id,module_class_name", _VL_FULL_MODELS)
+@pytest.mark.parametrize("model_id,module_class_name,text_module_class_name", _VL_FULL_MODELS)
 class TestVLFullForward:
     """Full VL forward pass parity (with image pixels).
 
@@ -505,7 +506,7 @@ class TestVLFullForward:
     processes an image, and compares logits against HuggingFace.
     """
 
-    def test_prefill_logits_match(self, model_id: str, module_class_name: str):
+    def test_prefill_logits_match(self, model_id: str, module_class_name: str, text_module_class_name: str):
         """Prefill with image + text prompt."""
         module_class = getattr(models, module_class_name)
 
@@ -592,9 +593,15 @@ class TestVLFullForward:
             onnx_out["logits"], hf_logits, rtol=2e-2, atol=2e-1,
         )
 
-    def test_first_generated_token_matches(self, model_id: str, module_class_name: str):
-        """Generated tokens from VL prefill logits match HuggingFace generation."""
-        module_class = getattr(models, module_class_name)
+    def test_generate_tokens_match(self, model_id: str, module_class_name: str, text_module_class_name: str):
+        """Full greedy generation using VL prefill + text-only decode.
+
+        Prefills with the full VL model (vision + text), then continues
+        autoregressive generation with the text-only model using the KV
+        cache from prefill.
+        """
+        vl_module_class = getattr(models, module_class_name)
+        text_module_class = getattr(models, text_module_class_name)
 
         torch_model, _, _ = load_torch_multimodal_model(model_id)
 
@@ -626,14 +633,14 @@ class TestVLFullForward:
             )
         prompt_len = hf_inputs["input_ids"].shape[1]
         hf_new_tokens = hf_generated[0, prompt_len:].tolist()
-        hf_text = processor.decode(hf_generated[0], skip_special_tokens=True)
 
-        # ONNX prefill
-        onnx_model = build(
-            model_id,
-            module_class=module_class,
-            dtype="f32",
-            load_weights=True,
+        # Build both ONNX models: full VL for prefill, text-only for decode
+        onnx_vl_model = build(
+            model_id, module_class=vl_module_class, dtype="f32", load_weights=True,
+        )
+        onnx_text_model = build(
+            model_id, module_class=text_module_class,
+            task="text-generation", dtype="f32", load_weights=True,
         )
 
         config = _get_config(model_id)
@@ -659,7 +666,8 @@ class TestVLFullForward:
             grid_thw, spatial_merge_size,
         )
 
-        feeds = {
+        # Step 1: VL prefill — process image + text, get logits + KV cache
+        vl_feeds = {
             "input_ids": input_ids,
             "attention_mask": attention_mask,
             "position_ids": position_ids,
@@ -670,26 +678,61 @@ class TestVLFullForward:
         }
         for i in range(config.num_hidden_layers):
             kv_shape = (1, config.num_key_value_heads, 0, config.head_dim)
-            feeds[f"past_key_values.{i}.key"] = np.zeros(kv_shape, dtype=np.float32)
-            feeds[f"past_key_values.{i}.value"] = np.zeros(kv_shape, dtype=np.float32)
+            vl_feeds[f"past_key_values.{i}.key"] = np.zeros(kv_shape, dtype=np.float32)
+            vl_feeds[f"past_key_values.{i}.value"] = np.zeros(kv_shape, dtype=np.float32)
 
-        session = OnnxModelSession(onnx_model)
-        onnx_out = session.run(feeds)
-        session.close()
+        vl_session = OnnxModelSession(onnx_vl_model)
+        prefill_out = vl_session.run(vl_feeds)
+        vl_session.close()
 
-        # Compare first generated token (argmax of last prefill logit)
-        onnx_first_token = int(np.argmax(onnx_out["logits"][0, -1, :]))
-        onnx_text = processor.decode(
-            list(input_ids[0]) + [onnx_first_token],
-            skip_special_tokens=True,
-        )
+        # Step 2: Autoregressive decode using text-only model with KV cache
+        # For MRoPE models, text positions after image tokens don't equal
+        # the raw sequence position — use the last MRoPE position + offset.
+        # All 3 MRoPE dims are equal for text tokens, so 1D RoPE works.
+        last_mrope_pos = int(position_ids[0, 0, -1])  # position_ids: (3, 1, seq)
+        text_session = OnnxModelSession(onnx_text_model)
+        generated_tokens = []
+        seq_len = input_ids.shape[1]
+        past_kv = {}
+        for i in range(config.num_hidden_layers):
+            past_kv[f"past_key_values.{i}.key"] = prefill_out[f"present.{i}.key"]
+            past_kv[f"past_key_values.{i}.value"] = prefill_out[f"present.{i}.value"]
 
-        print(f"\n[{model_id} VL] HF generated:           {hf_text!r}")
-        print(f"[{model_id} VL] ONNX first token decode: {onnx_text!r}")
-        print(f"[{model_id} VL] HF  new token IDs: {hf_new_tokens}")
-        print(f"[{model_id} VL] ONNX first token:  {onnx_first_token}")
+        next_token = int(np.argmax(prefill_out["logits"][0, -1, :]))
+        generated_tokens.append(next_token)
 
-        assert onnx_first_token == hf_new_tokens[0], (
-            f"First generated token differs: ONNX={onnx_first_token}, "
-            f"HF={hf_new_tokens[0]}"
-        )
+        eos_token_id = processor.tokenizer.eos_token_id
+        for step in range(max_new - 1):
+            if next_token == eos_token_id:
+                break
+
+            decode_ids = np.array([[next_token]], dtype=np.int64)
+            total_len = seq_len + len(generated_tokens)
+            decode_mask = np.ones((1, total_len), dtype=np.int64)
+            decode_pos = np.array([[last_mrope_pos + step + 1]], dtype=np.int64)
+
+            decode_feeds = {
+                "input_ids": decode_ids,
+                "attention_mask": decode_mask,
+                "position_ids": decode_pos,
+                **past_kv,
+            }
+            decode_out = text_session.run(decode_feeds)
+
+            next_token = int(np.argmax(decode_out["logits"][0, -1, :]))
+            generated_tokens.append(next_token)
+
+            for i in range(config.num_hidden_layers):
+                past_kv[f"past_key_values.{i}.key"] = decode_out[f"present.{i}.key"]
+                past_kv[f"past_key_values.{i}.value"] = decode_out[f"present.{i}.value"]
+
+        text_session.close()
+
+        all_ids = list(input_ids[0]) + generated_tokens
+        onnx_text = processor.decode(all_ids, skip_special_tokens=True)
+        hf_text = processor.decode(hf_generated[0].tolist(), skip_special_tokens=True)
+
+        print(f"\n[{model_id} VL] ONNX: {onnx_text!r}")
+        print(f"[{model_id} VL] HF:   {hf_text!r}")
+
+        assert_generation_match(generated_tokens, hf_new_tokens)
