@@ -59,50 +59,26 @@ def apply_rotary_pos_emb(
 ):
     """Apply Rotary Positional Embedding (RoPE) to the input.
 
+    Uses the ONNX opset 23 ``RotaryEmbedding`` op with pre-gathered
+    cos/sin embeddings (3D tensors without position_ids).
+
     Args:
         op: The OpBuilder.
-        x: Input tensor of shape (batch_size, seq_length, num_heads * head_dim).
-        position_embeddings: Tuple of (cos, sin) embeddings.
+        x: Input tensor of shape ``(batch_size, seq_length, num_heads * head_dim)``.
+        position_embeddings: Tuple of ``(cos, sin)`` embeddings, each
+            ``(batch_size, seq_length, rotary_dim)``.
         num_heads: Number of attention heads.
         rotary_embedding_dim: Dimension for partial RoPE (0 = full embedding).
 
     Returns:
         Tensor with RoPE applied, same shape as input.
     """
-    # Reshape to (batch_size, seq_length, num_heads, head_dim)
-    x_4d = op.Reshape(x, [0, 0, num_heads, -1])
-
-    if rotary_embedding_dim == 0:
-        x_rot = x_4d
-        x_pass = None
-    else:
-        # Split into rotary and pass-through parts
-        # x_rot: (..., rotary_embedding_dim), x_pass: (..., head_dim - rotary_embedding_dim)
-        x_rot, x_pass = op.Split(x_4d, [rotary_embedding_dim, -1], axis=-1, _outputs=2)
-
     cos, sin = position_embeddings
-    # Unsqueeze to (batch_size, seq_length, 1, rotary_dim)
-    cos = op.Unsqueeze(cos, [2])
-    sin = op.Unsqueeze(sin, [2])
-
-    # Split into two halves
-    half_dim = rotary_embedding_dim // 2 if rotary_embedding_dim > 0 else None
-    if half_dim is not None:
-        x1, x2 = op.Split(x_rot, [half_dim, half_dim], axis=-1, _outputs=2)
-    else:
-        x1, x2 = op.Split(x_rot, axis=-1, num_outputs=2, _outputs=2)
-
-    # Apply rotation: [cos*x1 - sin*x2, sin*x1 + cos*x2]
-    real = op.Sub(op.Mul(cos, x1), op.Mul(sin, x2))
-    imag = op.Add(op.Mul(sin, x1), op.Mul(cos, x2))
-
-    x_applied = op.Concat(real, imag, axis=-1)
-
-    if x_pass is not None:
-        x_applied = op.Concat(x_applied, x_pass, axis=-1)
-
-    # Reshape back to (batch_size, seq_length, num_heads * head_dim)
-    return op.Reshape(x_applied, [0, 0, -1])
+    return op.RotaryEmbedding(
+        x, cos, sin,
+        num_heads=num_heads,
+        rotary_embedding_dim=rotary_embedding_dim,
+    )
 
 
 class BaseRope(nn.Module):
