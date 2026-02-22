@@ -320,8 +320,8 @@ class Qwen3VLVisionModel(nn.Module):
     """Full Qwen3-VL vision encoder with DeepStack outputs.
 
     Processes packed image/video patches through Conv3d embedding,
-    position embeddings, transformer blocks with packed attention,
-    and spatial merge.
+    bilinear-interpolated position embeddings, transformer blocks with
+    packed attention, and spatial merge.
 
     Args:
         depth: Number of vision transformer blocks.
@@ -333,7 +333,7 @@ class Qwen3VLVisionModel(nn.Module):
         in_channels: Number of input channels.
         out_hidden_size: Output projection dimension (after merge).
         spatial_merge_size: Factor for spatial merge.
-        num_position_embeddings: Number of learned position embeddings.
+        num_position_embeddings: Size of the learned 2D position grid.
         deepstack_visual_indexes: Layer indices for DeepStack features.
     """
 
@@ -348,6 +348,7 @@ class Qwen3VLVisionModel(nn.Module):
         in_channels: int = 3,
         out_hidden_size: int | None = None,
         spatial_merge_size: int = 2,
+        num_position_embeddings: int = 2304,
         deepstack_visual_indexes: list[int] | None = None,
     ):
         super().__init__()
@@ -360,6 +361,7 @@ class Qwen3VLVisionModel(nn.Module):
         self.hidden_size = hidden_size
         self.spatial_merge_size = spatial_merge_size
         self.deepstack_visual_indexes = deepstack_visual_indexes
+        self.num_grid_per_side = int(math.isqrt(num_position_embeddings))
 
         head_dim = hidden_size // num_heads
 
@@ -372,6 +374,12 @@ class Qwen3VLVisionModel(nn.Module):
 
         self.rotary_pos_emb = Qwen3VLVisionRotaryEmbedding(
             head_dim=head_dim,
+        )
+
+        # Learned position embedding grid (num_grid_per_side^2, hidden_size)
+        self.pos_embed = nn.Parameter(
+            [num_position_embeddings, hidden_size],
+            name="pos_embed.weight",
         )
 
         self.blocks = nn.ModuleList([
@@ -396,13 +404,141 @@ class Qwen3VLVisionModel(nn.Module):
             for _ in range(len(deepstack_visual_indexes))
         ])
 
+    def _interpolate_pos_embed(self, op, grid_thw):
+        """Bilinear interpolation of learned position embeddings.
+
+        Maps the input spatial grid ``(H, W)`` to the learned
+        ``(num_grid_per_side, num_grid_per_side)`` position grid using
+        bilinear interpolation, then permutes for spatial merge.
+
+        Matches HuggingFace ``Qwen3VLVisionModel.fast_pos_embed_interpolate``.
+
+        Args:
+            op: OpBuilder instance.
+            grid_thw: ``(num_images, 3)`` INT64 with ``[T, H, W]`` per image.
+
+        Returns:
+            Position embeddings ``(total_patches, hidden_size)``.
+        """
+        n = self.num_grid_per_side
+        ms = self.spatial_merge_size
+        n_f32 = float(n)
+        n_minus_1 = float(n - 1)
+
+        # Extract T, H, W for a single image (index 0)
+        t = op.Gather(grid_thw, [0], axis=0)  # (1, 3)
+        t = op.Squeeze(t, [0])  # (3,)
+        T_val = op.Gather(t, [0])  # (1,) — temporal frames
+        H_val = op.Gather(t, [1])  # (1,) — height in patches
+        W_val = op.Gather(t, [2])  # (1,) — width in patches
+
+        T_scalar = op.Squeeze(T_val)
+        H_scalar = op.Squeeze(H_val)
+        W_scalar = op.Squeeze(W_val)
+
+        # linspace(0, n-1, H): h_idxs = arange(H) * (n-1) / (H-1)
+        H_f = op.Cast(H_scalar, to=1)  # FLOAT
+        W_f = op.Cast(W_scalar, to=1)
+        h_range = op.Cast(
+            op.Range(op.Constant(value_int=0), H_scalar, op.Constant(value_int=1)),
+            to=1,
+        )  # (H,) float
+        w_range = op.Cast(
+            op.Range(op.Constant(value_int=0), W_scalar, op.Constant(value_int=1)),
+            to=1,
+        )  # (W,) float
+
+        h_idxs = op.Div(
+            op.Mul(h_range, op.Constant(value_float=n_minus_1)),
+            op.Sub(H_f, op.Constant(value_float=1.0)),
+        )  # (H,)
+        w_idxs = op.Div(
+            op.Mul(w_range, op.Constant(value_float=n_minus_1)),
+            op.Sub(W_f, op.Constant(value_float=1.0)),
+        )  # (W,)
+
+        # Floor and ceil indices
+        h_floor = op.Cast(op.Floor(h_idxs), to=7)  # INT64
+        w_floor = op.Cast(op.Floor(w_idxs), to=7)
+        clip_max = op.Constant(value_int=n - 1)
+        h_ceil = op.Min(op.Add(h_floor, op.Constant(value_int=1)), clip_max)
+        w_ceil = op.Min(op.Add(w_floor, op.Constant(value_int=1)), clip_max)
+
+        # Fractional weights
+        dh = op.Sub(h_idxs, op.Cast(h_floor, to=1))  # (H,)
+        dw = op.Sub(w_idxs, op.Cast(w_floor, to=1))  # (W,)
+
+        # Compute 2D → 1D indices: base_h = h_floor * n, shape (H,)
+        n_const = op.Constant(value_int=n)
+        base_h_floor = op.Mul(h_floor, n_const)   # (H,)
+        base_h_ceil = op.Mul(h_ceil, n_const)      # (H,)
+
+        # Outer product → flatten: (H,1) + (1,W) → (H,W) → (H*W,)
+        bh_floor_2d = op.Unsqueeze(base_h_floor, [1])  # (H, 1)
+        bh_ceil_2d = op.Unsqueeze(base_h_ceil, [1])
+        w_floor_2d = op.Unsqueeze(w_floor, [0])         # (1, W)
+        w_ceil_2d = op.Unsqueeze(w_ceil, [0])
+
+        idx_00 = op.Reshape(op.Add(bh_floor_2d, w_floor_2d), [-1])  # (H*W,)
+        idx_01 = op.Reshape(op.Add(bh_floor_2d, w_ceil_2d), [-1])
+        idx_10 = op.Reshape(op.Add(bh_ceil_2d, w_floor_2d), [-1])
+        idx_11 = op.Reshape(op.Add(bh_ceil_2d, w_ceil_2d), [-1])
+
+        # Bilinear weights: outer products of (1-dh,dh) × (1-dw,dw)
+        one_minus_dh = op.Sub(op.Constant(value_float=1.0), dh)  # (H,)
+        one_minus_dw = op.Sub(op.Constant(value_float=1.0), dw)  # (W,)
+
+        dh_2d = op.Unsqueeze(dh, [1])                   # (H, 1)
+        one_minus_dh_2d = op.Unsqueeze(one_minus_dh, [1])
+        dw_2d = op.Unsqueeze(dw, [0])                   # (1, W)
+        one_minus_dw_2d = op.Unsqueeze(one_minus_dw, [0])
+
+        w_00 = op.Reshape(op.Mul(one_minus_dh_2d, one_minus_dw_2d), [-1, 1])
+        w_01 = op.Reshape(op.Mul(one_minus_dh_2d, dw_2d), [-1, 1])
+        w_10 = op.Reshape(op.Mul(dh_2d, one_minus_dw_2d), [-1, 1])
+        w_11 = op.Reshape(op.Mul(dh_2d, dw_2d), [-1, 1])
+
+        # Gather embeddings and compute weighted sum
+        e_00 = op.Mul(op.Gather(self.pos_embed, idx_00), w_00)  # (H*W, D)
+        e_01 = op.Mul(op.Gather(self.pos_embed, idx_01), w_01)
+        e_10 = op.Mul(op.Gather(self.pos_embed, idx_10), w_10)
+        e_11 = op.Mul(op.Gather(self.pos_embed, idx_11), w_11)
+        pos_embeds = op.Add(op.Add(e_00, e_01), op.Add(e_10, e_11))  # (H*W, D)
+
+        # Repeat across temporal frames: (H*W, D) → (T*H*W, D)
+        # Tile with [T, 1]
+        T_tile = op.Concat(T_val, op.Constant(value_ints=[1]), axis=0)
+        pos_embeds = op.Tile(pos_embeds, T_tile)
+
+        # Spatial merge permutation:
+        # (T, H//ms, ms, W//ms, ms, D) → (T, H//ms, W//ms, ms, ms, D) → flat
+        H_merged = op.Div(H_scalar, op.Constant(value_int=ms))
+        W_merged = op.Div(W_scalar, op.Constant(value_int=ms))
+        ms_c = op.Constant(value_int=ms)
+        D_c = op.Constant(value_int=self.hidden_size)
+
+        shape_6d = op.Concat(
+            op.Reshape(T_scalar, [1]),
+            op.Reshape(H_merged, [1]),
+            op.Reshape(ms_c, [1]),
+            op.Reshape(W_merged, [1]),
+            op.Reshape(ms_c, [1]),
+            op.Reshape(D_c, [1]),
+            axis=0,
+        )
+        pos_embeds = op.Reshape(pos_embeds, shape_6d)
+        pos_embeds = op.Transpose(pos_embeds, perm=[0, 1, 3, 2, 4, 5])
+        pos_embeds = op.Reshape(pos_embeds, [-1, self.hidden_size])
+
+        return pos_embeds
+
     def forward(
         self,
         op: builder.OpBuilder,
         hidden_states,
         cu_seqlens,
         rotary_pos_ids,
-        vision_pos_embeds,
+        grid_thw,
     ):
         """Run the vision encoder.
 
@@ -413,9 +549,7 @@ class Qwen3VLVisionModel(nn.Module):
                 for packed attention boundaries.
             rotary_pos_ids: 2D position indices ``(total_patches, 2)``
                 with ``[h_pos, w_pos]`` per token for rotary embeddings.
-            vision_pos_embeds: Precomputed interpolated position embeddings
-                ``(total_patches, hidden_size)``. Computed on the host via
-                bilinear interpolation from the learned 2D position grid.
+            grid_thw: ``(num_images, 3)`` INT64 with ``[T, H, W]`` per image.
 
         Returns:
             Tuple of ``(merged_hidden_states, *deepstack_features)`` where
@@ -426,8 +560,9 @@ class Qwen3VLVisionModel(nn.Module):
         # Patch embedding
         hidden_states = self.patch_embed(op, hidden_states)
 
-        # Add precomputed interpolated position embeddings
-        hidden_states = op.Add(hidden_states, vision_pos_embeds)
+        # Bilinear-interpolated position embeddings from learned grid
+        pos_embeds = self._interpolate_pos_embed(op, grid_thw)
+        hidden_states = op.Add(hidden_states, pos_embeds)
 
         # Compute rotary embeddings for vision attention
         position_embeddings = self.rotary_pos_emb(op, rotary_pos_ids)

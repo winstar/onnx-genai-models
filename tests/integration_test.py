@@ -570,12 +570,6 @@ class TestVLFullForward:
             grid_thw, spatial_merge_size,
         )
 
-        # Compute interpolated position embeddings using HF's method
-        with torch.no_grad():
-            vision_pos_embeds = torch_model.model.visual.fast_pos_embed_interpolate(
-                hf_inputs["image_grid_thw"]
-            ).numpy().astype(np.float32)
-
         feeds = {
             "input_ids": input_ids,
             "attention_mask": attention_mask,
@@ -583,7 +577,7 @@ class TestVLFullForward:
             "pixel_values": pixel_values,
             "cu_seqlens": cu_seqlens,
             "rotary_pos_ids": rotary_pos_ids,
-            "vision_pos_embeds": vision_pos_embeds,
+            "grid_thw": grid_thw,
         }
         for i in range(config.num_hidden_layers):
             kv_shape = (1, config.num_key_value_heads, 0, config.head_dim)
@@ -665,11 +659,6 @@ class TestVLFullForward:
             grid_thw, spatial_merge_size,
         )
 
-        with torch.no_grad():
-            vision_pos_embeds = torch_model.model.visual.fast_pos_embed_interpolate(
-                hf_inputs["image_grid_thw"]
-            ).numpy().astype(np.float32)
-
         feeds = {
             "input_ids": input_ids,
             "attention_mask": attention_mask,
@@ -677,7 +666,7 @@ class TestVLFullForward:
             "pixel_values": pixel_values,
             "cu_seqlens": cu_seqlens,
             "rotary_pos_ids": rotary_pos_ids,
-            "vision_pos_embeds": vision_pos_embeds,
+            "grid_thw": grid_thw,
         }
         for i in range(config.num_hidden_layers):
             kv_shape = (1, config.num_key_value_heads, 0, config.head_dim)

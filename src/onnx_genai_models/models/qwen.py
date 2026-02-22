@@ -263,6 +263,7 @@ class Qwen3VLCausalLMModel(nn.Module):
             in_channels=config.vision_in_channels,
             out_hidden_size=config.vision_out_hidden_size or config.hidden_size,
             spatial_merge_size=config.spatial_merge_size,
+            num_position_embeddings=config.vision_num_position_embeddings or 2304,
             deepstack_visual_indexes=config.deepstack_visual_indexes or [],
         )
 
@@ -278,7 +279,7 @@ class Qwen3VLCausalLMModel(nn.Module):
         pixel_values,
         cu_seqlens,
         rotary_pos_ids,
-        vision_pos_embeds,
+        grid_thw,
         past_key_values: list | None = None,
     ):
         """Full vision-language forward pass.
@@ -294,8 +295,8 @@ class Qwen3VLCausalLMModel(nn.Module):
                 attention ``(num_sub_seqs + 1,)``.
             rotary_pos_ids: 2D vision rotary position IDs
                 ``(total_patches, 2)`` with ``[h_pos, w_pos]``.
-            vision_pos_embeds: Precomputed interpolated position embeddings
-                ``(total_patches, vision_hidden_size)``.
+            grid_thw: ``(num_images, 3)`` INT64 with ``[T, H, W]`` per
+                image, used for position embedding interpolation.
             past_key_values: Optional KV cache.
 
         Returns:
@@ -307,7 +308,7 @@ class Qwen3VLCausalLMModel(nn.Module):
             hidden_states=pixel_values,
             cu_seqlens=cu_seqlens,
             rotary_pos_ids=rotary_pos_ids,
-            vision_pos_embeds=vision_pos_embeds,
+            grid_thw=grid_thw,
         )
 
         # Separate merged features from deepstack features
@@ -348,9 +349,6 @@ class Qwen3VLCausalLMModel(nn.Module):
             # Strip outer ``model.`` prefix
             if new_key.startswith("model."):
                 new_key = new_key[len("model."):]
-            # Skip pos_embed — interpolated on the host, not in the graph
-            if "pos_embed" in new_key and "visual" in key:
-                continue
             # HF flattens language_model.model → language_model; restore it
             if new_key.startswith("language_model.") and not new_key.startswith(
                 "language_model.lm_head"
