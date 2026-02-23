@@ -194,6 +194,47 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
     # === ALiBi attention (Falcon, Bloom) ===
     ("falcon", {"attn_qkv_bias": True}),
     ("bloom", {"attn_qkv_bias": True}),
+    # === Additional Llama-compatible aliases ===
+    ("baichuan", {}),
+    ("codegen2", {}),
+    ("command_r", {}),
+    ("deepseek_v2", {}),
+    ("deepseek_v3", {}),
+    ("exaone", {}),
+    ("minicpm", {}),
+    ("minicpm3", {}),
+    ("mistral3", {}),
+    ("openelm", {}),
+    ("persimmon", {}),
+    ("yi", {}),
+    ("zamba", {}),
+    # === Architecture-specific (untested classes) ===
+    ("chatglm", {}),
+    ("ernie4_5", {}),
+    ("gemma3", {
+        "attn_qk_norm": True,
+        "rope_local_base_freq": 10_000.0,
+        "layer_types": ["full_attention", "sliding_attention"],
+    }),
+    ("phi", {"partial_rotary_factor": 0.5}),
+    ("phi3", {
+        "partial_rotary_factor": 0.5,
+        "rope_type": "longrope",
+        "rope_scaling": {
+            "short_factor": _LONGROPE_FACTORS,
+            "long_factor": _LONGROPE_FACTORS,
+        },
+        "original_max_position_embeddings": 128,
+    }),
+    ("phi3small", {"partial_rotary_factor": 0.5}),
+    ("qwen", {}),
+    # === MoE aliases ===
+    ("arctic", {"num_local_experts": 4, "num_experts_per_tok": 2}),
+    ("dbrx", {"num_local_experts": 4, "num_experts_per_tok": 2}),
+    ("deepseek_v2_moe", {"num_local_experts": 4, "num_experts_per_tok": 2}),
+    ("gptoss", {"num_local_experts": 4, "num_experts_per_tok": 2}),
+    ("jamba", {"num_local_experts": 4, "num_experts_per_tok": 2}),
+    ("jetmoe", {"num_local_experts": 4, "num_experts_per_tok": 2}),
 ]
 
 _MODEL_PARAMS = [
@@ -260,10 +301,15 @@ class TestBuildGraph:
 # === Encoder-only model configs ===
 _ENCODER_MODEL_CONFIGS: list[tuple[str, dict]] = [
     ("bert", {"hidden_act": "gelu", "type_vocab_size": 2}),
+    ("albert", {"hidden_act": "gelu", "type_vocab_size": 2}),
+    ("camembert", {"hidden_act": "gelu", "type_vocab_size": 1}),
+    ("deberta", {"hidden_act": "gelu", "type_vocab_size": 2}),
+    ("deberta-v2", {"hidden_act": "gelu", "type_vocab_size": 2}),
     ("distilbert", {"hidden_act": "gelu", "type_vocab_size": 0, "max_position_embeddings": 64}),
     ("electra", {"hidden_act": "gelu", "type_vocab_size": 2}),
     ("roberta", {"hidden_act": "gelu", "type_vocab_size": 1}),
     ("xlm-roberta", {"hidden_act": "gelu", "type_vocab_size": 1}),
+    ("xlnet", {"hidden_act": "gelu", "type_vocab_size": 2}),
 ]
 
 _ENCODER_MODEL_PARAMS = [
@@ -316,9 +362,19 @@ class TestBuildEncoderGraph:
 # === Encoder-decoder model configs ===
 _SEQ2SEQ_MODEL_CONFIGS: list[tuple[str, dict]] = [
     ("bart", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
+    ("bigbird_pegasus", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
+    ("blenderbot", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
+    ("blenderbot-small", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
+    ("led", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
+    ("longt5", {"hidden_act": "relu", "num_decoder_layers": 2}),
+    ("m2m_100", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
     ("marian", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
+    ("mbart", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
     ("mt5", {"hidden_act": "relu", "num_decoder_layers": 2}),
+    ("nllb_moe", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
     ("pegasus", {"hidden_act": "relu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
+    ("plbart", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
+    ("prophetnet", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
     ("t5", {"hidden_act": "relu", "num_decoder_layers": 2}),
 ]
 
@@ -364,8 +420,12 @@ class TestBuildSeq2SeqGraph:
 
 # === Vision model configs ===
 _VISION_MODEL_CONFIGS: list[tuple[str, dict]] = [
+    ("beit", {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
     ("clip_vision_model", {"hidden_act": "quick_gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
     ("deit", {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
+    ("dinov2", {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
+    ("siglip_vision_model", {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
+    ("swin", {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
     ("vit", {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
 ]
 
@@ -528,6 +588,109 @@ class TestBuildGraphVisionLanguage:
         assert has_vision, "Should have vision tower initializers"
         assert has_projector, "Should have projector initializers"
         assert has_language, "Should have language model initializers"
+
+    def test_phi3v_vision_language_graph(self):
+        """Build Phi3V as text-only component (split VL pattern)."""
+        config = _base_config(partial_rotary_factor=0.5)
+        model_cls = registry.get("phi3v")
+        module = model_cls(config)
+        task = CausalLMTask()
+        model = task.build_graph(module, config, opset_version=23)
+        assert model.graph is not None
+        assert "logits" in {out.name for out in model.graph.outputs}
+
+    def test_qwen2_5_vl_graph(self):
+        """Build Qwen2.5-VL with its auto-detected task."""
+        config = _base_config(attn_qkv_bias=True, mrope_section=[8, 12, 12])
+        model_cls = registry.get("qwen2_5_vl")
+        module = model_cls(config)
+        task_name = _default_task_for_model("qwen2_5_vl")
+        task = get_task(task_name)
+        model = task.build_graph(module, config, opset_version=23)
+        assert model.graph is not None
+        assert "logits" in {out.name for out in model.graph.outputs}
+
+    def test_qwen2_5_vl_text_graph(self):
+        """Build Qwen2.5-VL text-only model."""
+        config = _base_config(attn_qkv_bias=True, mrope_section=[8, 12, 12])
+        model_cls = registry.get("qwen2_5_vl_text")
+        module = model_cls(config)
+        task_name = _default_task_for_model("qwen2_5_vl_text")
+        task = get_task(task_name)
+        model = task.build_graph(module, config, opset_version=23)
+        assert model.graph is not None
+        assert "logits" in {out.name for out in model.graph.outputs}
+
+    def test_qwen3_vl_graph(self):
+        """Build Qwen3-VL with Qwen3VLVisionLanguageTask."""
+        config = _base_config(
+            attn_qk_norm=True,
+            vision_hidden_size=32,
+            vision_intermediate_size=64,
+            vision_num_hidden_layers=2,
+            vision_num_attention_heads=4,
+            vision_patch_size=16,
+            temporal_patch_size=2,
+            vision_in_channels=3,
+            vision_out_hidden_size=64,
+            spatial_merge_size=2,
+            vision_num_position_embeddings=16,
+            deepstack_visual_indexes=[0],
+            image_token_id=151655,
+            mrope_section=[8, 12, 12],
+        )
+        model_cls = registry.get("qwen3_vl")
+        module = model_cls(config)
+        task = Qwen3VLVisionLanguageTask()
+        model = task.build_graph(module, config, opset_version=23)
+        assert model.graph is not None
+        assert "logits" in {out.name for out in model.graph.outputs}
+
+    def test_gemma3_multimodal_graph(self):
+        """Build Gemma3 multimodal model."""
+        config = _base_config(
+            attn_qk_norm=True,
+            rope_local_base_freq=10_000.0,
+            layer_types=["full_attention", "sliding_attention"],
+            vision_hidden_size=32,
+            vision_intermediate_size=64,
+            vision_num_hidden_layers=1,
+            vision_num_attention_heads=2,
+            vision_image_size=28,
+            vision_patch_size=14,
+            vision_norm_eps=1e-6,
+            mm_tokens_per_image=4,
+            image_token_id=255999,
+        )
+        model_cls = registry.get("gemma3_multimodal")
+        module = model_cls(config)
+        task = VisionLanguageTask()
+        model = task.build_graph(module, config, opset_version=23)
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "pixel_values" in input_names
+
+    def test_llava_aliases_build(self):
+        """LLaVA aliases (llava_next, llava_onevision, video_llava, etc.) all build."""
+        config = _base_config(
+            vision_hidden_size=32,
+            vision_intermediate_size=64,
+            vision_num_hidden_layers=1,
+            vision_num_attention_heads=2,
+            vision_image_size=28,
+            vision_patch_size=14,
+            vision_norm_eps=1e-6,
+            image_token_id=32000,
+        )
+        for model_type in ("llava_next", "llava_onevision", "video_llava",
+                           "chameleon", "florence2", "fuyu", "idefics2",
+                           "idefics3", "instructblip", "internvl2", "molmo",
+                           "paligemma", "pixtral"):
+            model_cls = registry.get(model_type)
+            module = model_cls(config)
+            task = VisionLanguageTask()
+            model = task.build_graph(module, config, opset_version=23)
+            assert model.graph is not None, f"{model_type} graph should build"
 
 
 class TestBuildGraphDtype:
@@ -727,6 +890,12 @@ class TestBuildGraphWhisper:
         assert any("encoder_attn" in n for n in init_names), "Should have cross-attention"
         assert any("proj_out" in n for n in init_names), "Should have proj_out"
 
+    def test_whisper_registry_lookup(self):
+        """Verify whisper model_type is properly registered."""
+        model_cls = registry.get("whisper")
+        from onnx_genai_models.models.whisper import WhisperForConditionalGeneration
+        assert model_cls is WhisperForConditionalGeneration
+
 
 class TestBuildVAEGraph:
     """Verify VAE (AutoencoderKL) graph construction."""
@@ -837,6 +1006,18 @@ class TestBuildAudioGraph:
         has_attention = any("attention" in n for n in init_names)
         assert has_feature_extractor, "Should have feature extractor initializers"
         assert has_attention, "Should have attention initializers"
+
+    def test_audio_aliases_build(self):
+        """Audio model aliases (hubert, wavlm, musicgen, etc.) all build."""
+        from onnx_genai_models.tasks import AudioFeatureExtractionTask
+
+        config = _base_config()
+        task = AudioFeatureExtractionTask()
+        for model_type in ("hubert", "wavlm", "musicgen", "seamless_m4t", "speecht5"):
+            model_cls = registry.get(model_type)
+            module = model_cls(config)
+            model = task.build_graph(module, config, opset_version=23)
+            assert model.graph is not None, f"{model_type} graph should build"
 
 
 class TestBuildUNetGraph:
