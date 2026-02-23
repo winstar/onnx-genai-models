@@ -20,6 +20,7 @@ __all__ = [
     "GPTOSSCausalLMModel",
     "GraniteCausalLMModel",
     "InternLM2CausalLMModel",
+    "LLaVAModel",
     "MoECausalLMModel",
     "NemotronCausalLMModel",
     "OLMo2CausalLMModel",
@@ -58,6 +59,7 @@ from onnx_genai_models.models.gemma3_text import Gemma3CausalLMModel
 from onnx_genai_models.models.granite import GraniteCausalLMModel
 from onnx_genai_models.models.gpt2 import GPT2CausalLMModel
 from onnx_genai_models.models.internlm import InternLM2CausalLMModel
+from onnx_genai_models.models.llava import LLaVAModel
 from onnx_genai_models.models.moe import GPTOSSCausalLMModel, MoECausalLMModel, Phi3MoECausalLMModel
 from onnx_genai_models.models.nemotron import NemotronCausalLMModel
 from onnx_genai_models.models.olmo import OLMo2CausalLMModel, OLMoCausalLMModel

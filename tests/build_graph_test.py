@@ -496,6 +496,36 @@ class TestBuildGraphVisionLanguage:
         assert has_img_processor, "Should have SigLIP vision encoder initializers"
         assert has_img_projection, "Should have image projection initializers"
 
+    def test_llava_vision_language_graph(self):
+        """Build LLaVA with VisionLanguageTask and verify vision inputs/outputs."""
+        config = _base_config(
+            vision_hidden_size=32,
+            vision_intermediate_size=64,
+            vision_num_hidden_layers=1,
+            vision_num_attention_heads=2,
+            vision_image_size=28,
+            vision_patch_size=14,
+            vision_norm_eps=1e-6,
+            image_token_id=32000,
+        )
+        model_cls = registry.get("llava")
+        module = model_cls(config)
+        task = VisionLanguageTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "pixel_values" in input_names
+        assert "input_ids" in input_names
+        assert "logits" in {out.name for out in model.graph.outputs}
+
+        init_names = list(model.graph.initializers)
+        has_vision = any("vision_tower" in n for n in init_names)
+        has_projector = any("multi_modal_projector" in n for n in init_names)
+        has_language = any("language_model" in n for n in init_names)
+        assert has_vision, "Should have vision tower initializers"
+        assert has_projector, "Should have projector initializers"
+        assert has_language, "Should have language model initializers"
+
 
 class TestBuildGraphDtype:
     """Verify dtype casting for model initializers."""

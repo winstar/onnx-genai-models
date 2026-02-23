@@ -175,6 +175,7 @@ def _create_default_registry() -> ModelRegistry:
     from onnx_genai_models.models.clip import CLIPVisionModel
     from onnx_genai_models.models.distilbert import DistilBertModel
     from onnx_genai_models.models.gpt2 import GPT2CausalLMModel
+    from onnx_genai_models.models.llava import LLaVAModel
     from onnx_genai_models.models.opt import OPTCausalLMModel
     from onnx_genai_models.models.t5 import T5ForConditionalGeneration
     from onnx_genai_models.models.vit import ViTModel
@@ -234,6 +235,9 @@ def _create_default_registry() -> ModelRegistry:
         # === Multimodal ===
         "gemma3": Gemma3CausalLMModel,
         "gemma3_multimodal": Gemma3MultiModalModel,
+        "llava": LLaVAModel,
+        "llava_next": LLaVAModel,
+        "llava_onevision": LLaVAModel,
         "phi3v": Phi3VCausalLMModel,
         "phi4mm": Phi4MMMultiModalModel,
         "qwen2_5_vl": Qwen25VLCausalLMModel,
