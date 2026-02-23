@@ -7,11 +7,10 @@ Combines a CLIP/SigLIP vision encoder with a Llama-family text model via a
 two-layer MLP projector and input mixer. Used by: llava, llava_next,
 llava_onevision, and other models with the same CLIP+MLP+LLM pattern.
 
-HF weight naming:
-- vision_tower.vision_model.* → our vision_tower.*
-- multi_modal_projector.linear_1/2.* → our multi_modal_projector.linear_1/2.*
-- language_model.model.* → our language_model.model.*
-- language_model.lm_head.* → our language_model.lm_head.*
+Parameter names match HuggingFace's convention directly:
+- vision_tower.vision_model.* (VisionModel wraps with inner vision_model)
+- multi_modal_projector.linear_1/2.*
+- language_model.model.* / language_model.lm_head.*
 """
 
 from __future__ import annotations
@@ -141,26 +140,17 @@ class LLaVAModel(nn.Module):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Map HF LLaVA weight names to our names.
+        """Preprocess weights, handling weight tying.
 
-        HF uses vision_tower.vision_model.* which we map to vision_tower.*.
-        The rest (multi_modal_projector, language_model) match directly.
+        Parameter names in the module tree match HuggingFace's naming
+        convention (``vision_tower.vision_model.*``, ``multi_modal_projector.*``,
+        ``language_model.*``), so no renaming is needed.
         """
-        new_state_dict = {}
-        for key, value in state_dict.items():
-            new_key = key
-            # Strip "vision_tower.vision_model." → "vision_tower."
-            if new_key.startswith("vision_tower.vision_model."):
-                new_key = "vision_tower." + new_key[len("vision_tower.vision_model.") :]
-            # Map out_proj → o_proj in vision tower
-            new_key = new_key.replace(".out_proj.", ".o_proj.")
-            new_state_dict[new_key] = value
-
         # Handle weight tying
         if self.config.tie_word_embeddings:
             embed_key = "language_model.model.embed_tokens.weight"
             head_key = "language_model.lm_head.weight"
-            if head_key not in new_state_dict and embed_key in new_state_dict:
-                new_state_dict[head_key] = new_state_dict[embed_key]
+            if head_key not in state_dict and embed_key in state_dict:
+                state_dict[head_key] = state_dict[embed_key]
 
-        return new_state_dict
+        return state_dict
