@@ -55,7 +55,7 @@ class SD3Config:
     @classmethod
     def from_diffusers(cls, config: dict) -> SD3Config:
         if hasattr(config, "to_dict"):
-            config = {k: v for k, v in config.items()}
+            config = dict(config.items())
         return cls(
             in_channels=config.get("in_channels", 16),
             out_channels=config.get("out_channels", 16),
@@ -271,7 +271,7 @@ class FluxConfig:
     @classmethod
     def from_diffusers(cls, config: dict) -> FluxConfig:
         if hasattr(config, "to_dict"):
-            config = {k: v for k, v in config.items()}
+            config = dict(config.items())
         return cls(
             in_channels=config.get("in_channels", 64),
             out_channels=config.get("out_channels", 64),
@@ -391,7 +391,7 @@ class FluxTransformer2DModel(nn.Module):
         p = self.config.patch_size
         num_patches = op.Div(op.Mul(img_seq_len, img_w), op.Constant(value_ints=[p * p]))
         batch = op.Shape(hidden_states, start=0, end=1)
-        ch = op.Shape(hidden_states, start=2, end=3)
+        ch = op.Shape(hidden_states, start=2, end=3)  # noqa: F841
         hidden_states = op.Slice(
             hidden_states,
             op.Constant(value_ints=[0]),

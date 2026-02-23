@@ -46,7 +46,7 @@ class DiTConfig:
     @classmethod
     def from_diffusers(cls, config: dict) -> DiTConfig:
         if hasattr(config, "to_dict"):
-            config = {k: v for k, v in config.items()}
+            config = dict(config.items())
         return cls(
             in_channels=config.get("in_channels", 4),
             out_channels=config.get("out_channels", 4),
@@ -82,7 +82,7 @@ class _AdaLayerNormZero(nn.Module):
     def forward(self, op, hidden_states, timestep_emb):
         emb = self._silu(op, timestep_emb)
         emb = self.linear(op, emb)
-        # [B, 6*C] → 6 × [B, C]
+        # [B, 6*C] → 6 x [B, C]
         shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = op.Split(
             emb,
             num_outputs=6,
@@ -287,6 +287,7 @@ class DiTTransformer2DModel(nn.Module):
         """Forward pass.
 
         Args:
+            op: ONNX op builder.
             sample: Noisy latent [batch, in_channels, height, width]
             timestep: Diffusion timestep [batch]
             encoder_hidden_states: Text encoder output [batch, seq_len, caption_channels]

@@ -195,7 +195,7 @@ def _rename_clip_vision_weight(name: str) -> str | None:
         return name
 
     # Pre/post layer norm
-    if name.startswith("pre_layrnorm.") or name.startswith("post_layernorm."):
+    if name.startswith(("pre_layrnorm.", "post_layernorm.")):
         return name
 
     # Encoder layers

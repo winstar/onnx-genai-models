@@ -39,7 +39,7 @@ class TestSkipNormRules:
     def test_preserves_single_consumer_add(self):
         """Add nodes with only one consumer are not fused."""
         model = build("Qwen/Qwen3-0.6B", load_weights=False)
-        counts_before = _count_ops(model)
+        _count_ops(model)  # baseline
 
         rewrite(model, pattern_rewrite_rules=skip_norm_rules())
 

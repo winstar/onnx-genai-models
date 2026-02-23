@@ -248,6 +248,7 @@ class InterleavedMRope(BaseRope):
         """Compute interleaved MRoPE cos/sin embeddings.
 
         Args:
+            op: ONNX op builder.
             position_ids: Either ``(batch, seq)`` for text-only or
                 ``(3, batch, seq)`` for multimodal (T, H, W dimensions).
                 For 2D input, the same positions are used for all 3 dims.
@@ -259,7 +260,7 @@ class InterleavedMRope(BaseRope):
         # by stacking the same positions for T, H, W dimensions.
         # For 3D position_ids, this is a no-op reshape.
         pos_shape = op.Shape(position_ids)
-        ndim = op.Shape(pos_shape)  # [ndim_scalar]
+        ndim = op.Shape(pos_shape)  # noqa: F841
         # Reshape to (3, batch, seq) — works for both 2D and 3D:
         # 2D (batch, seq): Unsqueeze → (1, batch, seq) → Expand → (3, batch, seq)
         # 3D (3, batch, seq): passes through directly

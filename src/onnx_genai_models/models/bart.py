@@ -344,7 +344,7 @@ def _rename_bart_weight(name: str) -> str | None:
         rest = name[len(prefix) :]
 
         # Embeddings pass through
-        if rest.startswith("embed_tokens.") or rest.startswith("embed_positions."):
+        if rest.startswith(("embed_tokens.", "embed_positions.")):
             return name
         if rest.startswith("layernorm_embedding."):
             return name

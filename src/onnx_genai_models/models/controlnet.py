@@ -48,7 +48,7 @@ class ControlNetConfig:
     @classmethod
     def from_diffusers(cls, config: dict) -> ControlNetConfig:
         if hasattr(config, "to_dict"):
-            config = {k: v for k, v in config.items()}
+            config = dict(config.items())
         return cls(
             in_channels=config.get("in_channels", 4),
             conditioning_channels=config.get("conditioning_channels", 3),
@@ -177,6 +177,7 @@ class ControlNetModel(nn.Module):
         """Forward pass.
 
         Args:
+            op: ONNX op builder.
             sample: Noisy latent [batch, in_channels, height, width]
             timestep: Diffusion timestep [batch]
             encoder_hidden_states: Text encoder output [batch, seq_len, cross_dim]

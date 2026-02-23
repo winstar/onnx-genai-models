@@ -41,7 +41,7 @@ class VideoVAEConfig:
     @classmethod
     def from_diffusers(cls, config: dict) -> VideoVAEConfig:
         if hasattr(config, "to_dict"):
-            config = {k: v for k, v in config.items()}
+            config = dict(config.items())
         return cls(
             in_channels=config.get("in_channels", 3),
             out_channels=config.get("out_channels", 3),

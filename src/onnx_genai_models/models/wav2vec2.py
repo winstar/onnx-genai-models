@@ -212,6 +212,7 @@ class Wav2Vec2Model(nn.Module):
         """Forward pass: raw audio → hidden states.
 
         Args:
+            op: ONNX op builder.
             input_values: [batch, time] raw audio waveform
             attention_mask: [batch, time] optional mask
 

@@ -29,7 +29,7 @@ class VAEConfig:
     def from_diffusers(cls, config: dict) -> VAEConfig:
         """Create a VAEConfig from a diffusers config dict."""
         if hasattr(config, "to_dict"):
-            config = {k: v for k, v in config.items()}
+            config = dict(config.items())
         return cls(
             in_channels=config.get("in_channels", 3),
             out_channels=config.get("out_channels", 3),
@@ -67,7 +67,7 @@ class UNet2DConfig:
     def from_diffusers(cls, config: dict) -> UNet2DConfig:
         """Create a UNet2DConfig from a diffusers config dict."""
         if hasattr(config, "to_dict"):
-            config = {k: v for k, v in config.items()}
+            config = dict(config.items())
         return cls(
             in_channels=config.get("in_channels", 4),
             out_channels=config.get("out_channels", 4),
@@ -107,7 +107,7 @@ class QwenImageConfig:
     def from_diffusers(cls, config: dict) -> QwenImageConfig:
         """Create a QwenImageConfig from a diffusers config dict."""
         if hasattr(config, "to_dict"):
-            config = {k: v for k, v in config.items()}
+            config = dict(config.items())
         return cls(
             in_channels=config.get("in_channels", 64),
             out_channels=config.get("out_channels", 16),
@@ -138,7 +138,7 @@ class QwenImageVAEConfig:
     def from_diffusers(cls, config: dict) -> QwenImageVAEConfig:
         """Create a QwenImageVAEConfig from a diffusers config dict."""
         if hasattr(config, "to_dict"):
-            config = {k: v for k, v in config.items()}
+            config = dict(config.items())
         return cls(
             base_dim=config.get("base_dim", 96),
             z_dim=config.get("z_dim", 16),

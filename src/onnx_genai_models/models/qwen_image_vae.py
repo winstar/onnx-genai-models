@@ -12,6 +12,8 @@ HF diffusers class: AutoencoderKLQwenImage
 
 from __future__ import annotations
 
+import itertools
+
 import torch
 from onnxscript import nn
 from onnxscript._internal import builder
@@ -411,13 +413,13 @@ class _Encoder3d(nn.Module):
         attn_scales = config.attn_scales
         temperal_downsample = config.temperal_downsample
 
-        dims = [dim * u for u in [1] + list(dim_mult)]
+        dims = [dim * u for u in [1, *list(dim_mult)]]
         scale = 1.0
 
         self.conv_in = _CausalConv3d(3, dims[0], 3, padding=1)
 
         self.down_blocks = nn.ModuleList([])
-        for i, (in_dim, out_dim) in enumerate(zip(dims[:-1], dims[1:])):
+        for i, (in_dim, out_dim) in enumerate(itertools.pairwise(dims)):
             for _ in range(num_res_blocks):
                 self.down_blocks.append(_ResidualBlock(in_dim, out_dim))
                 if scale in attn_scales:
@@ -487,13 +489,13 @@ class _Decoder3d(nn.Module):
         temperal_upsample = list(reversed(config.temperal_downsample))
 
         # Decoder dimensions are reversed from encoder
-        dims = [dim * u for u in [dim_mult[-1]] + list(reversed(dim_mult))]
+        dims = [dim * u for u in [dim_mult[-1], *list(reversed(dim_mult))]]
 
         self.conv_in = _CausalConv3d(z_dim, dims[0], 3, padding=1)
         self.mid_block = _MidBlock(dims[0], num_layers=1)
 
         self.up_blocks = nn.ModuleList([])
-        for i, (in_dim, out_dim) in enumerate(zip(dims[:-1], dims[1:])):
+        for i, (in_dim, out_dim) in enumerate(itertools.pairwise(dims)):
             if i > 0:
                 in_dim = in_dim // 2
             upsample_mode = None

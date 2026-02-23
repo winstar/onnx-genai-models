@@ -523,7 +523,7 @@ def _compute_vision_inputs(grid_thw: np.ndarray, spatial_merge_size: int = 2):
                             col = bw * spatial_merge_size + iw
                             pos_ids_list.append([row, col])
 
-    cu_seqlens = np.array([0] + cu_lens, dtype=np.int64)
+    cu_seqlens = np.array([0, *cu_lens], dtype=np.int64)
     rotary_pos_ids = np.array(pos_ids_list, dtype=np.int64)
 
     return cu_seqlens, rotary_pos_ids
@@ -1025,7 +1025,7 @@ class TestAudioForward:
         )
 
         onnx_model = build(model_id, dtype="f32", load_weights=True)
-        torch_model, processor = load_torch_audio_model(model_id)
+        torch_model, _processor = load_torch_audio_model(model_id)
 
         # Random audio waveform (1 second at 16kHz)
         rng = np.random.default_rng(42)

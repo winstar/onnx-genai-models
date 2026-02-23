@@ -110,6 +110,7 @@ class Qwen3VLVisionRotaryEmbedding(nn.Module):
         """Look up cos/sin for 2D position IDs.
 
         Args:
+            op: ONNX op builder.
             position_ids: ``(total_tokens, 2)`` with [h_pos, w_pos] per token.
 
         Returns:
@@ -430,23 +431,23 @@ class Qwen3VLVisionModel(nn.Module):
         """
         n = self.num_grid_per_side
         ms = self.spatial_merge_size
-        n_f32 = float(n)
+        n_f32 = float(n)  # noqa: F841
         n_minus_1 = float(n - 1)
 
         # Extract T, H, W for a single image (index 0)
         t = op.Gather(grid_thw, [0], axis=0)  # (1, 3)
         t = op.Squeeze(t, [0])  # (3,)
-        T_val = op.Gather(t, [0])  # (1,) — temporal frames
-        H_val = op.Gather(t, [1])  # (1,) — height in patches
-        W_val = op.Gather(t, [2])  # (1,) — width in patches
+        T_val = op.Gather(t, [0])  # noqa: N806
+        H_val = op.Gather(t, [1])  # (1,) — height in patches  # noqa: N806
+        W_val = op.Gather(t, [2])  # (1,) — width in patches  # noqa: N806
 
-        T_scalar = op.Squeeze(T_val)
-        H_scalar = op.Squeeze(H_val)
-        W_scalar = op.Squeeze(W_val)
+        T_scalar = op.Squeeze(T_val)  # noqa: N806
+        H_scalar = op.Squeeze(H_val)  # noqa: N806
+        W_scalar = op.Squeeze(W_val)  # noqa: N806
 
         # linspace(0, n-1, H): h_idxs = arange(H) * (n-1) / (H-1)
-        H_f = op.Cast(H_scalar, to=1)  # FLOAT
-        W_f = op.Cast(W_scalar, to=1)
+        H_f = op.Cast(H_scalar, to=1)  # FLOAT  # noqa: N806
+        W_f = op.Cast(W_scalar, to=1)  # noqa: N806
         h_range = op.Cast(
             op.Range(op.Constant(value_int=0), H_scalar, op.Constant(value_int=1)),
             to=1,
@@ -492,7 +493,7 @@ class Qwen3VLVisionModel(nn.Module):
         idx_10 = op.Reshape(op.Add(bh_ceil_2d, w_floor_2d), [-1])
         idx_11 = op.Reshape(op.Add(bh_ceil_2d, w_ceil_2d), [-1])
 
-        # Bilinear weights: outer products of (1-dh,dh) × (1-dw,dw)
+        # Bilinear weights: outer products of (1-dh,dh) x (1-dw,dw)
         one_minus_dh = op.Sub(op.Constant(value_float=1.0), dh)  # (H,)
         one_minus_dw = op.Sub(op.Constant(value_float=1.0), dw)  # (W,)
 
@@ -515,15 +516,15 @@ class Qwen3VLVisionModel(nn.Module):
 
         # Repeat across temporal frames: (H*W, D) → (T*H*W, D)
         # Tile with [T, 1]
-        T_tile = op.Concat(T_val, op.Constant(value_ints=[1]), axis=0)
+        T_tile = op.Concat(T_val, op.Constant(value_ints=[1]), axis=0)  # noqa: N806
         pos_embeds = op.Tile(pos_embeds, T_tile)
 
         # Spatial merge permutation:
         # (T, H//ms, ms, W//ms, ms, D) → (T, H//ms, W//ms, ms, ms, D) → flat
-        H_merged = op.Div(H_scalar, op.Constant(value_int=ms))
-        W_merged = op.Div(W_scalar, op.Constant(value_int=ms))
+        H_merged = op.Div(H_scalar, op.Constant(value_int=ms))  # noqa: N806
+        W_merged = op.Div(W_scalar, op.Constant(value_int=ms))  # noqa: N806
         ms_c = op.Constant(value_int=ms)
-        D_c = op.Constant(value_int=self.hidden_size)
+        D_c = op.Constant(value_int=self.hidden_size)  # noqa: N806
 
         shape_6d = op.Concat(
             op.Reshape(T_scalar, [1]),

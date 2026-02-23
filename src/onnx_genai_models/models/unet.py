@@ -504,6 +504,7 @@ class UNet2DConditionModel(nn.Module):
         """Forward pass for denoising.
 
         Args:
+            op: ONNX op builder.
             sample: Noisy latent [batch, in_channels, height, width]
             timestep: Diffusion timestep [batch]
             encoder_hidden_states: Text encoder output [batch, seq_len, cross_dim]

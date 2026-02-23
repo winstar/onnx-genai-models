@@ -29,7 +29,7 @@ class T2IAdapterConfig:
     @classmethod
     def from_diffusers(cls, config: dict) -> T2IAdapterConfig:
         if hasattr(config, "to_dict"):
-            config = {k: v for k, v in config.items()}
+            config = dict(config.items())
         return cls(
             in_channels=config.get("in_channels", 3),
             channels=tuple(config.get("channels", [320, 640, 1280, 1280])),
@@ -117,6 +117,7 @@ class T2IAdapterModel(nn.Module):
         """Forward pass: conditioning image → multi-scale features.
 
         Args:
+            op: ONNX op builder.
             condition: [batch, channels, height, width] conditioning image
 
         Returns:
@@ -152,7 +153,7 @@ class IPAdapterConfig:
     @classmethod
     def from_diffusers(cls, config: dict) -> IPAdapterConfig:
         if hasattr(config, "to_dict"):
-            config = {k: v for k, v in config.items()}
+            config = dict(config.items())
         return cls(
             image_embed_dim=config.get("image_embed_dim", 1024),
             cross_attention_dim=config.get("cross_attention_dim", 768),
@@ -184,6 +185,7 @@ class IPAdapterModel(nn.Module):
         """Project image embeddings to cross-attention tokens.
 
         Args:
+            op: ONNX op builder.
             image_embeds: [batch, image_embed_dim] from CLIP image encoder
 
         Returns:

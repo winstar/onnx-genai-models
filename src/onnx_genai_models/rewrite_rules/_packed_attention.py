@@ -180,7 +180,7 @@ class BlockDiagonalToPackedMHA(RewriteRuleClassBase):
         lengths = op.Sub(ends, starts)
         max_length = op.Squeeze(op.ReduceMax(lengths), axes_0)
 
-        # Position matrix (num_patches × max_length) in int32
+        # Position matrix (num_patches x max_length) in int32
         zero_i32 = op.Cast(op.Constant(value_int=0), to=6)
         one_i32 = op.Cast(op.Constant(value_int=1), to=6)
         rows = op.Range(zero_i32, num_patches, one_i32)
