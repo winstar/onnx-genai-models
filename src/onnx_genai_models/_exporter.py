@@ -35,6 +35,7 @@ __all__ = [
     "ModelRegistry",
     "apply_weights",
     "build",
+    "build_diffusers_pipeline",
     "build_from_module",
     "build_package",
     "build_package_from_module",
@@ -337,6 +338,220 @@ MODEL_MAP = registry._map
 
 
 # ---------------------------------------------------------------------------
+# Diffusers pipeline support
+# ---------------------------------------------------------------------------
+
+#: Mapping of diffusers ``_class_name`` to (module_class, config_class, task_name).
+#: Each entry maps a diffusers component class to the onnx-genai-models
+#: module class, config parser, and task used to build the ONNX graph.
+_DIFFUSERS_CLASS_MAP: dict[str, tuple[type, type, str]] = {}
+
+
+def _init_diffusers_class_map() -> None:
+    """Lazily populate the diffusers class map on first use."""
+    if _DIFFUSERS_CLASS_MAP:
+        return
+
+    from onnx_genai_models._diffusers_configs import (
+        QwenImageConfig,
+        VAEConfig,
+    )
+    from onnx_genai_models.models.flux_sd3 import (
+        FluxConfig,
+        FluxTransformer2DModel,
+        SD3Config,
+        SD3Transformer2DModel,
+    )
+    from onnx_genai_models.models.qwen_image import QwenImageTransformer2DModel
+    from onnx_genai_models.models.vae import AutoencoderKLModel
+
+    _DIFFUSERS_CLASS_MAP.update(
+        {
+            "FluxTransformer2DModel": (FluxTransformer2DModel, FluxConfig, "denoising"),
+            "SD3Transformer2DModel": (SD3Transformer2DModel, SD3Config, "denoising"),
+            "QwenImageTransformer2DModel": (
+                QwenImageTransformer2DModel,
+                QwenImageConfig,
+                "denoising",
+            ),
+            "AutoencoderKL": (AutoencoderKLModel, VAEConfig, "vae"),
+            # QwenImage VAE is a 3D causal VAE — not yet supported as ONNX model.
+            # "AutoencoderKLQwenImage": (..., QwenImageVAEConfig, "vae"),
+        }
+    )
+
+
+def _load_diffusers_pipeline_index(model_id: str) -> dict | None:
+    """Try to load a diffusers ``model_index.json`` from HuggingFace.
+
+    Returns the parsed JSON dict, or ``None`` if not found.
+    """
+    from huggingface_hub import hf_hub_download
+
+    try:
+        path = hf_hub_download(repo_id=model_id, filename="model_index.json")
+    except Exception:
+        return None
+
+    with open(path) as f:
+        return json.load(f)
+
+
+def _download_diffusers_component_weights(
+    model_id: str, component_name: str
+) -> dict[str, torch.Tensor]:
+    """Download weights for a specific component of a diffusers pipeline.
+
+    Diffusers pipelines store weights in subdirectories, e.g.,
+    ``transformer/model.safetensors`` or ``transformer/model.safetensors.index.json``.
+    """
+    import safetensors.torch
+    from huggingface_hub import hf_hub_download
+
+    prefix = f"{component_name}/"
+    try:
+        index_path = hf_hub_download(
+            repo_id=model_id,
+            filename=f"{prefix}model.safetensors.index.json",
+        )
+        with open(index_path) as f:
+            index = json.load(f)
+        all_files = sorted(set(index["weight_map"].values()))
+    except Exception as e:
+        if "Entry Not Found" in str(e) or "404" in str(e):
+            all_files = ["model.safetensors"]
+        else:
+            raise
+
+    paths = []
+    print(f"Downloading {len(all_files)} weight files for {component_name}...")
+    for tensor_file in all_files:
+        paths.append(hf_hub_download(repo_id=model_id, filename=f"{prefix}{tensor_file}"))
+
+    state_dict: dict[str, torch.Tensor] = {}
+    for path in tqdm.tqdm(paths, desc=f"Loading {component_name} weights"):
+        state_dict.update(safetensors.torch.load_file(path))
+    return state_dict
+
+
+def _load_diffusers_component_config(model_id: str, component_name: str) -> dict:
+    """Load the config.json for a specific diffusers pipeline component."""
+    from huggingface_hub import hf_hub_download
+
+    path = hf_hub_download(repo_id=model_id, filename=f"{component_name}/config.json")
+    with open(path) as f:
+        return json.load(f)
+
+
+def build_diffusers_pipeline(
+    model_id: str,
+    *,
+    dtype: str | ir.DataType | None = None,
+    opset_version: int = 23,
+    load_weights: bool = True,
+) -> ModelPackage:
+    """Build ONNX models for all supported components in a diffusers pipeline.
+
+    Parses the pipeline's ``model_index.json`` and builds each neural network
+    component (transformer, VAE, etc.) as a separate ONNX model in the
+    returned :class:`ModelPackage`.
+
+    Components that are not neural networks (schedulers, tokenizers) or that
+    don't have a registered ONNX model class are skipped.
+
+    Args:
+        model_id: HuggingFace model repository ID for a diffusers pipeline.
+        dtype: Override the model dtype.
+        opset_version: ONNX opset version.
+        load_weights: Whether to download and apply weights.
+
+    Returns:
+        A :class:`ModelPackage` containing the built component model(s).
+
+    Raises:
+        ValueError: If the model does not have a ``model_index.json``.
+    """
+    _init_diffusers_class_map()
+
+    pipeline_index = _load_diffusers_pipeline_index(model_id)
+    if pipeline_index is None:
+        raise ValueError(
+            f"'{model_id}' does not appear to be a diffusers pipeline "
+            f"(no model_index.json found)."
+        )
+
+    if dtype is not None and isinstance(dtype, str):
+        dtype = DTYPE_MAP[dtype]
+
+    package = ModelPackage({})
+
+    for component_name, component_info in pipeline_index.items():
+        if component_name.startswith("_"):
+            continue
+        if not isinstance(component_info, list) or len(component_info) != 2:
+            continue
+
+        library, class_name = component_info
+        if class_name not in _DIFFUSERS_CLASS_MAP:
+            logger.info(
+                "Skipping diffusers component '%s' (class '%s' from '%s' is not registered).",
+                component_name,
+                class_name,
+                library,
+            )
+            continue
+
+        module_class, config_class, task_name = _DIFFUSERS_CLASS_MAP[class_name]
+        logger.info(
+            "Building diffusers component '%s' (%s)...",
+            component_name,
+            class_name,
+        )
+
+        component_config_dict = _load_diffusers_component_config(model_id, component_name)
+        config = config_class.from_diffusers(component_config_dict)
+
+        if dtype is not None and hasattr(config, "dtype"):
+            import dataclasses
+
+            config = dataclasses.replace(config, dtype=dtype)
+
+        model_module = module_class(config)
+        resolved_task = get_task(task_name)
+
+        if hasattr(resolved_task, "build_package"):
+            sub_pkg = resolved_task.build_package(module_class, config, opset_version)
+            for sub_name, sub_model in sub_pkg.items():
+                _optimize(sub_model)
+                sub_model.graph.name = f"{model_id}/{component_name}/{sub_name}"
+                package[f"{component_name}_{sub_name}"] = sub_model
+        else:
+            onnx_model = resolved_task.build_graph(model_module, config, opset_version)
+            _optimize(onnx_model)
+            onnx_model.graph.name = f"{model_id}/{component_name}"
+            package[component_name] = onnx_model
+
+        if load_weights:
+            state_dict = _download_diffusers_component_weights(model_id, component_name)
+            if hasattr(model_module, "preprocess_weights"):
+                state_dict = model_module.preprocess_weights(state_dict)
+            for model in (
+                [package[component_name]]
+                if component_name in package
+                else [v for k, v in package.items() if k.startswith(f"{component_name}_")]
+            ):
+                apply_weights(model, state_dict)
+
+    if not package:
+        raise ValueError(
+            f"No supported neural network components found in '{model_id}'. "
+            f"Supported diffusers classes: {sorted(_DIFFUSERS_CLASS_MAP)}."
+        )
+
+    return package
+
+
+# ---------------------------------------------------------------------------
 # Weight application
 # ---------------------------------------------------------------------------
 
@@ -546,9 +761,21 @@ def build(
 
     import transformers
 
-    hf_config = transformers.AutoConfig.from_pretrained(
-        model_id, trust_remote_code=trust_remote_code
-    )
+    try:
+        hf_config = transformers.AutoConfig.from_pretrained(
+            model_id, trust_remote_code=trust_remote_code
+        )
+    except (ValueError, OSError):
+        # Not a transformers model — try diffusers pipeline (returns first component)
+        pkg = build_diffusers_pipeline(
+            model_id,
+            dtype=dtype,
+            opset_version=opset_version,
+            load_weights=load_weights,
+        )
+        # Return the first (or only) model from the package
+        return next(iter(pkg.values()))
+
     model_type = hf_config.model_type
     parent_config = hf_config
     if hasattr(hf_config, "text_config"):
@@ -657,9 +884,19 @@ def build_package(
 
     import transformers
 
-    hf_config = transformers.AutoConfig.from_pretrained(
-        model_id, trust_remote_code=trust_remote_code
-    )
+    try:
+        hf_config = transformers.AutoConfig.from_pretrained(
+            model_id, trust_remote_code=trust_remote_code
+        )
+    except (ValueError, OSError):
+        # Not a transformers model — try diffusers pipeline
+        return build_diffusers_pipeline(
+            model_id,
+            dtype=dtype,
+            opset_version=opset_version,
+            load_weights=load_weights,
+        )
+
     model_type = hf_config.model_type
     parent_config = hf_config
     if hasattr(hf_config, "text_config"):

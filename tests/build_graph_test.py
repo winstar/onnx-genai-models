@@ -1330,3 +1330,33 @@ class TestBuildAdapterGraph:
         assert "image_embeds" in input_names
         output_names = {out.name for out in model.graph.outputs}
         assert "adapter_output" in output_names
+
+
+class TestBuildQwenImageGraph:
+    """Verify QwenImage transformer denoiser graph construction."""
+
+    def test_qwen_image_transformer_graph_builds(self):
+        from onnx_genai_models._diffusers_configs import QwenImageConfig
+        from onnx_genai_models.models.qwen_image import QwenImageTransformer2DModel
+        from onnx_genai_models.tasks import DenoisingTask
+
+        config = QwenImageConfig(
+            in_channels=4,
+            out_channels=4,
+            patch_size=2,
+            num_layers=2,
+            attention_head_dim=32,
+            num_attention_heads=2,
+            joint_attention_dim=64,
+            cross_attention_dim=64,
+        )
+        module = QwenImageTransformer2DModel(config)
+        task = DenoisingTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "sample" in input_names
+        assert "timestep" in input_names
+        assert "encoder_hidden_states" in input_names
+        assert "noise_pred" in {out.name for out in model.graph.outputs}

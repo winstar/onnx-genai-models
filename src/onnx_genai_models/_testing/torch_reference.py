@@ -319,7 +319,9 @@ def torch_seq2seq_decoder_forward(
 
     kwargs: dict = {
         "decoder_input_ids": torch.from_numpy(decoder_input_ids).to(device),
-        "encoder_outputs": (torch.from_numpy(encoder_hidden_states).to(device=device, dtype=dtype),),
+        "encoder_outputs": (
+            torch.from_numpy(encoder_hidden_states).to(device=device, dtype=dtype),
+        ),
         "use_cache": True,
     }
     if encoder_attention_mask is not None:

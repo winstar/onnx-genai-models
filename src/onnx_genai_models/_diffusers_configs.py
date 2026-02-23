@@ -84,3 +84,67 @@ class UNet2DConfig:
                 "projection_class_embeddings_input_dim"
             ),
         )
+
+
+@dataclasses.dataclass
+class QwenImageConfig:
+    """Configuration for QwenImageTransformer2DModel."""
+
+    in_channels: int = 64
+    out_channels: int = 16
+    patch_size: int = 2
+    num_layers: int = 60
+    attention_head_dim: int = 128
+    num_attention_heads: int = 24
+    joint_attention_dim: int = 3584
+    guidance_embeds: bool = False
+    axes_dims_rope: tuple[int, ...] = (16, 56, 56)
+    norm_eps: float = 1e-6
+    # cross_attention_dim is used by DenoisingTask for encoder_hidden_states shape
+    cross_attention_dim: int = 3584
+
+    @classmethod
+    def from_diffusers(cls, config: dict) -> QwenImageConfig:
+        """Create a QwenImageConfig from a diffusers config dict."""
+        if hasattr(config, "to_dict"):
+            config = {k: v for k, v in config.items()}
+        return cls(
+            in_channels=config.get("in_channels", 64),
+            out_channels=config.get("out_channels", 16),
+            patch_size=config.get("patch_size", 2),
+            num_layers=config.get("num_layers", 60),
+            attention_head_dim=config.get("attention_head_dim", 128),
+            num_attention_heads=config.get("num_attention_heads", 24),
+            joint_attention_dim=config.get("joint_attention_dim", 3584),
+            guidance_embeds=config.get("guidance_embeds", False),
+            axes_dims_rope=tuple(config.get("axes_dims_rope", [16, 56, 56])),
+            cross_attention_dim=config.get("joint_attention_dim", 3584),
+        )
+
+
+@dataclasses.dataclass
+class QwenImageVAEConfig:
+    """Configuration for AutoencoderKLQwenImage (3D causal VAE)."""
+
+    base_dim: int = 96
+    z_dim: int = 16
+    dim_mult: tuple[int, ...] = (1, 2, 4, 4)
+    num_res_blocks: int = 2
+    attn_scales: tuple[float, ...] = ()
+    temperal_downsample: tuple[bool, ...] = (False, True, True)
+    dropout: float = 0.0
+
+    @classmethod
+    def from_diffusers(cls, config: dict) -> QwenImageVAEConfig:
+        """Create a QwenImageVAEConfig from a diffusers config dict."""
+        if hasattr(config, "to_dict"):
+            config = {k: v for k, v in config.items()}
+        return cls(
+            base_dim=config.get("base_dim", 96),
+            z_dim=config.get("z_dim", 16),
+            dim_mult=tuple(config.get("dim_mult", [1, 2, 4, 4])),
+            num_res_blocks=config.get("num_res_blocks", 2),
+            attn_scales=tuple(config.get("attn_scales", [])),
+            temperal_downsample=tuple(config.get("temperal_downsample", [False, True, True])),
+            dropout=config.get("dropout", 0.0),
+        )

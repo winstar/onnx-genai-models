@@ -928,7 +928,9 @@ class TestSeq2SeqForward:
 
         # ONNX decoder
         hf_config = transformers.AutoConfig.from_pretrained(model_id)
-        num_decoder_layers = getattr(hf_config, "num_decoder_layers", hf_config.num_hidden_layers)
+        num_decoder_layers = getattr(
+            hf_config, "num_decoder_layers", hf_config.num_hidden_layers
+        )
         num_heads = hf_config.num_attention_heads
         head_dim = hf_config.d_model // num_heads
 

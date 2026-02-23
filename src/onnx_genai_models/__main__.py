@@ -103,12 +103,35 @@ def _cmd_build(args: argparse.Namespace) -> None:
     """Execute the 'build' subcommand."""
     import dataclasses
 
+    from onnx_genai_models._exporter import (
+        _load_diffusers_pipeline_index,
+        build_diffusers_pipeline,
+    )
+
     load_weights = not args.no_weights
     task = args.task
     trust_remote_code = args.trust_remote_code
     output_dir = args.output_dir
     os.makedirs(output_dir, exist_ok=True)
     dtype_override = DTYPE_MAP[args.dtype] if args.dtype else None
+
+    # Auto-detect diffusers pipelines (always build as split components)
+    if args.model and not args.config:
+        pipeline_index = _load_diffusers_pipeline_index(args.model)
+        if pipeline_index is not None:
+            print(
+                f"Detected diffusers pipeline: {pipeline_index.get('_class_name', 'Unknown')}"
+            )
+            pkg = build_diffusers_pipeline(
+                args.model,
+                dtype=dtype_override,
+                load_weights=load_weights,
+            )
+            for name, model in pkg.items():
+                model_path = os.path.join(output_dir, f"{name}.onnx")
+                _save_model(model, model_path, args.external_data, args.max_shard_size)
+                print(f"Saved {name} to {model_path}")
+            return
 
     if args.split_components:
         # Build as a multi-component package
