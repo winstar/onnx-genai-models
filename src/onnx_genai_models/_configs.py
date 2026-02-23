@@ -233,6 +233,7 @@ class ArchitectureConfig(BaseModelConfig):
                 getattr(config, "rms_norm_eps", None)
                 or getattr(config, "layer_norm_eps", None)
                 or getattr(config, "layer_norm_epsilon", None)
+                or getattr(config, "norm_epsilon", None)
                 or 1e-6
             ),
             attn_qkv_bias=(

@@ -143,7 +143,7 @@ class TestForwardNumerical:
 
     def test_prefill_logits_match(self, model_id: str, trust_remote_code: bool):
         """First forward pass (prefill) with a short prompt."""
-        onnx_model = build(model_id, load_weights=True)
+        onnx_model = build(model_id, dtype="f32", load_weights=True)
         torch_model, tokenizer = load_torch_model(model_id)
         config = _get_config(model_id, trust_remote_code)
 
@@ -165,7 +165,7 @@ class TestForwardNumerical:
 
     def test_decode_step_logits_match(self, model_id: str, trust_remote_code: bool):
         """Second forward pass (single-token decode with KV cache)."""
-        onnx_model = build(model_id, load_weights=True)
+        onnx_model = build(model_id, dtype="f32", load_weights=True)
         torch_model, tokenizer = load_torch_model(model_id)
         config = _get_config(model_id, trust_remote_code)
 
