@@ -9,9 +9,9 @@ For multimodal models, it may contain multiple (e.g. ``"vision_encoder"``,
 
 Example::
 
-    from onnx_genai_models import build_package
+    from onnx_genai_models import build
 
-    pkg = build_package("meta-llama/Llama-3-8B")
+    pkg = build("meta-llama/Llama-3-8B")
     pkg["model"]              # ir.Model
     pkg.save("/output/llama/")  # saves model.onnx
 """

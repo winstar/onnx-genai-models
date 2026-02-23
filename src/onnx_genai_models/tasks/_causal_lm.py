@@ -11,6 +11,7 @@ from onnxscript._internal.builder import GraphBuilder
 
 import onnx_genai_models
 from onnx_genai_models._configs import ArchitectureConfig
+from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models.tasks._base import ModelTask
 
 
@@ -34,12 +35,12 @@ class CausalLMTask(ModelTask):
     and return ``(logits, list_of_(key, value)_tuples)``.
     """
 
-    def build_graph(
+    def build(
         self,
         module: nn.Module,
         config: ArchitectureConfig,
         opset_version: int = 23,
-    ) -> ir.Model:
+    ) -> ModelPackage:
         batch = ir.SymbolicDim("batch")
         seq_len = ir.SymbolicDim("sequence_len")
         past_seq_len = ir.SymbolicDim("past_sequence_len")
@@ -112,4 +113,4 @@ class CausalLMTask(ModelTask):
         model = ir.Model(graph, ir_version=10)
         model.producer_name = "onnx_genai_models"
         model.producer_version = onnx_genai_models.__version__
-        return model
+        return ModelPackage({"model": model}, config=config)

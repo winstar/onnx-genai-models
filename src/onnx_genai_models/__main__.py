@@ -20,11 +20,8 @@ from onnx_genai_models._exporter import (
     DTYPE_MAP,
     _config_from_hf,
     _default_task_for_model,
-    apply_weights,
     build,
     build_from_module,
-    build_package,
-    build_package_from_module,
     registry,
     resolve_dtype,
 )
@@ -153,7 +150,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
     optimize = args.optimize
     component_filter = args.component
 
-    # Auto-detect diffusers pipelines (always build as split components)
+    # Auto-detect diffusers pipelines
     if args.model and not args.config:
         pipeline_index = _load_diffusers_pipeline_index(args.model)
         if pipeline_index is not None:
@@ -165,91 +162,65 @@ def _cmd_build(args: argparse.Namespace) -> None:
                 dtype=dtype_override,
                 load_weights=load_weights,
             )
-            for name, model in pkg.items():
-                if component_filter and name != component_filter:
-                    continue
-                _apply_optimize(model, optimize)
-                model_path = os.path.join(output_dir, f"{name}.onnx")
-                _save_model(model, model_path, args.external_data, args.max_shard_size)
-                print(f"Saved {name} to {model_path}")
+            _save_package(pkg, output_dir, args, optimize, component_filter)
             return
 
-    if args.split_components:
-        # Build as a multi-component package
-        if args.config:
-            config_path = args.config
-            hf_config = transformers.AutoConfig.from_pretrained(
-                config_path, trust_remote_code=trust_remote_code
-            )
-            model_type = hf_config.model_type
-            parent_config = hf_config
-            if hasattr(hf_config, "text_config"):
-                hf_config = hf_config.text_config
-            config = _config_from_hf(hf_config, parent_config=parent_config)
-            if dtype_override is not None:
-                config = dataclasses.replace(config, dtype=dtype_override)
-            if task is None:
-                task = _default_task_for_model(model_type)
-            module_class = registry.get(model_type)
-            model_module = module_class(config)
-            pkg = build_package_from_module(model_module, config, task=task)
-            if load_weights:
-                state_dict = _load_weights_from_dir(config_path)
-                if hasattr(model_module, "preprocess_weights"):
-                    state_dict = model_module.preprocess_weights(state_dict)
-                pkg.apply_weights(state_dict)
-        else:
-            pkg = build_package(
-                args.model,
-                task=task,
-                dtype=dtype_override,
-                load_weights=load_weights,
-                trust_remote_code=trust_remote_code,
-            )
-
+    # Build from HuggingFace model ID or local config
+    if args.config:
+        config_path = args.config
+        hf_config = transformers.AutoConfig.from_pretrained(
+            config_path, trust_remote_code=trust_remote_code
+        )
+        model_type = hf_config.model_type
+        parent_config = hf_config
+        if hasattr(hf_config, "text_config"):
+            hf_config = hf_config.text_config
+        config = _config_from_hf(hf_config, parent_config=parent_config)
+        if dtype_override is not None:
+            config = dataclasses.replace(config, dtype=dtype_override)
+        if task is None:
+            task = _default_task_for_model(model_type)
+        module_class = registry.get(model_type)
+        model_module = module_class(config)
+        pkg = build_from_module(model_module, config, task=task)
         for name, model in pkg.items():
+            model.graph.name = f"{config_path}/{name}"
+        if load_weights:
+            state_dict = _load_weights_from_dir(config_path)
+            if hasattr(model_module, "preprocess_weights"):
+                state_dict = model_module.preprocess_weights(state_dict)
+            pkg.apply_weights(state_dict)
+    else:
+        pkg = build(
+            args.model,
+            task=task,
+            dtype=dtype_override,
+            load_weights=load_weights,
+            trust_remote_code=trust_remote_code,
+        )
+
+    _save_package(pkg, output_dir, args, optimize, component_filter)
+
+
+def _save_package(
+    pkg, output_dir: str, args, optimize: str | None, component_filter: str | None
+) -> None:
+    """Save a ModelPackage to disk, applying optimizations."""
+    split = args.split_components or len(pkg) > 1
+    if split:
+        for name, model in pkg.items():
+            if component_filter and name != component_filter:
+                continue
             _apply_optimize(model, optimize)
             model_path = os.path.join(output_dir, f"{name}.onnx")
             _save_model(model, model_path, args.external_data, args.max_shard_size)
             print(f"Saved {name} to {model_path}")
     else:
-        # Build as a single model
-        if args.config:
-            config_path = args.config
-            hf_config = transformers.AutoConfig.from_pretrained(
-                config_path, trust_remote_code=trust_remote_code
-            )
-            model_type = hf_config.model_type
-            parent_config = hf_config
-            if hasattr(hf_config, "text_config"):
-                hf_config = hf_config.text_config
-            config = _config_from_hf(hf_config, parent_config=parent_config)
-            if dtype_override is not None:
-                config = dataclasses.replace(config, dtype=dtype_override)
-            if task is None:
-                task = _default_task_for_model(model_type)
-            module_class = registry.get(model_type)
-            model_module = module_class(config)
-            onnx_model = build_from_module(model_module, config, task=task)
-            onnx_model.graph.name = config_path
-            if load_weights:
-                # TODO: Support cache dir
-                state_dict = _load_weights_from_dir(config_path)
-                if hasattr(model_module, "preprocess_weights"):
-                    state_dict = model_module.preprocess_weights(state_dict)
-                apply_weights(onnx_model, state_dict)
-        else:
-            onnx_model = build(
-                args.model,
-                task=task,
-                dtype=dtype_override,
-                load_weights=load_weights,
-                trust_remote_code=trust_remote_code,
-            )
-
-        _apply_optimize(onnx_model, optimize)
+        # Single component — save as model.onnx
+        model = next(iter(pkg.values()))
+        _apply_optimize(model, optimize)
         model_path = os.path.join(output_dir, "model.onnx")
-        _save_model(onnx_model, model_path, args.external_data, args.max_shard_size)
+        _save_model(model, model_path, args.external_data, args.max_shard_size)
         print(f"Model saved to {model_path}")
 
 

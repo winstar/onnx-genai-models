@@ -177,7 +177,7 @@ class WhisperForConditionalGeneration(nn.Module):
     """Whisper encoder-decoder model for speech recognition and transcription.
 
     This class holds both ``WhisperEncoderModel`` and ``WhisperDecoderModel``
-    as sub-modules. Use ``SpeechToTextTask.build_package()`` to trace them
+    as sub-modules. Use ``SpeechToTextTask.build()`` to trace them
     into separate ONNX models.
     """
 

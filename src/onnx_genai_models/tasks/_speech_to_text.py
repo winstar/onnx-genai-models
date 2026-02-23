@@ -18,32 +18,18 @@ from onnx_genai_models.tasks._base import ModelTask
 class SpeechToTextTask(ModelTask):
     """Encoder-decoder speech-to-text task (e.g. Whisper).
 
-    This task builds **two** separate ONNX models via :meth:`build_package`:
+    This task builds **two** separate ONNX models via :meth:`build`:
 
     - **encoder**: ``input_features`` → ``encoder_hidden_states``
     - **decoder**: ``decoder_input_ids``, ``encoder_hidden_states``,
       ``attention_mask``, ``position_ids``, ``past_key_values``
       → ``logits``, ``present_key_values``
 
-    :meth:`build_graph` raises :class:`NotImplementedError` because a single
-    combined model would redundantly re-run the encoder at every decoder step.
-
     The module must expose ``model.encoder`` and ``model.decoder`` sub-modules
     (matching the :class:`WhisperForConditionalGeneration` layout).
     """
 
-    def build_graph(
-        self,
-        module: nn.Module,
-        config: BaseModelConfig,
-        opset_version: int = 23,
-    ) -> ir.Model:
-        raise NotImplementedError(
-            "SpeechToTextTask does not support a single combined model. "
-            "Use build_package() to get separate encoder and decoder models."
-        )
-
-    def build_package(
+    def build(
         self,
         module: nn.Module,
         config: BaseModelConfig,

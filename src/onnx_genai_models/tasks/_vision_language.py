@@ -36,12 +36,12 @@ class VisionLanguageTask(ModelTask):
     and return ``(logits, list_of_(key, value)_tuples)``.
     """
 
-    def build_graph(
+    def build(
         self,
         module: nn.Module,
         config: ArchitectureConfig,
         opset_version: int = 23,
-    ) -> ir.Model:
+    ) -> ModelPackage:
         batch = ir.SymbolicDim("batch")
         seq_len = ir.SymbolicDim("sequence_len")
         past_seq_len = ir.SymbolicDim("past_sequence_len")
@@ -120,21 +120,6 @@ class VisionLanguageTask(ModelTask):
         model = ir.Model(graph, ir_version=10)
         model.producer_name = "onnx_genai_models"
         model.producer_version = __version__
-        return model
-
-    def build_package(
-        self,
-        module: nn.Module,
-        config: ArchitectureConfig,
-        opset_version: int = 23,
-    ) -> ModelPackage:
-        """Build a ModelPackage with the full multimodal model.
-
-        Returns a package containing a single "model" entry with the complete
-        vision+text model. For split vision/text export, users can build
-        components individually with CausalLMTask.
-        """
-        model = self.build_graph(module, config, opset_version)
         return ModelPackage({"model": model}, config=config)
 
 
@@ -156,12 +141,12 @@ class Qwen3VLVisionLanguageTask(ModelTask):
         - present.{i}.key/value: FLOAT
     """
 
-    def build_graph(
+    def build(
         self,
         module: nn.Module,
         config: ArchitectureConfig,
         opset_version: int = 23,
-    ) -> ir.Model:
+    ) -> ModelPackage:
         batch = ir.SymbolicDim("batch")
         seq_len = ir.SymbolicDim("sequence_len")
         past_seq_len = ir.SymbolicDim("past_sequence_len")
@@ -276,13 +261,4 @@ class Qwen3VLVisionLanguageTask(ModelTask):
         model = ir.Model(graph, ir_version=10)
         model.producer_name = "onnx_genai_models"
         model.producer_version = __version__
-        return model
-
-    def build_package(
-        self,
-        module: nn.Module,
-        config: ArchitectureConfig,
-        opset_version: int = 23,
-    ) -> ModelPackage:
-        model = self.build_graph(module, config, opset_version)
         return ModelPackage({"model": model}, config=config)

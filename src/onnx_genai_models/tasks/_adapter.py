@@ -8,18 +8,20 @@ from __future__ import annotations
 from onnxscript import ir
 from onnxscript._internal.builder import GraphBuilder
 
+from onnx_genai_models._model_package import ModelPackage
+
 
 class AdapterTask:
     """Build ONNX graph for conditioning adapters (T2I, IP-Adapter)."""
 
     name = "adapter"
 
-    def build_graph(
+    def build(
         self,
         module,
         config,
         opset_version: int = 23,
-    ) -> ir.Model:
+    ) -> ModelPackage:
         # Determine input shape based on adapter type
         if hasattr(config, "in_channels"):
             # T2I-Adapter: conditioning image input
@@ -58,4 +60,5 @@ class AdapterTask:
             outputs.name = "adapter_output"
             graph.outputs.append(outputs)
 
-        return ir.Model(graph, ir_version=9)
+        model = ir.Model(graph, ir_version=9)
+        return ModelPackage({"model": model})

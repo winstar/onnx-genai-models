@@ -18,8 +18,6 @@ __all__ = [
     "build",
     "build_diffusers_pipeline",
     "build_from_module",
-    "build_package",
-    "build_package_from_module",
     "components",
     "models",
     "registry",
@@ -43,8 +41,6 @@ from onnx_genai_models._exporter import (
     build,
     build_diffusers_pipeline,
     build_from_module,
-    build_package,
-    build_package_from_module,
     registry,
 )
 from onnx_genai_models._model_package import ModelPackage

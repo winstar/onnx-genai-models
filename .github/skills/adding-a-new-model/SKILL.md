@@ -264,7 +264,7 @@ new model is a significant addition.
 
 **Note:** Default optimizer passes (CSE, deduplicate initializers, identity
 elimination, remove unused nodes/opsets) are applied automatically by
-`build_from_module` and `build_package_from_module`.
+`build_from_module`.
 
 ## Example: minimal diff for a LLaMA-compatible model
 

@@ -13,6 +13,7 @@ from onnxscript import ir
 from onnxscript._internal.builder import GraphBuilder
 
 from onnx_genai_models._configs import ArchitectureConfig
+from onnx_genai_models._model_package import ModelPackage
 
 
 class AudioFeatureExtractionTask:
@@ -20,12 +21,12 @@ class AudioFeatureExtractionTask:
 
     name = "audio-feature-extraction"
 
-    def build_graph(
+    def build(
         self,
         module,
         config: ArchitectureConfig,
         opset_version: int = 23,
-    ) -> ir.Model:
+    ) -> ModelPackage:
         input_values = ir.Value(
             name="input_values",
             type=ir.TensorType(ir.DataType.FLOAT),
@@ -47,4 +48,5 @@ class AudioFeatureExtractionTask:
         last_hidden_state.name = "last_hidden_state"
         graph.outputs.append(last_hidden_state)
 
-        return ir.Model(graph, ir_version=9)
+        model = ir.Model(graph, ir_version=9)
+        return ModelPackage({"model": model})

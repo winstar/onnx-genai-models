@@ -22,7 +22,7 @@ class VAETask:
 
     name = "vae"
 
-    def build_package(
+    def build(
         self,
         module,
         config: VAEConfig,
@@ -32,15 +32,6 @@ class VAETask:
         pkg["encoder"] = self._build_encoder_graph(module, config, opset_version)
         pkg["decoder"] = self._build_decoder_graph(module, config, opset_version)
         return pkg
-
-    def build_graph(
-        self,
-        module,
-        config: VAEConfig,
-        opset_version: int = 23,
-    ) -> ir.Model:
-        """Build decoder-only graph (most common use case)."""
-        return self._build_decoder_graph(module, config, opset_version)
 
     def _build_encoder_graph(
         self,

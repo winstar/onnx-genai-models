@@ -869,13 +869,13 @@ class TestSeq2SeqForward:
 
     def test_encoder_hidden_states_match(self, model_id: str, trust_remote_code: bool):
         """Encoder forward: input_ids → last_hidden_state."""
-        from onnx_genai_models import build_package
+        from onnx_genai_models import build
         from onnx_genai_models._testing.torch_reference import (
             load_torch_seq2seq_model,
             torch_seq2seq_encoder_forward,
         )
 
-        pkg = build_package(model_id, dtype="f32", load_weights=True)
+        pkg = build(model_id, dtype="f32", load_weights=True)
         torch_model, tokenizer = load_torch_seq2seq_model(model_id)
 
         prompt = "Translate English to French: The house is wonderful."
@@ -899,14 +899,14 @@ class TestSeq2SeqForward:
 
     def test_decoder_prefill_logits_match(self, model_id: str, trust_remote_code: bool):
         """Decoder prefill: decoder_input_ids + encoder_hidden_states → logits."""
-        from onnx_genai_models import build_package
+        from onnx_genai_models import build
         from onnx_genai_models._testing.torch_reference import (
             load_torch_seq2seq_model,
             torch_seq2seq_decoder_forward,
             torch_seq2seq_encoder_forward,
         )
 
-        pkg = build_package(model_id, dtype="f32", load_weights=True)
+        pkg = build(model_id, dtype="f32", load_weights=True)
         torch_model, tokenizer = load_torch_seq2seq_model(model_id)
 
         # Encode

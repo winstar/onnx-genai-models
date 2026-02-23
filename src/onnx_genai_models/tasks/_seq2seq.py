@@ -26,16 +26,7 @@ class Seq2SeqTask(ModelTask):
     The module must have ``encoder`` and ``decoder`` attributes.
     """
 
-    def build_graph(
-        self,
-        module: nn.Module,
-        config: ArchitectureConfig,
-        opset_version: int = 23,
-    ) -> ir.Model:
-        """Build the encoder graph (single component fallback)."""
-        return self._build_encoder_graph(module, config, opset_version)
-
-    def build_package(
+    def build(
         self,
         module: nn.Module,
         config: ArchitectureConfig,

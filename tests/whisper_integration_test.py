@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 import transformers
 
-from onnx_genai_models import build_package_from_module
+from onnx_genai_models import build_from_module
 from onnx_genai_models._configs import WhisperConfig
 from onnx_genai_models._exporter import _download_weights
 from onnx_genai_models._testing.comparison import assert_logits_close
@@ -44,7 +44,7 @@ def _load_whisper_config():
 def _build_whisper_package(config):
     """Build Whisper ONNX package (encoder + decoder) with weights."""
     module = WhisperForConditionalGeneration(config)
-    pkg = build_package_from_module(module, config, task=SpeechToTextTask())
+    pkg = build_from_module(module, config, task=SpeechToTextTask())
 
     state_dict = _download_weights(_MODEL_ID)
     state_dict = module.preprocess_weights(state_dict)

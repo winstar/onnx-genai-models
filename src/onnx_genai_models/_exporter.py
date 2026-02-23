@@ -38,8 +38,6 @@ __all__ = [
     "build",
     "build_diffusers_pipeline",
     "build_from_module",
-    "build_package",
-    "build_package_from_module",
     "registry",
     "resolve_dtype",
 ]
@@ -665,17 +663,17 @@ def build_diffusers_pipeline(
         model_module = module_class(config)
         resolved_task = get_task(task_name)
 
-        if hasattr(resolved_task, "build_package"):
-            sub_pkg = resolved_task.build_package(model_module, config, opset_version)
+        sub_pkg = resolved_task.build(model_module, config, opset_version)
+        if len(sub_pkg) == 1 and "model" in sub_pkg:
+            onnx_model = sub_pkg["model"]
+            _optimize(onnx_model)
+            onnx_model.graph.name = f"{model_id}/{component_name}"
+            package[component_name] = onnx_model
+        else:
             for sub_name, sub_model in sub_pkg.items():
                 _optimize(sub_model)
                 sub_model.graph.name = f"{model_id}/{component_name}/{sub_name}"
                 package[f"{component_name}_{sub_name}"] = sub_model
-        else:
-            onnx_model = resolved_task.build_graph(model_module, config, opset_version)
-            _optimize(onnx_model)
-            onnx_model.graph.name = f"{model_id}/{component_name}"
-            package[component_name] = onnx_model
 
         if load_weights:
             state_dict = _download_diffusers_component_weights(model_id, component_name)
@@ -821,8 +819,8 @@ def build_from_module(
     task: str | ModelTask = "text-generation",
     *,
     opset_version: int = 23,
-) -> ir.Model:
-    """Build an ONNX model from a module instance and config.
+) -> ModelPackage:
+    """Build an ONNX :class:`ModelPackage` from a module instance and config.
 
     Use this when you have a custom :class:`onnxscript.nn.Module` or want
     full control over module construction. The model dtype is determined
@@ -838,7 +836,7 @@ def build_from_module(
         opset_version: ONNX opset version.
 
     Returns:
-        The built ONNX IR model.
+        A :class:`ModelPackage` containing the built model(s).
 
     Example::
 
@@ -856,13 +854,14 @@ def build_from_module(
                 return logits, present_key_values
 
         config = ArchitectureConfig(vocab_size=32000, hidden_size=4096, ...)
-        model = build_from_module(MyModel(config), config)
+        pkg = build_from_module(MyModel(config), config)
     """
     _cast_module_dtype(module, config.dtype)
     resolved_task = get_task(task)
-    model = resolved_task.build_graph(module, config, opset_version)
-    _optimize(model)
-    return model
+    pkg = resolved_task.build(module, config, opset_version)
+    for model in pkg.values():
+        _optimize(model)
+    return pkg
 
 
 def build(
@@ -874,12 +873,17 @@ def build(
     opset_version: int = 23,
     load_weights: bool = True,
     trust_remote_code: bool = False,
-) -> ir.Model:
-    """Build an ONNX model from a HuggingFace model ID.
+) -> ModelPackage:
+    """Build an ONNX :class:`ModelPackage` from a HuggingFace model ID.
 
     This is the main entry point for building models. It downloads the
     model configuration (and optionally weights) from HuggingFace Hub,
-    selects the appropriate module class, and builds the ONNX graph.
+    selects the appropriate module class, and builds the ONNX graph(s).
+
+    For single-component models (e.g. CausalLM), the package contains one
+    ``"model"`` entry.  For multi-component models (e.g. encoder-decoder),
+    it contains separate entries (``"encoder"``, ``"decoder"``).  For
+    diffusers pipelines, each neural-network component gets its own entry.
 
     The model dtype is auto-detected from the HuggingFace config's
     ``torch_dtype`` field unless overridden by *dtype*.
@@ -904,155 +908,20 @@ def build(
             HuggingFace config.
 
     Returns:
-        The built ONNX IR model.
+        A :class:`ModelPackage` containing the built model(s).
 
     Example::
 
         from onnx_genai_models import build
 
         # Auto-detect architecture and task
-        model = build("meta-llama/Llama-3-8B")
+        pkg = build("meta-llama/Llama-3-8B")
 
-        # With custom module
-        model = build("meta-llama/Llama-3-8B", module_class=MyModule)
-
-        # Skeleton only (no weights)
-        model = build("meta-llama/Llama-3-8B", load_weights=False)
-
-        # Force float32 for CPU inference
-        model = build("meta-llama/Llama-3-8B", dtype="f32")
-    """
-    import dataclasses
-
-    import transformers
-
-    try:
-        hf_config = transformers.AutoConfig.from_pretrained(
-            model_id, trust_remote_code=trust_remote_code
-        )
-    except (ValueError, OSError):
-        # Not a transformers model — try diffusers pipeline (returns first component)
-        import warnings
-
-        pkg = build_diffusers_pipeline(
-            model_id,
-            dtype=dtype,
-            opset_version=opset_version,
-            load_weights=load_weights,
-        )
-        if len(pkg) > 1:
-            warnings.warn(
-                f"'{model_id}' is a diffusers pipeline with {len(pkg)} components "
-                f"({', '.join(pkg.keys())}), but build() returns only the first. "
-                f"Use build_package() to get all components.",
-                stacklevel=2,
-            )
-        # Return the first (or only) model from the package
-        return next(iter(pkg.values()))
-
-    model_type = hf_config.model_type
-    parent_config = hf_config
-    if hasattr(hf_config, "text_config"):
-        hf_config = hf_config.text_config
-
-    if module_class is None:
-        module_class = registry.get(model_type)
-
-    config = _config_from_hf(hf_config, parent_config=parent_config, module_class=module_class)
-
-    if dtype is not None:
-        dtype = resolve_dtype(dtype)
-        config = dataclasses.replace(config, dtype=dtype)
-
-    if task is None:
-        task = _default_task_for_model(model_type)
-
-    model_module = module_class(config)
-    onnx_model = build_from_module(model_module, config, task, opset_version=opset_version)
-    onnx_model.graph.name = model_id
-
-    if load_weights:
-        _load_and_apply_weights(model_id, model_module, onnx_model)
-
-    return onnx_model
-
-
-def build_package_from_module(
-    module: nn.Module,
-    config: BaseModelConfig,
-    task: str | ModelTask = "text-generation",
-    *,
-    opset_version: int = 23,
-) -> ModelPackage:
-    """Build a :class:`ModelPackage` from a module instance and config.
-
-    Like :func:`build_from_module`, but returns a :class:`ModelPackage`
-    that may contain multiple component models (e.g. for multimodal).
-    The model dtype is determined by ``config.dtype``.
-
-    Args:
-        module: An ``onnxscript.nn.Module`` instance.
-        config: Architecture configuration. The ``dtype`` field controls
-            the target precision for model weights.
-        task: The model task (string name or :class:`ModelTask` instance).
-        opset_version: ONNX opset version.
-
-    Returns:
-        A :class:`ModelPackage` containing the built model(s).
-    """
-    _cast_module_dtype(module, config.dtype)
-    resolved_task = get_task(task)
-    package = resolved_task.build_package(module, config, opset_version)
-    for model in package.values():
-        _optimize(model)
-    return package
-
-
-def build_package(
-    model_id: str,
-    task: str | ModelTask | None = None,
-    *,
-    module_class: type[nn.Module] | None = None,
-    dtype: str | ir.DataType | None = None,
-    opset_version: int = 23,
-    load_weights: bool = True,
-    trust_remote_code: bool = False,
-) -> ModelPackage:
-    """Build a :class:`ModelPackage` from a HuggingFace model ID.
-
-    Like :func:`build`, but returns a :class:`ModelPackage` that may contain
-    multiple component models (e.g. for multimodal architectures).
-
-    The model dtype is auto-detected from the HuggingFace config's
-    ``torch_dtype`` field unless overridden by *dtype*.
-
-    Args:
-        model_id: HuggingFace model repository ID.
-        task: The model task (string name or :class:`ModelTask` instance).
-            When ``None``, the task is auto-detected from the model type.
-        module_class: Custom module class override.
-        dtype: Override the model dtype. Accepts short names (``"f32"``,
-            ``"f16"``, ``"bf16"``) or :class:`ir.DataType` values.
-            When ``None``, the dtype is auto-detected.
-        opset_version: ONNX opset version.
-        load_weights: Whether to download and apply weights.
-        trust_remote_code: Whether to trust remote code when loading the
-            HuggingFace config.
-
-    Returns:
-        A :class:`ModelPackage` containing the built model(s).
-
-    Example::
-
-        from onnx_genai_models import build_package
-
-        pkg = build_package("meta-llama/Llama-3-8B")
+        # Save all components
         pkg.save("/output/llama/")
 
-        # Multi-component models produce multiple .onnx files
-        pkg = build_package("microsoft/Phi-4-multimodal")
-        for name, model in pkg.items():
-            print(f"{name}: {model.graph.num_nodes()} nodes")
+        # Access individual models
+        model = pkg["model"]
     """
     import dataclasses
 
@@ -1089,7 +958,7 @@ def build_package(
         task = _default_task_for_model(model_type)
 
     model_module = module_class(config)
-    pkg = build_package_from_module(model_module, config, task, opset_version=opset_version)
+    pkg = build_from_module(model_module, config, task, opset_version=opset_version)
 
     # Set graph names
     for name, model in pkg.items():
@@ -1132,15 +1001,3 @@ def _download_weights(model_id: str) -> dict[str, torch.Tensor]:
     for path in tqdm.tqdm(paths, desc="Loading weights"):
         state_dict.update(safetensors.torch.load_file(path))
     return state_dict
-
-
-def _load_and_apply_weights(
-    model_id: str, model_module: nn.Module, onnx_model: ir.Model
-) -> None:
-    """Download weights from HuggingFace and apply them to the model."""
-    state_dict = _download_weights(model_id)
-
-    if hasattr(model_module, "preprocess_weights"):
-        state_dict = model_module.preprocess_weights(state_dict)
-
-    apply_weights(onnx_model, state_dict)

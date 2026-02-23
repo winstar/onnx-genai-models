@@ -13,6 +13,7 @@ from onnxscript import ir
 from onnxscript._internal.builder import GraphBuilder
 
 from onnx_genai_models._diffusers_configs import UNet2DConfig
+from onnx_genai_models._model_package import ModelPackage
 
 
 class DenoisingTask:
@@ -20,12 +21,12 @@ class DenoisingTask:
 
     name = "denoising"
 
-    def build_graph(
+    def build(
         self,
         module,
         config: UNet2DConfig,
         opset_version: int = 23,
-    ) -> ir.Model:
+    ) -> ModelPackage:
         sample = ir.Value(
             name="sample",
             type=ir.TensorType(ir.DataType.FLOAT),
@@ -62,4 +63,5 @@ class DenoisingTask:
         noise_pred.name = "noise_pred"
         graph.outputs.append(noise_pred)
 
-        return ir.Model(graph, ir_version=9)
+        model = ir.Model(graph, ir_version=9)
+        return ModelPackage({"model": model})

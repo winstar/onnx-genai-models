@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
-import onnx_ir as ir
 from onnxscript import nn
 
 from onnx_genai_models._configs import BaseModelConfig
@@ -22,25 +21,7 @@ class ModelTask(ABC):
     """
 
     @abstractmethod
-    def build_graph(
-        self,
-        module: nn.Module,
-        config: BaseModelConfig,
-        opset_version: int = 23,
-    ) -> ir.Model:
-        """Build the complete ONNX model for this task.
-
-        Args:
-            module: The onnxscript.nn.Module to wire into the graph.
-            config: Architecture configuration.
-            opset_version: ONNX opset version.
-
-        Returns:
-            The built ONNX IR model.
-        """
-        ...
-
-    def build_package(
+    def build(
         self,
         module: nn.Module,
         config: BaseModelConfig,
@@ -48,9 +29,9 @@ class ModelTask(ABC):
     ) -> ModelPackage:
         """Build a :class:`ModelPackage` for this task.
 
-        The default implementation wraps :meth:`build_graph` in a
-        single-component package. Multi-component tasks (e.g. multimodal)
-        should override this to return a package with multiple models.
+        Single-component tasks return a package with one ``"model"`` entry.
+        Multi-component tasks (e.g. encoder-decoder) return a package with
+        separate entries for each component.
 
         Args:
             module: The onnxscript.nn.Module to wire into the graph.
@@ -60,5 +41,4 @@ class ModelTask(ABC):
         Returns:
             A :class:`ModelPackage` containing the built model(s).
         """
-        model = self.build_graph(module, config, opset_version)
-        return ModelPackage({"model": model}, config=config)
+        ...

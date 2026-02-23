@@ -171,7 +171,8 @@ def _build_onnx_model(model_id: str):
 
     # Build ONNX model
     module = Gemma3MultiModalModel(config)
-    onnx_model = build_from_module(module, config, task=VisionLanguageTask())
+    pkg = build_from_module(module, config, task=VisionLanguageTask())
+    onnx_model = pkg["model"]
     onnx_model.graph.name = model_id
 
     # Apply weights

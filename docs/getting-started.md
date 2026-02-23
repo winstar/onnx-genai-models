@@ -68,9 +68,9 @@ Models with multiple components (e.g. encoder + decoder, or vision + text)
 can be exported as a package:
 
 ```python
-from onnx_genai_models import build_package
+from onnx_genai_models import build
 
-pkg = build_package("openai/whisper-tiny")
+pkg = build("openai/whisper-tiny")
 pkg.save("/output/whisper/")
 # Produces encoder.onnx and decoder.onnx
 ```

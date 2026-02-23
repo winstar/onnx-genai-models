@@ -8,6 +8,7 @@ from __future__ import annotations
 from onnxscript import ir
 from onnxscript._internal.builder import GraphBuilder
 
+from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models.models.controlnet import ControlNetConfig
 
 
@@ -16,12 +17,12 @@ class ControlNetTask:
 
     name = "controlnet"
 
-    def build_graph(
+    def build(
         self,
         module,
         config: ControlNetConfig,
         opset_version: int = 23,
-    ) -> ir.Model:
+    ) -> ModelPackage:
         sample = ir.Value(
             name="sample",
             type=ir.TensorType(ir.DataType.FLOAT),
@@ -70,4 +71,5 @@ class ControlNetTask:
         mid_output.name = "mid_block_res"
         graph.outputs.append(mid_output)
 
-        return ir.Model(graph, ir_version=9)
+        model = ir.Model(graph, ir_version=9)
+        return ModelPackage({"model": model})

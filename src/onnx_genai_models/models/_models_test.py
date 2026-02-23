@@ -64,7 +64,7 @@ class TestBuildFromModule:
     def test_build_base_model(self):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config)
+        model = build_from_module(module, config)["model"]
         assert isinstance(model, ir.Model)
         assert model.graph.num_nodes() > 0
         assert len(model.graph.inputs) > 0
@@ -73,7 +73,7 @@ class TestBuildFromModule:
     def test_build_model_inputs(self):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config)
+        model = build_from_module(module, config)["model"]
         input_names = [v.name for v in model.graph.inputs]
         assert "input_ids" in input_names
         assert "attention_mask" in input_names
@@ -84,7 +84,7 @@ class TestBuildFromModule:
     def test_build_model_outputs(self):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config)
+        model = build_from_module(module, config)["model"]
         output_names = [v.name for v in model.graph.outputs]
         assert "logits" in output_names
         assert "present.0.key" in output_names
@@ -93,7 +93,7 @@ class TestBuildFromModule:
     def test_build_model_num_kv_caches(self):
         config = make_config(num_hidden_layers=3)
         module = CausalLMModel(config)
-        model = build_from_module(module, config)
+        model = build_from_module(module, config)["model"]
         output_names = [v.name for v in model.graph.outputs]
         for i in range(3):
             assert f"present.{i}.key" in output_names
@@ -102,7 +102,7 @@ class TestBuildFromModule:
     def test_build_model_has_initializers(self):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config)
+        model = build_from_module(module, config)["model"]
         init_names = list(model.graph.initializers.keys())
         assert len(init_names) > 0
         assert any("embed_tokens" in n for n in init_names)
@@ -111,7 +111,7 @@ class TestBuildFromModule:
     def test_build_model_save_load_roundtrip(self, tmp_path):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config)
+        model = build_from_module(module, config)["model"]
         path = str(tmp_path / "test_roundtrip.onnx")
         ir.save(model, path)
         loaded = ir.load(path)
@@ -120,14 +120,14 @@ class TestBuildFromModule:
     def test_build_with_task_instance(self):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config, task=CausalLMTask())
+        model = build_from_module(module, config, task=CausalLMTask())["model"]
         assert isinstance(model, ir.Model)
         assert model.graph.num_nodes() > 0
 
     def test_build_with_task_string(self):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config, task="text-generation")
+        model = build_from_module(module, config, task="text-generation")["model"]
         assert isinstance(model, ir.Model)
         assert model.graph.num_nodes() > 0
 
@@ -183,9 +183,9 @@ _BASE_CONFIG_MODELS = [
 def test_build_model_architecture(arch):
     """Test that each architecture builds a valid ONNX model."""
     config = make_config()
-    model_class = MODEL_MAP[arch]
+    model_class = registry.get(arch)
     module = model_class(config)
-    model = build_from_module(module, config)
+    model = build_from_module(module, config)["model"]
     assert isinstance(model, ir.Model)
     assert model.graph.num_nodes() > 0
     assert len(model.graph.outputs) >= 1
@@ -195,15 +195,15 @@ def test_build_model_architecture(arch):
 
 def test_build_gemma_model():
     config = make_config()
-    module = MODEL_MAP["gemma"](config)
-    model = build_from_module(module, config)
+    module = registry.get("gemma")(config)
+    model = build_from_module(module, config)["model"]
     assert model.graph.num_nodes() > 0
 
 
 def test_build_gemma2_model():
     config = make_config(sliding_window=8)
-    module = MODEL_MAP["gemma2"](config)
-    model = build_from_module(module, config)
+    module = registry.get("gemma2")(config)
+    model = build_from_module(module, config)["model"]
     assert model.graph.num_nodes() > 0
 
 
@@ -214,8 +214,8 @@ def test_build_gemma3_text_model():
         attn_qk_norm=True,
         rope_local_base_freq=10_000.0,
     )
-    module = MODEL_MAP["gemma3_text"](config)
-    model = build_from_module(module, config)
+    module = registry.get("gemma3_text")(config)
+    model = build_from_module(module, config)["model"]
     assert model.graph.num_nodes() > 0
 
 
@@ -226,8 +226,8 @@ def test_build_gemma3_model():
         attn_qk_norm=True,
         rope_local_base_freq=10_000.0,
     )
-    module = MODEL_MAP["gemma3"](config)
-    model = build_from_module(module, config)
+    module = registry.get("gemma3")(config)
+    model = build_from_module(module, config)["model"]
     assert model.graph.num_nodes() > 0
 
 
@@ -236,8 +236,8 @@ def test_build_smollm3_model():
         sliding_window=8,
         layer_types=["full_attention", "sliding_attention"],
     )
-    module = MODEL_MAP["smollm3"](config)
-    model = build_from_module(module, config)
+    module = registry.get("smollm3")(config)
+    model = build_from_module(module, config)["model"]
     assert model.graph.num_nodes() > 0
 
 
@@ -248,9 +248,9 @@ _MOE_MODELS = ["phimoe", "gptoss", "granitemoe", "mixtral", "olmoe", "qwen2_moe"
 def test_build_moe_model_architecture(arch):
     """Test that MoE architectures build a valid ONNX model."""
     config = make_config(num_local_experts=4, num_experts_per_tok=2)
-    model_class = MODEL_MAP[arch]
+    model_class = registry.get(arch)
     module = model_class(config)
-    model = build_from_module(module, config)
+    model = build_from_module(module, config)["model"]
     assert isinstance(model, ir.Model)
     assert model.graph.num_nodes() > 0
     output_names = [v.name for v in model.graph.outputs]
@@ -277,9 +277,10 @@ def test_build_gemma3_multimodal_model():
         vision_norm_eps=1e-6,
         image_token_id=999,
     )
-    module = MODEL_MAP["gemma3_multimodal"](config)
+    module = registry.get("gemma3_multimodal")(config)
     task = VisionLanguageTask()
-    model = task.build_graph(module, config)
+    pkg = task.build(module, config)
+    model = pkg["model"]
     assert isinstance(model, ir.Model)
     assert model.graph.num_nodes() > 0
     output_names = [v.name for v in model.graph.outputs]
@@ -309,9 +310,10 @@ def test_build_qwen3_vl_model():
         image_token_id=151655,
         mrope_section=[8, 12, 12],
     )
-    module = MODEL_MAP["qwen3_vl"](config)
+    module = registry.get("qwen3_vl")(config)
     task = Qwen3VLVisionLanguageTask()
-    model = task.build_graph(module, config)
+    pkg = task.build(module, config)
+    model = pkg["model"]
     assert isinstance(model, ir.Model)
     assert model.graph.num_nodes() > 0
     output_names = [v.name for v in model.graph.outputs]

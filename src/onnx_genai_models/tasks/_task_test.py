@@ -39,18 +39,20 @@ class TestGetTask:
 
 
 class TestCausalLMTask:
-    def test_build_graph_returns_model(self):
+    def test_build_returns_package(self):
         config = make_config()
         module = CausalLMModel(config)
         task = CausalLMTask()
-        model = task.build_graph(module, config)
-        assert isinstance(model, ir.Model)
+        pkg = task.build(module, config)
+        assert isinstance(pkg, ModelPackage)
+        assert "model" in pkg
 
-    def test_build_graph_inputs(self):
+    def test_build_inputs(self):
         config = make_config()
         module = CausalLMModel(config)
         task = CausalLMTask()
-        model = task.build_graph(module, config)
+        pkg = task.build(module, config)
+        model = pkg["model"]
         input_names = [v.name for v in model.graph.inputs]
         assert "input_ids" in input_names
         assert "attention_mask" in input_names
@@ -59,28 +61,31 @@ class TestCausalLMTask:
         assert "past_key_values.0.key" in input_names
         assert "past_key_values.1.value" in input_names
 
-    def test_build_graph_outputs(self):
+    def test_build_outputs(self):
         config = make_config()
         module = CausalLMModel(config)
         task = CausalLMTask()
-        model = task.build_graph(module, config)
+        pkg = task.build(module, config)
+        model = pkg["model"]
         output_names = [v.name for v in model.graph.outputs]
         assert "logits" in output_names
         assert "present.0.key" in output_names
         assert "present.0.value" in output_names
 
-    def test_build_graph_custom_opset(self):
+    def test_build_custom_opset(self):
         config = make_config()
         module = CausalLMModel(config)
         task = CausalLMTask()
-        model = task.build_graph(module, config, opset_version=21)
+        pkg = task.build(module, config, opset_version=21)
+        model = pkg["model"]
         assert model.graph.opset_imports[""] == 21
 
-    def test_build_graph_producer_info(self):
+    def test_build_producer_info(self):
         config = make_config()
         module = CausalLMModel(config)
         task = CausalLMTask()
-        model = task.build_graph(module, config)
+        pkg = task.build(module, config)
+        model = pkg["model"]
         assert model.producer_name == "onnx_genai_models"
 
 
@@ -89,17 +94,18 @@ class TestCustomTask:
 
     def test_subclass_model_task(self):
         class MyTask(ModelTask):
-            def build_graph(self, module, config, opset_version=23):
+            def build(self, module, config, opset_version=23):
                 # Minimal: just create an empty model
                 graph = ir.Graph([], [], nodes=[], name="custom")
-                return ir.Model(graph, ir_version=10)
+                model = ir.Model(graph, ir_version=10)
+                return ModelPackage({"model": model})
 
         task = MyTask()
         config = make_config()
         module = CausalLMModel(config)
-        model = task.build_graph(module, config)
-        assert isinstance(model, ir.Model)
-        assert model.graph.name == "custom"
+        pkg = task.build(module, config)
+        assert isinstance(pkg, ModelPackage)
+        assert pkg["model"].graph.name == "custom"
 
 
 class TestCustomModuleWithTask:
@@ -115,9 +121,10 @@ class TestCustomModuleWithTask:
         # Re-use CausalLMModel as a "custom" module — it has the right signature
         custom_module = CausalLMModel(config)
         task = CausalLMTask()
-        model = task.build_graph(custom_module, config)
+        pkg = task.build(custom_module, config)
 
-        assert isinstance(model, ir.Model)
+        assert isinstance(pkg, ModelPackage)
+        model = pkg["model"]
         output_names = [v.name for v in model.graph.outputs]
         assert "logits" in output_names
 
@@ -147,53 +154,58 @@ class TestVisionLanguageTask:
         task = get_task("vision-language")
         assert isinstance(task, VisionLanguageTask)
 
-    def test_build_graph_returns_model(self):
+    def test_build_returns_package(self):
         config = _make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
-        model = task.build_graph(module, config)
-        assert isinstance(model, ir.Model)
+        pkg = task.build(module, config)
+        assert isinstance(pkg, ModelPackage)
+        assert "model" in pkg
 
-    def test_build_graph_has_pixel_values_input(self):
+    def test_build_has_pixel_values_input(self):
         config = _make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
-        model = task.build_graph(module, config)
+        pkg = task.build(module, config)
+        model = pkg["model"]
         input_names = [v.name for v in model.graph.inputs]
         assert "pixel_values" in input_names
         assert "input_ids" in input_names
         assert "attention_mask" in input_names
         assert "position_ids" in input_names
 
-    def test_build_graph_has_kv_cache_inputs(self):
+    def test_build_has_kv_cache_inputs(self):
         config = _make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
-        model = task.build_graph(module, config)
+        pkg = task.build(module, config)
+        model = pkg["model"]
         input_names = [v.name for v in model.graph.inputs]
         assert "past_key_values.0.key" in input_names
         assert "past_key_values.0.value" in input_names
 
-    def test_build_graph_outputs(self):
+    def test_build_outputs(self):
         config = _make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
-        model = task.build_graph(module, config)
+        pkg = task.build(module, config)
+        model = pkg["model"]
         output_names = [v.name for v in model.graph.outputs]
         assert "logits" in output_names
         assert "present.0.key" in output_names
 
-    def test_build_package_returns_package(self):
+    def test_build_returns_model_in_package(self):
         config = _make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
-        pkg = task.build_package(module, config)
+        pkg = task.build(module, config)
         assert isinstance(pkg, ModelPackage)
         assert "model" in pkg
 
-    def test_build_graph_producer_info(self):
+    def test_build_producer_info(self):
         config = _make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
-        model = task.build_graph(module, config)
+        pkg = task.build(module, config)
+        model = pkg["model"]
         assert model.producer_name == "onnx_genai_models"

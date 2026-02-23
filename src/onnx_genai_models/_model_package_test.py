@@ -8,7 +8,7 @@ from __future__ import annotations
 import onnx_ir as ir
 import torch
 
-from onnx_genai_models._exporter import build_from_module, build_package_from_module
+from onnx_genai_models._exporter import build_from_module
 from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models._testing import make_config
 from onnx_genai_models.models.base import CausalLMModel
@@ -89,15 +89,14 @@ class TestModelPackageSaveLoad:
     def test_roundtrip(self, tmp_path):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config)
-        pkg = ModelPackage({"model": model})
+        pkg = build_from_module(module, config)
 
         pkg.save(str(tmp_path))
         loaded = ModelPackage.load(str(tmp_path))
 
         assert len(loaded) == 1
         assert "model" in loaded
-        assert loaded["model"].graph.num_nodes() == model.graph.num_nodes()
+        assert loaded["model"].graph.num_nodes() == pkg["model"].graph.num_nodes()
 
     def test_load_multiple(self, tmp_path):
         pkg = ModelPackage(
@@ -121,8 +120,8 @@ class TestModelPackageApplyWeights:
     def test_single_component(self):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config)
-        pkg = ModelPackage({"model": model})
+        pkg = build_from_module(module, config)
+        model = pkg["model"]
 
         init_names = list(model.graph.initializers.keys())
         name = init_names[0]
@@ -136,8 +135,10 @@ class TestModelPackageApplyWeights:
         config = make_config()
         m1 = CausalLMModel(config)
         m2 = CausalLMModel(config)
-        model1 = build_from_module(m1, config)
-        model2 = build_from_module(m2, config)
+        pkg1 = build_from_module(m1, config)
+        pkg2 = build_from_module(m2, config)
+        model1 = pkg1["model"]
+        model2 = pkg2["model"]
 
         pkg = ModelPackage({"text": model1, "vision": model2})
 
@@ -158,7 +159,7 @@ class TestBuildPackageFromModule:
     def test_returns_model_package(self):
         config = make_config()
         module = CausalLMModel(config)
-        pkg = build_package_from_module(module, config)
+        pkg = build_from_module(module, config)
         assert isinstance(pkg, ModelPackage)
         assert len(pkg) == 1
         assert "model" in pkg
@@ -166,7 +167,7 @@ class TestBuildPackageFromModule:
     def test_package_model_has_correct_outputs(self):
         config = make_config()
         module = CausalLMModel(config)
-        pkg = build_package_from_module(module, config)
+        pkg = build_from_module(module, config)
         model = pkg["model"]
         output_names = [v.name for v in model.graph.outputs]
         assert "logits" in output_names
@@ -174,25 +175,25 @@ class TestBuildPackageFromModule:
     def test_with_task_string(self):
         config = make_config()
         module = CausalLMModel(config)
-        pkg = build_package_from_module(module, config, task="text-generation")
+        pkg = build_from_module(module, config, task="text-generation")
         assert isinstance(pkg, ModelPackage)
 
     def test_with_task_instance(self):
         config = make_config()
         module = CausalLMModel(config)
-        pkg = build_package_from_module(module, config, task=CausalLMTask())
+        pkg = build_from_module(module, config, task=CausalLMTask())
         assert isinstance(pkg, ModelPackage)
 
     def test_config_stored(self):
         config = make_config()
         module = CausalLMModel(config)
-        pkg = build_package_from_module(module, config)
+        pkg = build_from_module(module, config)
         assert pkg.config is config
 
     def test_package_save_load_roundtrip(self, tmp_path):
         config = make_config()
         module = CausalLMModel(config)
-        pkg = build_package_from_module(module, config)
+        pkg = build_from_module(module, config)
 
         pkg.save(str(tmp_path))
         loaded = ModelPackage.load(str(tmp_path))
@@ -224,7 +225,7 @@ class TestMultiModalPackageIntegration:
         config = self._make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
-        pkg = task.build_package(module, config)
+        pkg = task.build(module, config)
         assert isinstance(pkg, ModelPackage)
         assert "model" in pkg
         assert pkg["model"].graph.num_nodes() > 0
@@ -233,7 +234,7 @@ class TestMultiModalPackageIntegration:
         config = self._make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
-        pkg = task.build_package(module, config)
+        pkg = task.build(module, config)
 
         pkg.save(str(tmp_path))
         loaded = ModelPackage.load(str(tmp_path))
@@ -244,7 +245,8 @@ class TestMultiModalPackageIntegration:
         config = self._make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
-        model = task.build_graph(module, config)
+        pkg = task.build(module, config)
+        model = pkg["model"]
         init_names = list(model.graph.initializers.keys())
         assert any("vision_tower" in n for n in init_names)
         assert any("multi_modal_projector" in n for n in init_names)

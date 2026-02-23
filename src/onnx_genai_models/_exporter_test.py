@@ -18,6 +18,7 @@ from onnx_genai_models._exporter import (
     build_from_module,
     registry,
 )
+from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models._testing import make_config
 from onnx_genai_models.models.base import CausalLMModel
 from onnx_genai_models.tasks import CausalLMTask, ModelTask
@@ -27,27 +28,28 @@ class TestBuildFromModule:
     def test_default_task(self):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config)
-        assert isinstance(model, ir.Model)
+        pkg = build_from_module(module, config)
+        assert isinstance(pkg, ModelPackage)
+        model = pkg["model"]
         assert "logits" in [v.name for v in model.graph.outputs]
 
     def test_explicit_task_string(self):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config, task="text-generation")
-        assert isinstance(model, ir.Model)
+        pkg = build_from_module(module, config, task="text-generation")
+        assert isinstance(pkg, ModelPackage)
 
     def test_explicit_task_instance(self):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config, task=CausalLMTask())
-        assert isinstance(model, ir.Model)
+        pkg = build_from_module(module, config, task=CausalLMTask())
+        assert isinstance(pkg, ModelPackage)
 
     def test_custom_opset_version(self):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config, opset_version=21)
-        assert model.graph.opset_imports[""] == 21
+        pkg = build_from_module(module, config, opset_version=21)
+        assert pkg["model"].graph.opset_imports[""] == 21
 
     def test_invalid_task_raises(self):
         config = make_config()
@@ -59,21 +61,22 @@ class TestBuildFromModule:
         """User-defined task works with build_from_module."""
 
         class MinimalTask(ModelTask):
-            def build_graph(self, module, config, opset_version=23):
+            def build(self, module, config, opset_version=23):
                 graph = ir.Graph([], [], nodes=[], name="minimal")
-                return ir.Model(graph, ir_version=10)
+                model = ir.Model(graph, ir_version=10)
+                return ModelPackage({"model": model})
 
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config, task=MinimalTask())
-        assert model.graph.name == "minimal"
+        pkg = build_from_module(module, config, task=MinimalTask())
+        assert pkg["model"].graph.name == "minimal"
 
 
 class TestApplyWeights:
     def test_apply_weights(self):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config)
+        model = build_from_module(module, config)["model"]
 
         # Find a weight name from the model
         init_names = list(model.graph.initializers.keys())
@@ -88,7 +91,7 @@ class TestApplyWeights:
     def test_apply_weights_unknown_key_warns(self, caplog):
         config = make_config()
         module = CausalLMModel(config)
-        model = build_from_module(module, config)
+        model = build_from_module(module, config)["model"]
 
         with caplog.at_level(logging.WARNING):
             apply_weights(model, {"nonexistent.weight": torch.zeros(1)})

@@ -11,6 +11,7 @@ from onnxscript._internal.builder import GraphBuilder
 
 import onnx_genai_models
 from onnx_genai_models._configs import BaseModelConfig
+from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models.tasks._base import ModelTask
 
 
@@ -24,12 +25,12 @@ class ImageClassificationTask(ModelTask):
         - last_hidden_state: [batch, sequence_len, hidden_size] FLOAT
     """
 
-    def build_graph(
+    def build(
         self,
         module: nn.Module,
         config: BaseModelConfig,
         opset_version: int = 23,
-    ) -> ir.Model:
+    ) -> ModelPackage:
         batch = ir.SymbolicDim("batch")
 
         image_size = getattr(config, "image_size", 224)
@@ -59,4 +60,4 @@ class ImageClassificationTask(ModelTask):
         model = ir.Model(graph, ir_version=10)
         model.producer_name = "onnx_genai_models"
         model.producer_version = onnx_genai_models.__version__
-        return model
+        return ModelPackage({"model": model}, config=config)
