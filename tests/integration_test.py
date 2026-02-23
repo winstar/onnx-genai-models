@@ -804,6 +804,8 @@ class TestVLFullForward:
 _ENCODER_MODELS = [
     pytest.param("google-bert/bert-base-uncased", False, id="bert-base"),
     pytest.param("distilbert/distilbert-base-uncased", False, id="distilbert-base"),
+    pytest.param("FacebookAI/roberta-base", False, id="roberta-base"),
+    pytest.param("albert/albert-base-v2", False, id="albert-base"),
 ]
 
 
@@ -859,6 +861,7 @@ class TestEncoderOnlyForward:
 _SEQ2SEQ_MODELS = [
     pytest.param("facebook/bart-base", False, id="bart-base"),
     pytest.param("google-t5/t5-small", False, id="t5-small"),
+    pytest.param("Helsinki-NLP/opus-mt-en-de", False, id="marian-en-de"),
 ]
 
 
@@ -965,6 +968,8 @@ class TestSeq2SeqForward:
 
 _VISION_MODELS = [
     pytest.param("google/vit-base-patch16-224", False, id="vit-base"),
+    pytest.param("facebook/dinov2-small", False, id="dinov2-small"),
+    pytest.param("microsoft/beit-base-patch16-224", False, id="beit-base"),
 ]
 
 
@@ -1009,6 +1014,7 @@ class TestVisionForward:
 
 _AUDIO_MODELS = [
     pytest.param("facebook/wav2vec2-base", False, id="wav2vec2-base"),
+    pytest.param("facebook/hubert-base-ls960", False, id="hubert-base"),
 ]
 
 

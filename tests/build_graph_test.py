@@ -764,6 +764,16 @@ class TestBuildGraphVisionLanguage:
             model = pkg["model"]
             assert model.graph is not None, f"{model_type} graph should build"
 
+            input_names = {inp.name for inp in model.graph.inputs}
+            assert "input_ids" in input_names, f"{model_type} missing input_ids"
+            assert "pixel_values" in input_names, f"{model_type} missing pixel_values"
+
+            output_names = {out.name for out in model.graph.outputs}
+            assert "logits" in output_names, f"{model_type} missing logits"
+
+            init_names = list(model.graph.initializers)
+            assert len(init_names) > 0, f"{model_type} should have initializers"
+
 
 class TestBuildGraphDtype:
     """Verify dtype casting for model initializers."""
@@ -1105,6 +1115,17 @@ class TestBuildAudioGraph:
             pkg = task.build(module, config, opset_version=23)
             model = pkg["model"]
             assert model.graph is not None, f"{model_type} graph should build"
+
+            input_names = {inp.name for inp in model.graph.inputs}
+            assert "input_values" in input_names, f"{model_type} missing input_values"
+
+            output_names = {out.name for out in model.graph.outputs}
+            assert "last_hidden_state" in output_names, (
+                f"{model_type} missing last_hidden_state"
+            )
+
+            init_names = list(model.graph.initializers)
+            assert len(init_names) > 0, f"{model_type} should have initializers"
 
 
 class TestBuildUNetGraph:
