@@ -151,8 +151,8 @@ class LongRope(BaseRope):
     def __init__(self, config: ArchitectureConfig):
         inv_freq = _get_default_inv_freq(config)
 
-        long_factor = np.array(config.rope_scaling["long_factor"])
-        short_factor = np.array(config.rope_scaling["short_factor"])
+        long_factor = np.array(config.rope_scaling["long_factor"], dtype=np.float32)
+        short_factor = np.array(config.rope_scaling["short_factor"], dtype=np.float32)
 
         original_max_pos = (
             config.original_max_position_embeddings or config.max_position_embeddings

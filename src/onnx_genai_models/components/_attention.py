@@ -24,13 +24,14 @@ class Attention(nn.Module):
         self,
         config: ArchitectureConfig,
         rms_norm_class: type[nn.Module] | None = None,
+        scale: float | None = None,
     ):
         super().__init__()
         self.hidden_size = config.hidden_size
         self.head_dim = config.head_dim
         self.num_attention_heads = config.num_attention_heads
         self.num_key_value_heads = config.num_key_value_heads
-        self.scaling = self.head_dim**-0.5
+        self.scaling = scale if scale is not None else self.head_dim**-0.5
         self.rotary_embedding_dim = (
             0
             if math.isclose(config.partial_rotary_factor, 1.0)

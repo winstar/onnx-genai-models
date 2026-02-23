@@ -287,6 +287,12 @@ class ArchitectureConfig(BaseModelConfig):
     # Phi4MM image embedding config
     image_crop_size: int | None = None
 
+    # Granite scaling multipliers
+    embedding_multiplier: float = 1.0
+    attention_multiplier: float | None = None
+    logits_scaling: float = 1.0
+    residual_multiplier: float = 1.0
+
     @classmethod
     def from_transformers(cls, config, parent_config=None) -> ArchitectureConfig:
         model_type = config.model_type
@@ -406,6 +412,11 @@ class ArchitectureConfig(BaseModelConfig):
             image_size=getattr(config, "image_size", 224),
             patch_size=getattr(config, "patch_size", 16),
             num_channels=getattr(config, "num_channels", 3),
+            # Granite scaling multipliers
+            embedding_multiplier=getattr(config, "embedding_multiplier", 1.0),
+            attention_multiplier=getattr(config, "attention_multiplier", None),
+            logits_scaling=getattr(config, "logits_scaling", 1.0),
+            residual_multiplier=getattr(config, "residual_multiplier", 1.0),
         )
 
         # Vision config (from multimodal models)
