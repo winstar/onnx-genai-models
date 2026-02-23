@@ -41,4 +41,4 @@ class AudioFeatureExtractionTask:
         last_hidden_state.name = "last_hidden_state"
         graph.outputs.append(last_hidden_state)
 
-        return ModelPackage({"model": _make_model(graph, ir_version=9)})
+        return ModelPackage({"model": _make_model(graph)})

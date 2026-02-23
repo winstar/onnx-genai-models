@@ -66,4 +66,4 @@ class ControlNetTask:
         mid_output.name = "mid_block_res"
         graph.outputs.append(mid_output)
 
-        return ModelPackage({"model": _make_model(graph, ir_version=9)})
+        return ModelPackage({"model": _make_model(graph)})

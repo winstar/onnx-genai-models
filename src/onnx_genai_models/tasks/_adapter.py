@@ -51,4 +51,4 @@ class AdapterTask:
             outputs.name = "adapter_output"
             graph.outputs.append(outputs)
 
-        return ModelPackage({"model": _make_model(graph, ir_version=9)})
+        return ModelPackage({"model": _make_model(graph)})

@@ -36,9 +36,9 @@ def _make_graph(
     return graph, GraphBuilder(graph)
 
 
-def _make_model(graph: ir.Graph, *, ir_version: int = 10) -> ir.Model:
+def _make_model(graph: ir.Graph) -> ir.Model:
     """Create an ``ir.Model`` with standard producer metadata."""
-    model = ir.Model(graph, ir_version=ir_version)
+    model = ir.Model(graph, ir_version=11)
     model.producer_name = "onnx_genai_models"
     model.producer_version = onnx_genai_models.__version__
     return model

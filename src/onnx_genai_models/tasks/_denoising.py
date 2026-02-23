@@ -56,4 +56,4 @@ class DenoisingTask:
         noise_pred.name = "noise_pred"
         graph.outputs.append(noise_pred)
 
-        return ModelPackage({"model": _make_model(graph, ir_version=9)})
+        return ModelPackage({"model": _make_model(graph)})

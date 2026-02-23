@@ -54,7 +54,7 @@ class QwenImageVAETask:
         hidden_states.name = "latent_dist"
         graph.outputs.append(hidden_states)
 
-        return _make_model(graph, ir_version=9)
+        return _make_model(graph)
 
     def _build_decoder_graph(
         self,
@@ -77,4 +77,4 @@ class QwenImageVAETask:
         hidden_states.name = "sample"
         graph.outputs.append(hidden_states)
 
-        return _make_model(graph, ir_version=9)
+        return _make_model(graph)
