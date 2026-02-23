@@ -7,12 +7,10 @@ from __future__ import annotations
 
 import onnx_ir as ir
 from onnxscript import nn
-from onnxscript._internal.builder import GraphBuilder
 
-import onnx_genai_models
 from onnx_genai_models._configs import BaseModelConfig
 from onnx_genai_models._model_package import ModelPackage
-from onnx_genai_models.tasks._base import ModelTask
+from onnx_genai_models.tasks._base import ModelTask, _make_graph, _make_model
 
 
 class FeatureExtractionTask(ModelTask):
@@ -52,16 +50,9 @@ class FeatureExtractionTask(ModelTask):
             type=ir.TensorType(ir.DataType.INT64),
         )
 
-        graph_inputs = [input_ids, attention_mask, token_type_ids]
-
-        graph = ir.Graph(
-            graph_inputs,
-            [],
-            nodes=[],
-            name="main_graph",
-            opset_imports={"": opset_version},
+        graph, builder = _make_graph(
+            [input_ids, attention_mask, token_type_ids], opset_version
         )
-        builder = GraphBuilder(graph)
         op = builder.op
 
         last_hidden_state = module(
@@ -74,7 +65,4 @@ class FeatureExtractionTask(ModelTask):
         last_hidden_state.name = "last_hidden_state"
         graph.outputs.append(last_hidden_state)
 
-        model = ir.Model(graph, ir_version=10)
-        model.producer_name = "onnx_genai_models"
-        model.producer_version = onnx_genai_models.__version__
-        return ModelPackage({"model": model}, config=config)
+        return ModelPackage({"model": _make_model(graph)}, config=config)

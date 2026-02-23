@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import onnx_ir as ir
 from onnxscript import nn
-from onnxscript._internal.builder import GraphBuilder
 
-import onnx_genai_models
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._model_package import ModelPackage
-from onnx_genai_models.tasks._base import ModelTask
+from onnx_genai_models.tasks._base import (
+    ModelTask,
+    _make_graph,
+    _make_kv_cache_inputs,
+    _make_model,
+)
 
 
 class Seq2SeqTask(ModelTask):
@@ -59,14 +62,9 @@ class Seq2SeqTask(ModelTask):
             type=ir.TensorType(ir.DataType.INT64),
         )
 
-        graph = ir.Graph(
-            [input_ids, attention_mask],
-            [],
-            nodes=[],
-            name="encoder",
-            opset_imports={"": opset_version},
+        graph, builder = _make_graph(
+            [input_ids, attention_mask], opset_version, name="encoder"
         )
-        builder = GraphBuilder(graph)
         op = builder.op
 
         encoder_hidden_states = module.encoder(
@@ -76,10 +74,7 @@ class Seq2SeqTask(ModelTask):
         encoder_hidden_states.name = "last_hidden_state"
         graph.outputs.append(encoder_hidden_states)
 
-        model = ir.Model(graph, ir_version=10)
-        model.producer_name = "onnx_genai_models"
-        model.producer_version = onnx_genai_models.__version__
-        return model
+        return _make_model(graph)
 
     def _build_decoder_graph(
         self,
@@ -115,45 +110,39 @@ class Seq2SeqTask(ModelTask):
         num_decoder_layers = getattr(config, "num_decoder_layers", config.num_hidden_layers)
 
         # Self-attention KV cache
-        past_self_kvs = []
-        for i in range(num_decoder_layers):
-            past_key = ir.Value(
-                name=f"past_key_values.{i}.self.key",
-                shape=ir.Shape([batch, num_heads, past_seq_len, head_dim]),
-                type=ir.TensorType(config.dtype),
-            )
-            past_value = ir.Value(
-                name=f"past_key_values.{i}.self.value",
-                shape=ir.Shape([batch, num_heads, past_seq_len, head_dim]),
-                type=ir.TensorType(config.dtype),
-            )
-            graph_inputs.extend([past_key, past_value])
-            past_self_kvs.append((past_key, past_value))
+        self_kv_inputs, past_self_kvs = _make_kv_cache_inputs(
+            num_decoder_layers,
+            num_heads,
+            head_dim,
+            config.dtype,
+            batch,
+            past_seq_len,
+            prefix="past_key_values",
+        )
+        # Use .self. naming for seq2seq self-attention KVs
+        for v in self_kv_inputs:
+            idx = v.name.split(".")[1]
+            kv_type = v.name.rsplit(".", 1)[-1]
+            v.name = f"past_key_values.{idx}.self.{kv_type}"
+        graph_inputs.extend(self_kv_inputs)
 
         # Cross-attention KV cache
-        cross_past_kvs = []
-        for i in range(num_decoder_layers):
-            past_key = ir.Value(
-                name=f"past_key_values.{i}.cross.key",
-                shape=ir.Shape([batch, num_heads, enc_seq_len, head_dim]),
-                type=ir.TensorType(config.dtype),
-            )
-            past_value = ir.Value(
-                name=f"past_key_values.{i}.cross.value",
-                shape=ir.Shape([batch, num_heads, enc_seq_len, head_dim]),
-                type=ir.TensorType(config.dtype),
-            )
-            graph_inputs.extend([past_key, past_value])
-            cross_past_kvs.append((past_key, past_value))
-
-        graph = ir.Graph(
-            graph_inputs,
-            [],
-            nodes=[],
-            name="decoder",
-            opset_imports={"": opset_version},
+        cross_kv_inputs, cross_past_kvs = _make_kv_cache_inputs(
+            num_decoder_layers,
+            num_heads,
+            head_dim,
+            config.dtype,
+            batch,
+            enc_seq_len,
+            prefix="past_key_values",
         )
-        builder = GraphBuilder(graph)
+        for v in cross_kv_inputs:
+            idx = v.name.split(".")[1]
+            kv_type = v.name.rsplit(".", 1)[-1]
+            v.name = f"past_key_values.{idx}.cross.{kv_type}"
+        graph_inputs.extend(cross_kv_inputs)
+
+        graph, builder = _make_graph(graph_inputs, opset_version, name="decoder")
         op = builder.op
 
         logits, present_self_kvs, present_cross_kvs = module.decoder(
@@ -168,17 +157,14 @@ class Seq2SeqTask(ModelTask):
         logits.name = "logits"
         graph.outputs.append(logits)
 
-        for i, (present_key, present_value) in enumerate(present_self_kvs):
-            present_key.name = f"present.{i}.self.key"
-            present_value.name = f"present.{i}.self.value"
-            graph.outputs.extend([present_key, present_value])
+        for i, (k, v) in enumerate(present_self_kvs):
+            k.name = f"present.{i}.self.key"
+            v.name = f"present.{i}.self.value"
+            graph.outputs.extend([k, v])
 
-        for i, (present_key, present_value) in enumerate(present_cross_kvs):
-            present_key.name = f"present.{i}.cross.key"
-            present_value.name = f"present.{i}.cross.value"
-            graph.outputs.extend([present_key, present_value])
+        for i, (k, v) in enumerate(present_cross_kvs):
+            k.name = f"present.{i}.cross.key"
+            v.name = f"present.{i}.cross.value"
+            graph.outputs.extend([k, v])
 
-        model = ir.Model(graph, ir_version=10)
-        model.producer_name = "onnx_genai_models"
-        model.producer_version = onnx_genai_models.__version__
-        return model
+        return _make_model(graph)

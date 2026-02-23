@@ -6,10 +6,10 @@
 from __future__ import annotations
 
 from onnxscript import ir
-from onnxscript._internal.builder import GraphBuilder
 
 from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models.models.controlnet import ControlNetConfig
+from onnx_genai_models.tasks._base import _make_graph, _make_model
 
 
 class ControlNetTask:
@@ -46,14 +46,9 @@ class ControlNetTask:
             ),
         )
 
-        graph = ir.Graph(
-            [sample, timestep, encoder_hidden_states, controlnet_cond],
-            [],
-            nodes=[],
-            name="main_graph",
-            opset_imports={"": opset_version},
+        graph, builder = _make_graph(
+            [sample, timestep, encoder_hidden_states, controlnet_cond], opset_version
         )
-        builder = GraphBuilder(graph)
         op = builder.op
 
         down_outputs, mid_output = module(
@@ -71,5 +66,4 @@ class ControlNetTask:
         mid_output.name = "mid_block_res"
         graph.outputs.append(mid_output)
 
-        model = ir.Model(graph, ir_version=9)
-        return ModelPackage({"model": model})
+        return ModelPackage({"model": _make_model(graph, ir_version=9)})

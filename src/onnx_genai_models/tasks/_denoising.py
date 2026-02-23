@@ -10,10 +10,10 @@ and produces noise prediction.
 from __future__ import annotations
 
 from onnxscript import ir
-from onnxscript._internal.builder import GraphBuilder
 
 from onnx_genai_models._diffusers_configs import UNet2DConfig
 from onnx_genai_models._model_package import ModelPackage
+from onnx_genai_models.tasks._base import _make_graph, _make_model
 
 
 class DenoisingTask:
@@ -43,14 +43,7 @@ class DenoisingTask:
             shape=ir.Shape(("batch", "sequence_length", config.cross_attention_dim)),
         )
 
-        graph = ir.Graph(
-            [sample, timestep, encoder_hidden_states],
-            [],
-            nodes=[],
-            name="main_graph",
-            opset_imports={"": opset_version},
-        )
-        builder = GraphBuilder(graph)
+        graph, builder = _make_graph([sample, timestep, encoder_hidden_states], opset_version)
         op = builder.op
 
         noise_pred = module(
@@ -63,5 +56,4 @@ class DenoisingTask:
         noise_pred.name = "noise_pred"
         graph.outputs.append(noise_pred)
 
-        model = ir.Model(graph, ir_version=9)
-        return ModelPackage({"model": model})
+        return ModelPackage({"model": _make_model(graph, ir_version=9)})

@@ -7,12 +7,16 @@ from __future__ import annotations
 
 import onnx_ir as ir
 from onnxscript import nn
-from onnxscript._internal.builder import GraphBuilder
 
-import onnx_genai_models
 from onnx_genai_models._configs import BaseModelConfig, WhisperConfig
 from onnx_genai_models._model_package import ModelPackage
-from onnx_genai_models.tasks._base import ModelTask
+from onnx_genai_models.tasks._base import (
+    ModelTask,
+    _make_graph,
+    _make_kv_cache_inputs,
+    _make_model,
+    _register_kv_cache_outputs,
+)
 
 
 class SpeechToTextTask(ModelTask):
@@ -62,14 +66,7 @@ class SpeechToTextTask(ModelTask):
             type=ir.TensorType(ir.DataType.FLOAT),
         )
 
-        graph = ir.Graph(
-            [input_features],
-            [],
-            nodes=[],
-            name="encoder",
-            opset_imports={"": opset_version},
-        )
-        builder = GraphBuilder(graph)
+        graph, builder = _make_graph([input_features], opset_version, name="encoder")
         op = builder.op
 
         encoder_hidden_states = encoder(op, input_features=input_features)
@@ -77,10 +74,7 @@ class SpeechToTextTask(ModelTask):
         encoder_hidden_states.name = "encoder_hidden_states"
         graph.outputs.append(encoder_hidden_states)
 
-        model = ir.Model(graph, ir_version=10)
-        model.producer_name = "onnx_genai_models"
-        model.producer_version = onnx_genai_models.__version__
-        return model
+        return _make_model(graph)
 
     def _build_decoder(
         self,
@@ -111,33 +105,17 @@ class SpeechToTextTask(ModelTask):
 
         graph_inputs = [decoder_input_ids, encoder_hidden_states, position_ids]
 
-        num_decoder_layers = config.num_hidden_layers
-        num_kv_heads = config.num_key_value_heads
-        head_dim = config.head_dim
-
-        past_key_values = []
-        for i in range(num_decoder_layers):
-            past_key = ir.Value(
-                name=f"past_key_values.{i}.key",
-                shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
-                type=ir.TensorType(config.dtype),
-            )
-            past_value = ir.Value(
-                name=f"past_key_values.{i}.value",
-                shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
-                type=ir.TensorType(config.dtype),
-            )
-            graph_inputs.extend([past_key, past_value])
-            past_key_values.append((past_key, past_value))
-
-        graph = ir.Graph(
-            graph_inputs,
-            [],
-            nodes=[],
-            name="decoder",
-            opset_imports={"": opset_version},
+        kv_inputs, past_key_values = _make_kv_cache_inputs(
+            config.num_hidden_layers,
+            config.num_key_value_heads,
+            config.head_dim,
+            config.dtype,
+            batch,
+            past_seq_len,
         )
-        builder = GraphBuilder(graph)
+        graph_inputs.extend(kv_inputs)
+
+        graph, builder = _make_graph(graph_inputs, opset_version, name="decoder")
         op = builder.op
 
         logits, present_key_values = decoder(
@@ -150,13 +128,6 @@ class SpeechToTextTask(ModelTask):
 
         logits.name = "logits"
         graph.outputs.append(logits)
-        for i, (present_key, present_value) in enumerate(present_key_values):
-            present_key.name = f"present.{i}.key"
-            present_value.name = f"present.{i}.value"
-            graph.outputs.append(present_key)
-            graph.outputs.append(present_value)
+        _register_kv_cache_outputs(graph, present_key_values)
 
-        model = ir.Model(graph, ir_version=10)
-        model.producer_name = "onnx_genai_models"
-        model.producer_version = onnx_genai_models.__version__
-        return model
+        return _make_model(graph)

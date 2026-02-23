@@ -6,9 +6,9 @@
 from __future__ import annotations
 
 from onnxscript import ir
-from onnxscript._internal.builder import GraphBuilder
 
 from onnx_genai_models._model_package import ModelPackage
+from onnx_genai_models.tasks._base import _make_graph, _make_model
 
 
 class AdapterTask:
@@ -30,7 +30,6 @@ class AdapterTask:
                 type=ir.TensorType(ir.DataType.FLOAT),
                 shape=ir.Shape(("batch", config.in_channels, "height", "width")),
             )
-            graph_inputs = [condition]
         else:
             # IP-Adapter: image embedding input
             condition = ir.Value(
@@ -38,16 +37,8 @@ class AdapterTask:
                 type=ir.TensorType(ir.DataType.FLOAT),
                 shape=ir.Shape(("batch", config.image_embed_dim)),
             )
-            graph_inputs = [condition]
 
-        graph = ir.Graph(
-            graph_inputs,
-            [],
-            nodes=[],
-            name="main_graph",
-            opset_imports={"": opset_version},
-        )
-        builder = GraphBuilder(graph)
+        graph, builder = _make_graph([condition], opset_version)
         op = builder.op
 
         outputs = module(op, condition)
@@ -60,5 +51,4 @@ class AdapterTask:
             outputs.name = "adapter_output"
             graph.outputs.append(outputs)
 
-        model = ir.Model(graph, ir_version=9)
-        return ModelPackage({"model": model})
+        return ModelPackage({"model": _make_model(graph, ir_version=9)})

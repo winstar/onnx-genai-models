@@ -7,12 +7,16 @@ from __future__ import annotations
 
 import onnx_ir as ir
 from onnxscript import nn
-from onnxscript._internal.builder import GraphBuilder
 
-from onnx_genai_models import __version__
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._model_package import ModelPackage
-from onnx_genai_models.tasks._base import ModelTask
+from onnx_genai_models.tasks._base import (
+    ModelTask,
+    _make_graph,
+    _make_kv_cache_inputs,
+    _make_model,
+    _register_kv_cache_outputs,
+)
 
 
 class VisionLanguageTask(ModelTask):
@@ -71,33 +75,17 @@ class VisionLanguageTask(ModelTask):
 
         graph_inputs = [input_ids, attention_mask, position_ids, pixel_values]
 
-        num_hidden_layers = config.num_hidden_layers
-        num_kv_heads = config.num_key_value_heads
-        head_dim = config.head_dim
-
-        past_key_values = []
-        for i in range(num_hidden_layers):
-            past_key = ir.Value(
-                name=f"past_key_values.{i}.key",
-                shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
-                type=ir.TensorType(config.dtype),
-            )
-            past_value = ir.Value(
-                name=f"past_key_values.{i}.value",
-                shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
-                type=ir.TensorType(config.dtype),
-            )
-            graph_inputs.extend([past_key, past_value])
-            past_key_values.append((past_key, past_value))
-
-        graph = ir.Graph(
-            graph_inputs,
-            [],
-            nodes=[],
-            name="main_graph",
-            opset_imports={"": opset_version},
+        kv_inputs, past_key_values = _make_kv_cache_inputs(
+            config.num_hidden_layers,
+            config.num_key_value_heads,
+            config.head_dim,
+            config.dtype,
+            batch,
+            past_seq_len,
         )
-        builder = GraphBuilder(graph)
+        graph_inputs.extend(kv_inputs)
+
+        graph, builder = _make_graph(graph_inputs, opset_version)
         op = builder.op
 
         logits, present_key_values = module(
@@ -111,16 +99,9 @@ class VisionLanguageTask(ModelTask):
 
         logits.name = "logits"
         graph.outputs.append(logits)
-        for i, (present_key, present_value) in enumerate(present_key_values):
-            present_key.name = f"present.{i}.key"
-            present_value.name = f"present.{i}.value"
-            graph.outputs.append(present_key)
-            graph.outputs.append(present_value)
+        _register_kv_cache_outputs(graph, present_key_values)
 
-        model = ir.Model(graph, ir_version=10)
-        model.producer_name = "onnx_genai_models"
-        model.producer_version = __version__
-        return ModelPackage({"model": model}, config=config)
+        return ModelPackage({"model": _make_model(graph)}, config=config)
 
 
 class Qwen3VLVisionLanguageTask(ModelTask):
@@ -209,33 +190,17 @@ class Qwen3VLVisionLanguageTask(ModelTask):
             grid_thw,
         ]
 
-        num_hidden_layers = config.num_hidden_layers
-        num_kv_heads = config.num_key_value_heads
-        head_dim = config.head_dim
-
-        past_key_values = []
-        for i in range(num_hidden_layers):
-            past_key = ir.Value(
-                name=f"past_key_values.{i}.key",
-                shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
-                type=ir.TensorType(config.dtype),
-            )
-            past_value = ir.Value(
-                name=f"past_key_values.{i}.value",
-                shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
-                type=ir.TensorType(config.dtype),
-            )
-            graph_inputs.extend([past_key, past_value])
-            past_key_values.append((past_key, past_value))
-
-        graph = ir.Graph(
-            graph_inputs,
-            [],
-            nodes=[],
-            name="main_graph",
-            opset_imports={"": opset_version},
+        kv_inputs, past_key_values = _make_kv_cache_inputs(
+            config.num_hidden_layers,
+            config.num_key_value_heads,
+            config.head_dim,
+            config.dtype,
+            batch,
+            past_seq_len,
         )
-        builder = GraphBuilder(graph)
+        graph_inputs.extend(kv_inputs)
+
+        graph, builder = _make_graph(graph_inputs, opset_version)
         op = builder.op
 
         logits, present_key_values = module(
@@ -252,13 +217,6 @@ class Qwen3VLVisionLanguageTask(ModelTask):
 
         logits.name = "logits"
         graph.outputs.append(logits)
-        for i, (present_key, present_value) in enumerate(present_key_values):
-            present_key.name = f"present.{i}.key"
-            present_value.name = f"present.{i}.value"
-            graph.outputs.append(present_key)
-            graph.outputs.append(present_value)
+        _register_kv_cache_outputs(graph, present_key_values)
 
-        model = ir.Model(graph, ir_version=10)
-        model.producer_name = "onnx_genai_models"
-        model.producer_version = __version__
-        return ModelPackage({"model": model}, config=config)
+        return ModelPackage({"model": _make_model(graph)}, config=config)

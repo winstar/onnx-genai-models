@@ -11,10 +11,10 @@ Builds a ModelPackage with separate "encoder" and "decoder" ONNX graphs:
 from __future__ import annotations
 
 from onnxscript import ir
-from onnxscript._internal.builder import GraphBuilder
 
 from onnx_genai_models._diffusers_configs import VAEConfig
 from onnx_genai_models._model_package import ModelPackage
+from onnx_genai_models.tasks._base import _make_graph, _make_model
 
 
 class VAETask:
@@ -45,14 +45,7 @@ class VAETask:
             shape=ir.Shape(("batch", config.in_channels, "height", "width")),
         )
 
-        graph = ir.Graph(
-            [sample],
-            [],
-            nodes=[],
-            name="vae_encoder",
-            opset_imports={"": opset_version},
-        )
-        builder = GraphBuilder(graph)
+        graph, builder = _make_graph([sample], opset_version, name="vae_encoder")
         op = builder.op
 
         hidden_states = module.encoder(op, sample=sample)
@@ -62,7 +55,7 @@ class VAETask:
         hidden_states.name = "latent_dist"
         graph.outputs.append(hidden_states)
 
-        return ir.Model(graph, ir_version=9)
+        return _make_model(graph, ir_version=9)
 
     def _build_decoder_graph(
         self,
@@ -76,14 +69,7 @@ class VAETask:
             shape=ir.Shape(("batch", config.latent_channels, "height", "width")),
         )
 
-        graph = ir.Graph(
-            [latent_sample],
-            [],
-            nodes=[],
-            name="vae_decoder",
-            opset_imports={"": opset_version},
-        )
-        builder = GraphBuilder(graph)
+        graph, builder = _make_graph([latent_sample], opset_version, name="vae_decoder")
         op = builder.op
 
         hidden_states = latent_sample
@@ -94,4 +80,4 @@ class VAETask:
         hidden_states.name = "sample"
         graph.outputs.append(hidden_states)
 
-        return ir.Model(graph, ir_version=9)
+        return _make_model(graph, ir_version=9)

@@ -10,10 +10,10 @@ that take raw waveform input and produce hidden state outputs.
 from __future__ import annotations
 
 from onnxscript import ir
-from onnxscript._internal.builder import GraphBuilder
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._model_package import ModelPackage
+from onnx_genai_models.tasks._base import _make_graph, _make_model
 
 
 class AudioFeatureExtractionTask:
@@ -33,14 +33,7 @@ class AudioFeatureExtractionTask:
             shape=ir.Shape(("batch", "time")),
         )
 
-        graph = ir.Graph(
-            [input_values],
-            [],
-            nodes=[],
-            name="main_graph",
-            opset_imports={"": opset_version},
-        )
-        builder = GraphBuilder(graph)
+        graph, builder = _make_graph([input_values], opset_version)
         op = builder.op
 
         last_hidden_state = module(op, input_values=input_values)
@@ -48,5 +41,4 @@ class AudioFeatureExtractionTask:
         last_hidden_state.name = "last_hidden_state"
         graph.outputs.append(last_hidden_state)
 
-        model = ir.Model(graph, ir_version=9)
-        return ModelPackage({"model": model})
+        return ModelPackage({"model": _make_model(graph, ir_version=9)})

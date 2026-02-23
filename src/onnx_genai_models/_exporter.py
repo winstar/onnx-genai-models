@@ -661,17 +661,17 @@ def build_diffusers_pipeline(
             config = dataclasses.replace(config, dtype=dtype)
 
         model_module = module_class(config)
-        resolved_task = get_task(task_name)
 
-        sub_pkg = resolved_task.build(model_module, config, opset_version)
+        sub_pkg = build_from_module(
+            model_module, config, task_name, opset_version=opset_version
+        )
+
+        # Flatten sub-package into the top-level package
         if len(sub_pkg) == 1 and "model" in sub_pkg:
-            onnx_model = sub_pkg["model"]
-            _optimize(onnx_model)
-            onnx_model.graph.name = f"{model_id}/{component_name}"
-            package[component_name] = onnx_model
+            sub_pkg["model"].graph.name = f"{model_id}/{component_name}"
+            package[component_name] = sub_pkg["model"]
         else:
             for sub_name, sub_model in sub_pkg.items():
-                _optimize(sub_model)
                 sub_model.graph.name = f"{model_id}/{component_name}/{sub_name}"
                 package[f"{component_name}_{sub_name}"] = sub_model
 
@@ -679,11 +679,7 @@ def build_diffusers_pipeline(
             state_dict = _download_diffusers_component_weights(model_id, component_name)
             if hasattr(model_module, "preprocess_weights"):
                 state_dict = model_module.preprocess_weights(state_dict)
-            for model in (
-                [package[component_name]]
-                if component_name in package
-                else [v for k, v in package.items() if k.startswith(f"{component_name}_")]
-            ):
+            for model in sub_pkg.values():
                 apply_weights(model, state_dict)
 
     if not package:
