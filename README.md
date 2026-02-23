@@ -4,7 +4,15 @@ ONNX model definitions for GenAI using the `onnxscript.nn` API.
 
 ## Overview
 
-This package provides model definitions for common GenAI architectures (LLMs, MoE, multimodal, speech-to-text) built directly as ONNX graphs using `onnxscript.nn.Module` and `onnxscript.nn.Parameter`. It supports building ONNX models from HuggingFace model IDs with automatic weight downloading and conversion, including bfloat16 models via `ir.LazyTensor`-based dtype casting.
+This package provides model definitions for generative AI architectures — LLMs,
+MoE, multimodal, encoder-only, encoder-decoder, vision, audio, and diffusion
+models — built directly as ONNX graphs using `onnxscript.nn.Module`. Rather than
+tracing or exporting PyTorch models, it **constructs** the ONNX graph
+declaratively, then applies pretrained HuggingFace weights.
+
+Supports building ONNX models from HuggingFace model IDs with automatic weight
+downloading, dtype casting (including bfloat16 via `ir.LazyTensor`), and
+multi-component export for pipelines.
 
 📖 **[Documentation](https://onnx-genai-models.readthedocs.io)** · 📦 **[Supported Models](https://onnx-genai-models.readthedocs.io/en/latest/models/index.html)**
 
@@ -12,12 +20,21 @@ This package provides model definitions for common GenAI architectures (LLMs, Mo
 
 | Category | Examples |
 |---|---|
-| **Text Generation** | Llama 2/3, Mistral, Qwen2/2.5/3, Phi-3/3.5, Gemma 1/2/3, Granite, and more |
-| **Mixture of Experts** | PhiMoE, GPTOSS |
-| **Multimodal** | Gemma 3 Multimodal, Phi-3V, Phi-4MM (vision + audio + LoRA) |
+| **Text Generation** | Llama 2/3/4, Mistral, Qwen 2/2.5/3, Phi-3/3.5, Gemma 1/2/3, Granite, GPT-2, OPT, OLMo, SmolLM3, and many more |
+| **Mixture of Experts** | PhiMoE, GPTOSS, Mixtral, OLMoE, DeepSeek-V2/V3, Qwen2-MoE, Qwen3-MoE, Arctic, DBRX, Jamba |
+| **Multimodal** | Gemma 3, Phi-3V, Phi-4MM (vision + audio + LoRA), LLaVA, InternVL2, Qwen2.5-VL, Qwen3-VL, Pixtral |
+| **Encoder-only** | BERT, RoBERTa, ALBERT, DeBERTa, DistilBERT, ELECTRA, XLNet |
+| **Encoder-Decoder** | BART, T5/mT5, Marian, M2M-100, Pegasus, BigBird-Pegasus |
 | **Speech-to-Text** | Whisper |
+| **Audio** | Wav2Vec2, HuBERT, WavLM, SpeechT5 |
+| **Vision** | ViT, BEiT, DeiT, DINOv2, Swin, CLIP, SigLIP |
+| **Diffusion** | Stable Diffusion (UNet + VAE + ControlNet), Flux, SD3, DiT, QwenImage |
+| **Adapters** | T2I-Adapter, IP-Adapter |
 
-See the full list of **26 supported model types** in the [model documentation](https://onnx-genai-models.readthedocs.io/en/latest/models/index.html).
+Supports **112 Transformers model types** and **5 Diffusers component types**
+across **14 task types** and **45+ reusable components**.
+
+See the [model documentation](https://onnx-genai-models.readthedocs.io/en/latest/models/index.html) for the complete list.
 
 ## Installation
 
@@ -33,15 +50,18 @@ pip install -e ".[testing]"
 
 ## Quick Start
 
+### Python API
+
 ```python
 from onnx_genai_models import build
 import onnx_ir as ir
 
+# Build a single model with weights
 model = build("meta-llama/Llama-3.2-1B")
 ir.save(model, "llama-3.2-1b.onnx", external_data="llama-3.2-1b.onnx.data")
 ```
 
-## CLI
+### CLI
 
 ```bash
 # Build from a HuggingFace model ID
@@ -50,11 +70,45 @@ onnx-genai-models build --model Qwen/Qwen2.5-0.5B output_dir/
 # Build without weights (graph skeleton only)
 onnx-genai-models build --model meta-llama/Llama-3.2-1B output_dir/ --no-weights
 
+# Build a diffusers pipeline (all components)
+onnx-genai-models build --model Qwen/Qwen-Image-2512 output_dir/
+
 # Split encoder-decoder into separate models
 onnx-genai-models build --model openai/whisper-tiny output_dir/ --split-components
+
+# Specify dtype
+onnx-genai-models build --model meta-llama/Llama-3.2-1B output_dir/ --dtype f16
 ```
 
 See the [CLI reference](https://onnx-genai-models.readthedocs.io/en/latest/cli.html) for all options.
+
+## Architecture
+
+```
+HuggingFace Hub
+       │
+       ▼
+ ArchitectureConfig ◄── from_transformers() / from_diffusers()
+       │
+       ▼
+ Model Module ◄── Reusable Components (Attention, MLP, RMSNorm, RoPE, …)
+       │
+       ▼
+ Task ◄── CausalLMTask, VisionLanguageTask, VAETask, DenoisingTask, …
+       │
+       ▼
+ ONNX Model ◄── preprocess_weights() + apply_weights()
+```
+
+The package is organised into four layers:
+
+- **Components** — `onnxscript.nn.Module` building blocks (Attention, MLP,
+  DecoderLayer, RoPE, VisionEncoder, MoELayer, …)
+- **Models** — Full architectures composed from components
+- **Tasks** — Define the ONNX graph I/O contract (inputs, outputs, KV cache)
+- **Registry** — Maps HuggingFace `model_type` strings to model classes
+
+See the [design document](https://onnx-genai-models.readthedocs.io/en/latest/design.html) for details.
 
 ## Development
 
@@ -65,6 +119,23 @@ pytest tests/build_graph_test.py -v
 # Integration tests (downloads models)
 pytest tests/integration_test.py -m integration -v
 
+# All unit tests (components, configs, tasks, models)
+pytest src tests -m "not integration" -v
+
 # Linting
 lintrunner f --all-files
 ```
+
+### Adding a new model
+
+See the [AI-assisted model support strategy](https://onnx-genai-models.readthedocs.io/en/latest/ai-model-support-strategy.html)
+and the developer skills in `.github/skills/`:
+
+| Skill | Use when |
+|-------|----------|
+| `adding-a-new-model` | Adding any new HuggingFace model architecture |
+| `reusable-components` | Creating or extending components |
+| `moe-models` | Adding a Mixture-of-Experts model |
+| `multimodal-models` | Adding a vision-language model |
+| `writing-tests` | Writing unit or integration tests |
+| `writing-rewrite-rules` | Adding ONNX graph rewrite rules |
