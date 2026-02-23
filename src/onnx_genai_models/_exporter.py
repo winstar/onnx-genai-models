@@ -407,26 +407,55 @@ def _download_diffusers_component_weights(
 ) -> dict[str, torch.Tensor]:
     """Download weights for a specific component of a diffusers pipeline.
 
-    Diffusers pipelines store weights in subdirectories, e.g.,
-    ``transformer/model.safetensors`` or ``transformer/model.safetensors.index.json``.
+    Diffusers pipelines store weights in subdirectories using either
+    ``diffusion_pytorch_model.safetensors`` (standard) or ``model.safetensors``
+    as the weight filename. Sharded weights use a corresponding
+    ``.index.json`` file.
     """
     import safetensors.torch
     from huggingface_hub import hf_hub_download
 
     prefix = f"{component_name}/"
-    try:
-        index_path = hf_hub_download(
-            repo_id=model_id,
-            filename=f"{prefix}model.safetensors.index.json",
+    # Diffusers uses two naming conventions for weight files
+    weight_basenames = ["diffusion_pytorch_model", "model"]
+
+    all_files = None
+    for basename in weight_basenames:
+        try:
+            index_path = hf_hub_download(
+                repo_id=model_id,
+                filename=f"{prefix}{basename}.safetensors.index.json",
+            )
+            with open(index_path) as f:
+                index = json.load(f)
+            all_files = sorted(set(index["weight_map"].values()))
+            break
+        except Exception as e:
+            if "Entry Not Found" not in str(e) and "404" not in str(e):
+                raise
+            continue
+
+    if all_files is None:
+        # No index file found — try single-file weights
+        for basename in weight_basenames:
+            try:
+                hf_hub_download(
+                    repo_id=model_id,
+                    filename=f"{prefix}{basename}.safetensors",
+                )
+                all_files = [f"{basename}.safetensors"]
+                break
+            except Exception as e:
+                if "Entry Not Found" not in str(e) and "404" not in str(e):
+                    raise
+                continue
+
+    if all_files is None:
+        raise FileNotFoundError(
+            f"Could not find weight files for component '{component_name}' "
+            f"in '{model_id}'. Tried diffusion_pytorch_model.safetensors "
+            f"and model.safetensors."
         )
-        with open(index_path) as f:
-            index = json.load(f)
-        all_files = sorted(set(index["weight_map"].values()))
-    except Exception as e:
-        if "Entry Not Found" in str(e) or "404" in str(e):
-            all_files = ["model.safetensors"]
-        else:
-            raise
 
     paths = []
     print(f"Downloading {len(all_files)} weight files for {component_name}...")
