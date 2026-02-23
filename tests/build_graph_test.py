@@ -943,3 +943,32 @@ class TestBuildControlNetGraph:
         assert "mid_block_res" in output_names
         down_res = [n for n in output_names if n.startswith("down_block_res_")]
         assert len(down_res) > 0, "Should have down block residual outputs"
+
+
+class TestBuildVideoVAEGraph:
+    """Verify Video VAE (3D autoencoder) graph construction."""
+
+    def test_video_decoder_graph_builds(self):
+        from onnx_genai_models.models.video_vae import VideoAutoencoderModel, VideoVAEConfig
+        from onnx_genai_models.tasks import VAETask
+
+        config = VideoVAEConfig(
+            in_channels=3, out_channels=3, latent_channels=4,
+            block_out_channels=(32, 64), layers_per_block=1,
+            norm_num_groups=32,
+        )
+        module = VideoAutoencoderModel(config)
+        task = VAETask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "latent_sample" in input_names
+
+        output_names = {out.name for out in model.graph.outputs}
+        assert "sample" in output_names
+
+        init_names = list(model.graph.initializers)
+        assert len(init_names) > 0
+        has_conv = any("conv" in n for n in init_names)
+        assert has_conv, "Should have 3D conv initializers"
