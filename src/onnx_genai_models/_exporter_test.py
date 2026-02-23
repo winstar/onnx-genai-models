@@ -126,9 +126,10 @@ class TestModelRegistry:
             reg.get("unknown")
 
     def test_default_registry_has_all_architectures(self):
-        assert len(registry) == 25
+        assert len(registry) >= 50
         assert "llama" in registry
         assert "phi3" in registry
+        assert "mixtral" in registry
 
     def test_model_map_is_registry_backed(self):
         """MODEL_MAP dict is backed by the registry."""
