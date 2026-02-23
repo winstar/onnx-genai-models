@@ -172,6 +172,7 @@ def _create_default_registry() -> ModelRegistry:
     )
     from onnx_genai_models.models.bart import BartForConditionalGeneration
     from onnx_genai_models.models.bert import BertModel
+    from onnx_genai_models.models.distilbert import DistilBertModel
     from onnx_genai_models.models.gpt2 import GPT2CausalLMModel
     from onnx_genai_models.models.opt import OPTCausalLMModel
     from onnx_genai_models.models.t5 import T5ForConditionalGeneration
@@ -242,6 +243,7 @@ def _create_default_registry() -> ModelRegistry:
         "whisper": WhisperForConditionalGeneration,
         # === Encoder-only ===
         "bert": BertModel,
+        "distilbert": DistilBertModel,
         "electra": BertModel,
         "roberta": BertModel,
         "xlm-roberta": BertModel,

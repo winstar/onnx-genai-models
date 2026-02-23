@@ -70,6 +70,7 @@ class TestArchitectureConfig:
             "cohere",
             "cohere2",
             "diffllama",
+            "distilbert",
             "doge",
             "dots1",
             "electra",

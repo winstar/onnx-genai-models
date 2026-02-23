@@ -257,6 +257,7 @@ class TestBuildGraph:
 # === Encoder-only model configs ===
 _ENCODER_MODEL_CONFIGS: list[tuple[str, dict]] = [
     ("bert", {"hidden_act": "gelu", "type_vocab_size": 2}),
+    ("distilbert", {"hidden_act": "gelu", "type_vocab_size": 0, "max_position_embeddings": 64}),
     ("electra", {"hidden_act": "gelu", "type_vocab_size": 2}),
     ("roberta", {"hidden_act": "gelu", "type_vocab_size": 1}),
     ("xlm-roberta", {"hidden_act": "gelu", "type_vocab_size": 1}),
@@ -302,8 +303,8 @@ class TestBuildEncoderGraph:
         init_names = list(model.graph.initializers)
         assert len(init_names) > 0
         has_embed = any("word_embeddings" in n for n in init_names)
-        has_attn = any("self_attn" in n for n in init_names)
-        has_mlp = any("mlp" in n for n in init_names)
+        has_attn = any("self_attn" in n or "attention" in n for n in init_names)
+        has_mlp = any("mlp" in n or "ffn" in n for n in init_names)
         assert has_embed, "Should have word embedding parameters"
         assert has_attn, "Should have attention parameters"
         assert has_mlp, "Should have MLP parameters"
