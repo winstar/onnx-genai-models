@@ -68,10 +68,18 @@ _TEXT_MODELS = [
     pytest.param("microsoft/Phi-3.5-mini-instruct", True, id="phi3.5-mini"),
     # Qwen3
     pytest.param("Qwen/Qwen3-0.6B", False, id="qwen3-0.6b"),
-    # OLMo
+    # OLMo (post-norm)
     pytest.param("allenai/OLMo-1B-hf", False, id="olmo-1b"),
     # MoE
     pytest.param("microsoft/Phi-tiny-MoE-instruct", True, id="phi-tiny-moe"),
+    # GPT-2 (absolute positional embeddings, no RoPE)
+    pytest.param("openai-community/gpt2", False, id="gpt2"),
+    # OPT (learned positional embeddings)
+    pytest.param("facebook/opt-125m", False, id="opt-125m"),
+    # Bloom (ALiBi attention)
+    pytest.param("bigscience/bloom-560m", False, id="bloom-560m"),
+    # Falcon (ALiBi attention, multi-query)
+    pytest.param("tiiuae/falcon-rw-1b", False, id="falcon-rw-1b"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -787,3 +795,250 @@ class TestVLFullForward:
         print(f"[{model_id} VL] HF:   {hf_text!r}")
 
         assert_generation_match(generated_tokens, hf_new_tokens)
+
+
+# ---------------------------------------------------------------------------
+# Encoder-only models (BERT, DistilBERT, etc.)
+# ---------------------------------------------------------------------------
+
+_ENCODER_MODELS = [
+    pytest.param("google-bert/bert-base-uncased", False, id="bert-base"),
+    pytest.param("distilbert/distilbert-base-uncased", False, id="distilbert-base"),
+]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("model_id,trust_remote_code", _ENCODER_MODELS)
+class TestEncoderOnlyForward:
+    """Compare encoder-only hidden states between ONNX and PyTorch."""
+
+    def test_hidden_states_match(self, model_id: str, trust_remote_code: bool):
+        """Forward pass: input_ids → last_hidden_state."""
+        from onnx_genai_models._testing.torch_reference import (
+            load_torch_encoder_model,
+            torch_encoder_forward,
+        )
+
+        onnx_model = build(model_id, dtype="f32", load_weights=True)
+        torch_model, tokenizer = load_torch_encoder_model(model_id)
+
+        prompt = "The capital of France is Paris."
+        tokens = tokenizer(prompt, return_tensors="np")
+        input_ids = tokens["input_ids"].astype(np.int64)
+        attention_mask = tokens["attention_mask"].astype(np.int64)
+        token_type_ids = tokens.get("token_type_ids")
+        if token_type_ids is not None:
+            token_type_ids = token_type_ids.astype(np.int64)
+
+        torch_hidden = torch_encoder_forward(
+            torch_model, input_ids, attention_mask, token_type_ids
+        )
+
+        session = OnnxModelSession(onnx_model)
+        feeds: dict[str, np.ndarray] = {
+            "input_ids": input_ids,
+            "attention_mask": attention_mask,
+        }
+        if token_type_ids is not None:
+            feeds["token_type_ids"] = token_type_ids
+        onnx_outputs = session.run(feeds)
+        session.close()
+
+        assert_logits_close(
+            onnx_outputs["last_hidden_state"],
+            torch_hidden,
+            rtol=1e-3,
+            atol=1e-3,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Seq2seq models (BART, T5)
+# ---------------------------------------------------------------------------
+
+_SEQ2SEQ_MODELS = [
+    pytest.param("facebook/bart-base", False, id="bart-base"),
+    pytest.param("google-t5/t5-small", False, id="t5-small"),
+]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("model_id,trust_remote_code", _SEQ2SEQ_MODELS)
+class TestSeq2SeqForward:
+    """Compare seq2seq encoder/decoder between ONNX and PyTorch."""
+
+    def test_encoder_hidden_states_match(self, model_id: str, trust_remote_code: bool):
+        """Encoder forward: input_ids → last_hidden_state."""
+        from onnx_genai_models import build_package
+        from onnx_genai_models._testing.torch_reference import (
+            load_torch_seq2seq_model,
+            torch_seq2seq_encoder_forward,
+        )
+
+        pkg = build_package(model_id, dtype="f32", load_weights=True)
+        torch_model, tokenizer = load_torch_seq2seq_model(model_id)
+
+        prompt = "Translate English to French: The house is wonderful."
+        tokens = tokenizer(prompt, return_tensors="np")
+        input_ids = tokens["input_ids"].astype(np.int64)
+        attention_mask = tokens["attention_mask"].astype(np.int64)
+
+        torch_enc = torch_seq2seq_encoder_forward(torch_model, input_ids, attention_mask)
+
+        encoder_session = OnnxModelSession(pkg["encoder"])
+        feeds = {"input_ids": input_ids, "attention_mask": attention_mask}
+        onnx_enc = encoder_session.run(feeds)
+        encoder_session.close()
+
+        assert_logits_close(
+            onnx_enc["last_hidden_state"],
+            torch_enc,
+            rtol=1e-3,
+            atol=1e-3,
+        )
+
+    def test_decoder_prefill_logits_match(self, model_id: str, trust_remote_code: bool):
+        """Decoder prefill: decoder_input_ids + encoder_hidden_states → logits."""
+        from onnx_genai_models import build_package
+        from onnx_genai_models._testing.torch_reference import (
+            load_torch_seq2seq_model,
+            torch_seq2seq_decoder_forward,
+            torch_seq2seq_encoder_forward,
+        )
+
+        pkg = build_package(model_id, dtype="f32", load_weights=True)
+        torch_model, tokenizer = load_torch_seq2seq_model(model_id)
+
+        # Encode
+        src = "Translate English to French: The house is wonderful."
+        src_tokens = tokenizer(src, return_tensors="np")
+        input_ids = src_tokens["input_ids"].astype(np.int64)
+        attention_mask = src_tokens["attention_mask"].astype(np.int64)
+        enc_hidden = torch_seq2seq_encoder_forward(torch_model, input_ids, attention_mask)
+
+        # Decoder input (start token)
+        decoder_start_id = torch_model.config.decoder_start_token_id
+        if decoder_start_id is None:
+            decoder_start_id = tokenizer.pad_token_id
+        decoder_input_ids = np.array([[decoder_start_id]], dtype=np.int64)
+
+        torch_logits, _ = torch_seq2seq_decoder_forward(
+            torch_model, decoder_input_ids, enc_hidden, attention_mask
+        )
+
+        # ONNX decoder
+        hf_config = transformers.AutoConfig.from_pretrained(model_id)
+        num_decoder_layers = getattr(hf_config, "num_decoder_layers", hf_config.num_hidden_layers)
+        num_heads = hf_config.num_attention_heads
+        head_dim = hf_config.d_model // num_heads
+
+        decoder_session = OnnxModelSession(pkg["decoder"])
+        feeds: dict[str, np.ndarray] = {
+            "input_ids": decoder_input_ids,
+            "encoder_hidden_states": enc_hidden,
+            "attention_mask": attention_mask,
+        }
+        for i in range(num_decoder_layers):
+            feeds[f"past_key_values.{i}.self.key"] = np.zeros(
+                (1, num_heads, 0, head_dim), dtype=np.float32
+            )
+            feeds[f"past_key_values.{i}.self.value"] = np.zeros(
+                (1, num_heads, 0, head_dim), dtype=np.float32
+            )
+            feeds[f"past_key_values.{i}.cross.key"] = np.zeros(
+                (1, num_heads, 0, head_dim), dtype=np.float32
+            )
+            feeds[f"past_key_values.{i}.cross.value"] = np.zeros(
+                (1, num_heads, 0, head_dim), dtype=np.float32
+            )
+        onnx_out = decoder_session.run(feeds)
+        decoder_session.close()
+
+        assert_logits_close(onnx_out["logits"], torch_logits, rtol=1e-3, atol=1e-3)
+
+
+# ---------------------------------------------------------------------------
+# Vision models (ViT, CLIP)
+# ---------------------------------------------------------------------------
+
+_VISION_MODELS = [
+    pytest.param("google/vit-base-patch16-224", False, id="vit-base"),
+]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("model_id,trust_remote_code", _VISION_MODELS)
+class TestVisionForward:
+    """Compare vision model hidden states between ONNX and PyTorch."""
+
+    def test_hidden_states_match(self, model_id: str, trust_remote_code: bool):
+        """Forward pass: pixel_values → last_hidden_state."""
+        from onnx_genai_models._testing.torch_reference import (
+            load_torch_vision_model,
+            torch_vision_forward,
+        )
+
+        onnx_model = build(model_id, dtype="f32", load_weights=True)
+        torch_model, processor = load_torch_vision_model(model_id)
+
+        # Random image input
+        rng = np.random.default_rng(42)
+        image_size = processor.size.get("height", 224) if hasattr(processor, "size") else 224
+        pixel_values = rng.standard_normal((1, 3, image_size, image_size)).astype(np.float32)
+
+        torch_hidden = torch_vision_forward(torch_model, pixel_values)
+
+        session = OnnxModelSession(onnx_model)
+        feeds = {"pixel_values": pixel_values}
+        onnx_outputs = session.run(feeds)
+        session.close()
+
+        assert_logits_close(
+            onnx_outputs["last_hidden_state"],
+            torch_hidden,
+            rtol=1e-3,
+            atol=1e-3,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Audio models (Wav2Vec2, HuBERT)
+# ---------------------------------------------------------------------------
+
+_AUDIO_MODELS = [
+    pytest.param("facebook/wav2vec2-base", False, id="wav2vec2-base"),
+]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("model_id,trust_remote_code", _AUDIO_MODELS)
+class TestAudioForward:
+    """Compare audio model hidden states between ONNX and PyTorch."""
+
+    def test_hidden_states_match(self, model_id: str, trust_remote_code: bool):
+        """Forward pass: input_values → last_hidden_state."""
+        from onnx_genai_models._testing.torch_reference import (
+            load_torch_audio_model,
+            torch_audio_forward,
+        )
+
+        onnx_model = build(model_id, dtype="f32", load_weights=True)
+        torch_model, processor = load_torch_audio_model(model_id)
+
+        # Random audio waveform (1 second at 16kHz)
+        rng = np.random.default_rng(42)
+        input_values = rng.standard_normal((1, 16000)).astype(np.float32)
+
+        torch_hidden = torch_audio_forward(torch_model, input_values)
+
+        session = OnnxModelSession(onnx_model)
+        feeds = {"input_values": input_values}
+        onnx_outputs = session.run(feeds)
+        session.close()
+
+        assert_logits_close(
+            onnx_outputs["last_hidden_state"],
+            torch_hidden,
+            rtol=1e-3,
+            atol=1e-3,
+        )

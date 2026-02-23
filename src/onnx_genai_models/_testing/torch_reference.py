@@ -196,6 +196,237 @@ def torch_multimodal_forward(
     return logits, present_kv
 
 
+# ---------------------------------------------------------------------------
+# Encoder-only models (BERT, RoBERTa, DistilBERT, etc.)
+# ---------------------------------------------------------------------------
+
+
+def load_torch_encoder_model(
+    model_id: str,
+    dtype: torch.dtype = torch.float32,
+    device: str = "cpu",
+):
+    """Load a HuggingFace encoder-only model for reference inference.
+
+    Uses AutoModel (not AutoModelForCausalLM) for encoder-only architectures.
+
+    Returns:
+        Tuple of (model, tokenizer).
+    """
+    import transformers
+
+    tokenizer = transformers.AutoTokenizer.from_pretrained(model_id)
+    model = transformers.AutoModel.from_pretrained(
+        model_id,
+        torch_dtype=dtype,
+        device_map=device,
+    )
+    model.eval()
+
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    return model, tokenizer
+
+
+@torch.no_grad()
+def torch_encoder_forward(
+    model,
+    input_ids: np.ndarray,
+    attention_mask: np.ndarray,
+    token_type_ids: np.ndarray | None = None,
+) -> np.ndarray:
+    """Run a single forward pass on a HuggingFace encoder-only model.
+
+    Returns:
+        last_hidden_state as numpy array [batch, seq_len, hidden_size].
+    """
+    device = next(model.parameters()).device
+    kwargs: dict = {
+        "input_ids": torch.from_numpy(input_ids).to(device),
+        "attention_mask": torch.from_numpy(attention_mask).to(device),
+    }
+    if token_type_ids is not None:
+        kwargs["token_type_ids"] = torch.from_numpy(token_type_ids).to(device)
+    outputs = model(**kwargs)
+    return outputs.last_hidden_state.cpu().numpy()
+
+
+# ---------------------------------------------------------------------------
+# Seq2seq models (BART, T5, mBART, etc.)
+# ---------------------------------------------------------------------------
+
+
+def load_torch_seq2seq_model(
+    model_id: str,
+    dtype: torch.dtype = torch.float32,
+    device: str = "cpu",
+):
+    """Load a HuggingFace seq2seq model for reference inference.
+
+    Returns:
+        Tuple of (model, tokenizer).
+    """
+    import transformers
+
+    tokenizer = transformers.AutoTokenizer.from_pretrained(model_id)
+    model = transformers.AutoModelForSeq2SeqLM.from_pretrained(
+        model_id,
+        torch_dtype=dtype,
+        device_map=device,
+    )
+    model.eval()
+
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    return model, tokenizer
+
+
+@torch.no_grad()
+def torch_seq2seq_encoder_forward(
+    model,
+    input_ids: np.ndarray,
+    attention_mask: np.ndarray,
+) -> np.ndarray:
+    """Run the encoder of a seq2seq model and return hidden states.
+
+    Returns:
+        last_hidden_state as numpy array [batch, seq_len, d_model].
+    """
+    device = next(model.parameters()).device
+    ids_t = torch.from_numpy(input_ids).to(device)
+    mask_t = torch.from_numpy(attention_mask).to(device)
+    encoder_out = model.get_encoder()(input_ids=ids_t, attention_mask=mask_t)
+    return encoder_out.last_hidden_state.cpu().numpy()
+
+
+@torch.no_grad()
+def torch_seq2seq_decoder_forward(
+    model,
+    decoder_input_ids: np.ndarray,
+    encoder_hidden_states: np.ndarray,
+    encoder_attention_mask: np.ndarray | None = None,
+    past_key_values=None,
+) -> tuple[np.ndarray, list[tuple[np.ndarray, np.ndarray]]]:
+    """Run the decoder of a seq2seq model and return logits + KV cache.
+
+    Returns:
+        Tuple of (logits as numpy, past_key_values for next step).
+    """
+    device = next(model.parameters()).device
+    dtype = next(model.parameters()).dtype
+
+    kwargs: dict = {
+        "decoder_input_ids": torch.from_numpy(decoder_input_ids).to(device),
+        "encoder_outputs": (torch.from_numpy(encoder_hidden_states).to(device=device, dtype=dtype),),
+        "use_cache": True,
+    }
+    if encoder_attention_mask is not None:
+        kwargs["attention_mask"] = torch.from_numpy(encoder_attention_mask).to(device)
+    if past_key_values is not None:
+        kwargs["past_key_values"] = past_key_values
+
+    outputs = model(**kwargs)
+    logits = outputs.logits.cpu().numpy()
+    return logits, outputs.past_key_values
+
+
+# ---------------------------------------------------------------------------
+# Vision models (ViT, DeiT, CLIP Vision, etc.)
+# ---------------------------------------------------------------------------
+
+
+def load_torch_vision_model(
+    model_id: str,
+    dtype: torch.dtype = torch.float32,
+    device: str = "cpu",
+):
+    """Load a HuggingFace vision model for reference inference.
+
+    Returns:
+        Tuple of (model, processor).
+    """
+    import transformers
+
+    processor = transformers.AutoImageProcessor.from_pretrained(model_id)
+    model = transformers.AutoModel.from_pretrained(
+        model_id,
+        torch_dtype=dtype,
+        device_map=device,
+    )
+    model.eval()
+
+    return model, processor
+
+
+@torch.no_grad()
+def torch_vision_forward(
+    model,
+    pixel_values: np.ndarray,
+) -> np.ndarray:
+    """Run a single forward pass on a HuggingFace vision model.
+
+    Returns:
+        last_hidden_state as numpy array [batch, seq_len, hidden_size].
+    """
+    device = next(model.parameters()).device
+    dtype = next(model.parameters()).dtype
+    pv = torch.from_numpy(pixel_values).to(device=device, dtype=dtype)
+    outputs = model(pixel_values=pv)
+    return outputs.last_hidden_state.cpu().numpy()
+
+
+# ---------------------------------------------------------------------------
+# Audio models (Wav2Vec2, HuBERT, WavLM, etc.)
+# ---------------------------------------------------------------------------
+
+
+def load_torch_audio_model(
+    model_id: str,
+    dtype: torch.dtype = torch.float32,
+    device: str = "cpu",
+):
+    """Load a HuggingFace audio model for reference inference.
+
+    Returns:
+        Tuple of (model, processor).
+    """
+    import transformers
+
+    processor = transformers.AutoProcessor.from_pretrained(model_id)
+    model = transformers.AutoModel.from_pretrained(
+        model_id,
+        torch_dtype=dtype,
+        device_map=device,
+    )
+    model.eval()
+
+    return model, processor
+
+
+@torch.no_grad()
+def torch_audio_forward(
+    model,
+    input_values: np.ndarray,
+) -> np.ndarray:
+    """Run a single forward pass on a HuggingFace audio model.
+
+    Returns:
+        last_hidden_state as numpy array [batch, seq_len, hidden_size].
+    """
+    device = next(model.parameters()).device
+    dtype = next(model.parameters()).dtype
+    iv = torch.from_numpy(input_values).to(device=device, dtype=dtype)
+    outputs = model(input_values=iv)
+    return outputs.last_hidden_state.cpu().numpy()
+
+
+# ---------------------------------------------------------------------------
+# Whisper encoder-decoder models
+# ---------------------------------------------------------------------------
+
+
 @torch.no_grad()
 def load_torch_whisper_model(
     model_id: str,
