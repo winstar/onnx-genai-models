@@ -9,6 +9,7 @@ __all__ = [
     "BertModel",
     "CausalLMModel",
     "CLIPVisionModel",
+    "ControlNetModel",
     "DiTTransformer2DModel",
     "DistilBertModel",
     "ChatGLMCausalLMModel",
@@ -54,6 +55,7 @@ from onnx_genai_models.models.base import CausalLMModel
 from onnx_genai_models.models.bert import BertModel
 from onnx_genai_models.models.chatglm import ChatGLMCausalLMModel
 from onnx_genai_models.models.clip import CLIPVisionModel
+from onnx_genai_models.models.controlnet import ControlNetModel
 from onnx_genai_models.models.dit import DiTTransformer2DModel
 from onnx_genai_models.models.distilbert import DistilBertModel
 from onnx_genai_models.models.ernie import ErnieCausalLMModel

@@ -913,3 +913,33 @@ class TestBuildDiTGraph:
 
         output_names = {out.name for out in model.graph.outputs}
         assert "noise_pred" in output_names
+
+
+class TestBuildControlNetGraph:
+    """Verify ControlNet model graph construction."""
+
+    def test_controlnet_graph_builds(self):
+        from onnx_genai_models.models.controlnet import ControlNetConfig, ControlNetModel
+        from onnx_genai_models.tasks import ControlNetTask
+
+        config = ControlNetConfig(
+            in_channels=4, conditioning_channels=3,
+            block_out_channels=(32, 64),
+            layers_per_block=1, norm_num_groups=32,
+            cross_attention_dim=32, attention_head_dim=8,
+        )
+        module = ControlNetModel(config)
+        task = ControlNetTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "sample" in input_names
+        assert "timestep" in input_names
+        assert "encoder_hidden_states" in input_names
+        assert "controlnet_cond" in input_names
+
+        output_names = {out.name for out in model.graph.outputs}
+        assert "mid_block_res" in output_names
+        down_res = [n for n in output_names if n.startswith("down_block_res_")]
+        assert len(down_res) > 0, "Should have down block residual outputs"
