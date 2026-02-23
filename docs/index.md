@@ -12,4 +12,5 @@ getting-started
 cli
 models/index
 design
+ai-model-support-strategy
 ```
