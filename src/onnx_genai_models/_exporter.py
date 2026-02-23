@@ -244,6 +244,7 @@ def _create_default_registry() -> ModelRegistry:
         "whisper": WhisperForConditionalGeneration,
         # === Encoder-only ===
         "bert": BertModel,
+        "camembert": BertModel,
         "distilbert": DistilBertModel,
         "electra": BertModel,
         "roberta": BertModel,
@@ -253,6 +254,8 @@ def _create_default_registry() -> ModelRegistry:
         "opt": OPTCausalLMModel,
         # === Encoder-decoder ===
         "bart": BartForConditionalGeneration,
+        "blenderbot": BartForConditionalGeneration,
+        "blenderbot-small": BartForConditionalGeneration,
         "m2m_100": BartForConditionalGeneration,
         "marian": BartForConditionalGeneration,
         "mbart": BartForConditionalGeneration,

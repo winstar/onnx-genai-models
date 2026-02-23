@@ -66,6 +66,9 @@ class TestArchitectureConfig:
         expected = {
             "bart",
             "bert",
+            "blenderbot",
+            "blenderbot-small",
+            "camembert",
             "chatglm",
             "cohere",
             "cohere2",

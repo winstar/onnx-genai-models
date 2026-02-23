@@ -13,6 +13,9 @@ from onnx_ir import tensor_adapters
 SUPPORTED_ARCHITECTURES = {
     "bart",
     "bert",
+    "blenderbot",
+    "blenderbot-small",
+    "camembert",
     "chatglm",
     "cohere",
     "cohere2",
