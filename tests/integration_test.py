@@ -70,8 +70,14 @@ _TEXT_MODELS = [
     pytest.param("Qwen/Qwen3-0.6B", False, id="qwen3-0.6b"),
     # OLMo (post-norm)
     pytest.param("allenai/OLMo-1B-hf", False, id="olmo-1b"),
-    # MoE
+    # MoE (PhiMoE — Phi3MoECausalLMModel)
     pytest.param("microsoft/Phi-tiny-MoE-instruct", True, id="phi-tiny-moe"),
+    # MoE (GraniteMoE — MoECausalLMModel with TopKGate)
+    pytest.param("ibm-granite/granite-3.0-1b-a400m-instruct", False, id="granitemoe-1b"),
+    # MoE (OLMoE — MoECausalLMModel with TopKGate, different expert count)
+    pytest.param("allenai/OLMoE-1B-7B-0924", False, id="olmoe-1b"),
+    # MoE (Qwen2-MoE — MoECausalLMModel with TopKGate, shared experts)
+    pytest.param("Qwen/Qwen1.5-MoE-A2.7B-Chat", False, id="qwen-moe-2.7b"),
     # GPT-2 (absolute positional embeddings, no RoPE)
     pytest.param("openai-community/gpt2", False, id="gpt2"),
     # OPT (learned positional embeddings)
