@@ -71,7 +71,7 @@ ACT2FN: OrderedDict[str, callable] = OrderedDict(
     {
         "gelu": gelu,
         "gelu_fast": gelu_tanh,
-        "gelu_new": gelu,
+        "gelu_new": gelu_tanh,
         "gelu_pytorch_tanh": gelu_tanh,
         "linear": linear,
         "mish": mish,

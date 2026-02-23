@@ -171,6 +171,7 @@ def _create_default_registry() -> ModelRegistry:
         WhisperForConditionalGeneration,
     )
     from onnx_genai_models.models.bert import BertModel
+    from onnx_genai_models.models.gpt2 import GPT2CausalLMModel
 
     reg = ModelRegistry()
     for name, cls in {
@@ -238,6 +239,8 @@ def _create_default_registry() -> ModelRegistry:
         # === Encoder-only ===
         "bert": BertModel,
         "roberta": BertModel,
+        # === Absolute positional embeddings (non-RoPE) ===
+        "gpt2": GPT2CausalLMModel,
     }.items():
         reg.register(name, cls)
     return reg

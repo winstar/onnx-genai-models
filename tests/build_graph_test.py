@@ -90,6 +90,8 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
     ("stablelm", {"partial_rotary_factor": 0.25}),
     ("starcoder2", {"hidden_act": "gelu_pytorch_tanh", "tie_word_embeddings": True}),
     ("youtu", {"tie_word_embeddings": True}),
+    # === Absolute positional embeddings (non-RoPE) ===
+    ("gpt2", {"hidden_act": "gelu_new", "tie_word_embeddings": True}),
     # === Text Generation (architecture-specific) ===
     ("gemma", {"attn_qkv_bias": True, "attn_o_bias": True}),
     ("gemma2", {"attn_qkv_bias": True, "attn_o_bias": True}),

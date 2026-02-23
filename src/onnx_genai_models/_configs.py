@@ -26,6 +26,7 @@ SUPPORTED_ARCHITECTURES = {
     "gemma3_text",
     "glm",
     "glm4",
+    "gpt2",
     "gptoss",
     "granite",
     "granitemoe",
@@ -227,10 +228,15 @@ class ArchitectureConfig(BaseModelConfig):
             num_hidden_layers=config.num_hidden_layers,
             vocab_size=config.vocab_size,
             hidden_size=config.hidden_size,
-            intermediate_size=(getattr(config, "intermediate_size", 4 * config.hidden_size)),
+            intermediate_size=(
+                getattr(config, "intermediate_size", None)
+                or getattr(config, "n_inner", None)
+                or 4 * config.hidden_size
+            ),
             hidden_act=(
                 getattr(config, "hidden_act", None)
                 or getattr(config, "hidden_activation", None)
+                or getattr(config, "activation_function", None)
             ),
             layer_types=(getattr(config, "layer_types", None)),
             sliding_window=(getattr(config, "sliding_window", None)),
