@@ -829,12 +829,21 @@ def build(
         )
     except (ValueError, OSError):
         # Not a transformers model — try diffusers pipeline (returns first component)
+        import warnings
+
         pkg = build_diffusers_pipeline(
             model_id,
             dtype=dtype,
             opset_version=opset_version,
             load_weights=load_weights,
         )
+        if len(pkg) > 1:
+            warnings.warn(
+                f"'{model_id}' is a diffusers pipeline with {len(pkg)} components "
+                f"({', '.join(pkg.keys())}), but build() returns only the first. "
+                f"Use build_package() to get all components.",
+                stacklevel=2,
+            )
         # Return the first (or only) model from the package
         return next(iter(pkg.values()))
 
