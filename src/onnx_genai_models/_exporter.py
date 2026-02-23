@@ -261,6 +261,7 @@ def _create_default_registry() -> ModelRegistry:
         "t5": T5ForConditionalGeneration,
         # === Vision ===
         "clip_vision_model": CLIPVisionModel,
+        "deit": ViTModel,
         "vit": ViTModel,
     }.items():
         reg.register(name, cls)

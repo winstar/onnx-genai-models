@@ -17,6 +17,7 @@ SUPPORTED_ARCHITECTURES = {
     "cohere",
     "cohere2",
     "clip_vision_model",
+    "deit",
     "diffllama",
     "distilbert",
     "doge",
