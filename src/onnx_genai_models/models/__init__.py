@@ -24,6 +24,7 @@ __all__ = [
     "GPTOSSCausalLMModel",
     "GraniteCausalLMModel",
     "InternLM2CausalLMModel",
+    "IPAdapterModel",
     "LLaVAModel",
     "MoECausalLMModel",
     "NemotronCausalLMModel",
@@ -45,6 +46,7 @@ __all__ = [
     "QwenCausalLMModel",
     "SD3Transformer2DModel",
     "SmolLM3CausalLMModel",
+    "T2IAdapterModel",
     "T5ForConditionalGeneration",
     "UNet2DConditionModel",
     "VideoAutoencoderModel",
@@ -93,6 +95,7 @@ from onnx_genai_models.models.qwen import (
     QwenCausalLMModel,
 )
 from onnx_genai_models.models.smollm import SmolLM3CausalLMModel
+from onnx_genai_models.models.adapters import IPAdapterModel, T2IAdapterModel
 from onnx_genai_models.models.t5 import T5ForConditionalGeneration
 from onnx_genai_models.models.unet import UNet2DConditionModel
 from onnx_genai_models.models.video_vae import VideoAutoencoderModel

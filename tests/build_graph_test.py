@@ -1025,3 +1025,37 @@ class TestBuildFluxGraph:
         assert "timestep" in input_names
         assert "encoder_hidden_states" in input_names
         assert "noise_pred" in {out.name for out in model.graph.outputs}
+
+
+class TestBuildAdapterGraph:
+    """Verify T2I-Adapter and IP-Adapter graph construction."""
+
+    def test_t2i_adapter_graph_builds(self):
+        from onnx_genai_models.models.adapters import T2IAdapterConfig, T2IAdapterModel
+        from onnx_genai_models.tasks import AdapterTask
+
+        config = T2IAdapterConfig(in_channels=3, channels=(32, 64), num_res_blocks=1)
+        module = T2IAdapterModel(config)
+        task = AdapterTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "condition" in input_names
+        output_names = {out.name for out in model.graph.outputs}
+        assert any(n.startswith("feature_") for n in output_names)
+
+    def test_ip_adapter_graph_builds(self):
+        from onnx_genai_models.models.adapters import IPAdapterConfig, IPAdapterModel
+        from onnx_genai_models.tasks import AdapterTask
+
+        config = IPAdapterConfig(image_embed_dim=32, cross_attention_dim=64, num_tokens=4)
+        module = IPAdapterModel(config)
+        task = AdapterTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "image_embeds" in input_names
+        output_names = {out.name for out in model.graph.outputs}
+        assert "adapter_output" in output_names

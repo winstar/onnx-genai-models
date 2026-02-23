@@ -19,6 +19,7 @@ Example::
 from __future__ import annotations
 
 __all__ = [
+    "AdapterTask",
     "AudioFeatureExtractionTask",
     "CausalLMTask",
     "ControlNetTask",
@@ -36,6 +37,7 @@ __all__ = [
     "get_task",
 ]
 
+from onnx_genai_models.tasks._adapter import AdapterTask
 from onnx_genai_models.tasks._audio_feature_extraction import AudioFeatureExtractionTask
 from onnx_genai_models.tasks._base import ModelTask
 from onnx_genai_models.tasks._causal_lm import CausalLMTask
@@ -57,6 +59,7 @@ from onnx_genai_models.tasks._vision_language import (
 # ---------------------------------------------------------------------------
 
 TASK_REGISTRY: dict[str, type[ModelTask]] = {
+    "adapter": AdapterTask,
     "audio-feature-extraction": AudioFeatureExtractionTask,
     "controlnet": ControlNetTask,
     "denoising": DenoisingTask,
