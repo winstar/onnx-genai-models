@@ -45,6 +45,7 @@ SUPPORTED_ARCHITECTURES = {
     "olmo2",
     "olmo3",
     "olmoe",
+    "opt",
     "phi",
     "phi3",
     "phi3small",

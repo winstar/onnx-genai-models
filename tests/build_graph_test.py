@@ -92,6 +92,7 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
     ("youtu", {"tie_word_embeddings": True}),
     # === Absolute positional embeddings (non-RoPE) ===
     ("gpt2", {"hidden_act": "gelu_new", "tie_word_embeddings": True}),
+    ("opt", {"hidden_act": "relu", "tie_word_embeddings": True}),
     # === Text Generation (architecture-specific) ===
     ("gemma", {"attn_qkv_bias": True, "attn_o_bias": True}),
     ("gemma2", {"attn_qkv_bias": True, "attn_o_bias": True}),
