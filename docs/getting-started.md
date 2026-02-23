@@ -105,6 +105,43 @@ registry.register("my_arch", MyCustomModel)
 TASK_REGISTRY["my-task"] = MyCustomTask
 ```
 
+### Load config from a local directory
+
+```python
+from onnx_genai_models import ArchitectureConfig
+
+config = ArchitectureConfig.from_file("/path/to/model/")
+config.validate()  # Check field consistency
+```
+
+### Apply graph optimizations
+
+```python
+from onnxscript.rewriter import rewrite
+from onnx_genai_models import build
+from onnx_genai_models.rewrite_rules import group_query_attention_rules, skip_norm_rules
+
+model = build("Qwen/Qwen2.5-0.5B")
+rewrite(model, pattern_rewrite_rules=group_query_attention_rules())
+rewrite(model, pattern_rewrite_rules=skip_norm_rules())
+```
+
+Or via CLI:
+
+```bash
+onnx-genai-models build --model Qwen/Qwen2.5-0.5B output/ --optimize
+```
+
+### Discover supported models
+
+```bash
+# List all supported architectures
+onnx-genai-models list models
+
+# Inspect a specific model
+onnx-genai-models info meta-llama/Llama-3.2-1B
+```
+
 ## Development
 
 ### Running tests
