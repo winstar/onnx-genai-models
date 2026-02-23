@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 import numpy as np
-import torch
 import onnx_ir as ir
+import torch
 from onnxscript import nn
 from onnxscript._internal import builder
 
