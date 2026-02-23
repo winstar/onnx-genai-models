@@ -152,6 +152,11 @@ Common variations to look for:
 | LayerNorm epsilon | Whisper (`1e-5`) | Pass eps from config to `LayerNorm(hidden_size, eps=...)` — default `1e-6` is wrong for many models |
 | Q pre-scaling | Whisper | Multiply Q by `head_dim**-0.5` before Attention op, set `scale=1.0` in op |
 | Causal self-attention (decoder) | Whisper | Set `is_causal=1` attribute on Attention op instead of explicit mask |
+| Weight-free LayerNorm | OLMo-1B | Use `_WeightFreeLayerNorm` (constant scale=1, bias=0) — OLMo uses `F.layer_norm` with `weight=None, bias=None, eps=1e-5` |
+| Custom attention scale | Granite | Pass `scale=config.attention_multiplier` to `Attention(config, scale=...)` instead of default `1/sqrt(head_dim)` |
+| Embedding multiplier | Granite (`* 12.0`) | Multiply embeddings by `config.embedding_multiplier` in `TextModel.forward` after embed lookup |
+| Logits scaling | Granite (`/ 8.0`) | Divide logits by `config.logits_scaling` in `CausalLMModel.forward` |
+| Residual scaling | Granite (`* 0.22`) | Apply `residual + output * residual_multiplier` — **NOT** `residual * multiplier + output` |
 | MoE layers | PhiMoE, GPTOSS | See the MoE skill |
 | Vision encoder | Gemma3 | See the multimodal skill |
 
@@ -290,3 +295,197 @@ appropriate base class and task:
 
 Many new models can be registered as aliases of existing classes (e.g.
 `reg.register("my_bert_variant", BertModel)`) if the architecture matches.
+
+## Troubleshooting: common pitfalls
+
+This section documents real bugs found during model integration and how to
+diagnose them.
+
+### 1. ORT rejects graph with `tensor(double)` / wrong dtype
+
+**Symptom:** `onnxruntime.capi.onnxruntime_pybind11_state.InvalidGraph` error
+mentioning `Type 'tensor(double)'` for an input to a custom op like
+`RotaryEmbedding`.
+
+**Root cause:** NumPy creates float64 arrays by default when given Python
+floats/lists.  If any intermediate computation uses float64, the result
+propagates through the graph.
+
+**Common culprit:** `LongRope` in `_rotary_embedding.py`:
+```python
+# BAD — creates float64 array, poisons cos/sin caches
+long_factor = np.array(config.rope_scaling["long_factor"])
+
+# GOOD — explicit float32
+long_factor = np.array(config.rope_scaling["long_factor"], dtype=np.float32)
+```
+
+**Fix:** Always pass `dtype=np.float32` when creating numpy arrays from config
+values.  Search for `np.array(` without an explicit dtype to find other
+instances.
+
+### 2. Normalization type mismatch (RMSNorm vs LayerNorm)
+
+**Symptom:** Logits have large max abs diff (> 0.5) from HuggingFace, but
+weight loading succeeds and the greedy token may still match.
+
+**Diagnosis:** Check what norm class the HuggingFace model actually uses.
+Many models have custom norm classes that differ from the standard:
+
+```python
+import inspect
+from transformers.models.olmo.modeling_olmo import OlmoLayerNorm
+print(inspect.getsource(OlmoLayerNorm))
+```
+
+**Known cases:**
+- **OLMo-1B**: Uses `OlmoLayerNorm` which is `F.layer_norm(x, ..., weight=None, bias=None, eps=1e-5)` — a weight-free **LayerNorm**, NOT RMSNorm.  Solution: use `_WeightFreeLayerNorm` (constant scale=1, bias=0) from `models/olmo.py`.
+- **Whisper**: Uses `LayerNorm` with `eps=1e-5`, not the default `1e-6`.
+- **Gemma**: Uses `RMSNorm` but adds 1 to the weight before applying.
+
+**Key difference between LayerNorm and RMSNorm:**
+- **LayerNorm** subtracts the mean, then divides by std: `(x - mean) / sqrt(var + eps) * gamma + beta`
+- **RMSNorm** does NOT subtract the mean: `x / sqrt(mean(x²) + eps) * gamma`
+
+Using the wrong type causes systematic error that grows through layers.
+
+### 3. Missing scaling multipliers
+
+**Symptom:** Token generation diverges after a few tokens, but the first few
+tokens may match.
+
+**Diagnosis:** Check the HuggingFace model for multiplier/scaling attributes
+that aren't in the standard Llama config:
+
+```python
+config = AutoConfig.from_pretrained("model-id")
+for k, v in config.to_dict().items():
+    if "multiplier" in k or "scaling" in k:
+        print(f"{k}: {v}")
+```
+
+**Known cases:**
+- **Granite**: Has four multipliers — `embedding_multiplier`, `attention_multiplier`, `logits_scaling`, `residual_multiplier`.  All must be implemented for correct results.
+
+**Critical: residual scaling direction matters.**  Granite uses:
+```python
+# CORRECT: multiplier on the output, not the residual
+hidden_states = residual + attn_output * residual_multiplier
+
+# WRONG: multiplier on the residual
+hidden_states = residual * residual_multiplier + attn_output
+```
+
+Always verify the direction by reading the HuggingFace source:
+```python
+from transformers.models.granite.modeling_granite import GraniteDecoderLayer
+import inspect
+print(inspect.getsource(GraniteDecoderLayer.forward))
+```
+
+### 4. Config fields not extracted
+
+**Symptom:** Model builds without error but multipliers/special features are
+not applied (they default to 1.0/None/False).
+
+**Fix:** Add extraction to `ArchitectureConfig.from_transformers()` in
+`_configs.py`:
+
+```python
+# In _configs.py ArchitectureConfig dataclass:
+embedding_multiplier: float = 1.0
+attention_multiplier: float | None = None
+
+# In from_transformers() options dict:
+embedding_multiplier=getattr(config, "embedding_multiplier", 1.0),
+attention_multiplier=getattr(config, "attention_multiplier", None),
+```
+
+**Tip:** Use safe defaults (1.0 for multipliers, None for optional features)
+so existing models are unaffected.
+
+### 5. Attention scale override
+
+**Symptom:** Attention scores are wrong, causing gradual drift in generation.
+
+**Diagnosis:** Some models override the default `1/sqrt(head_dim)` scale:
+
+```python
+# Check HuggingFace attention class
+from transformers.models.granite.modeling_granite import GraniteAttention
+print(GraniteAttention.__init__)  # Look for self.scaling = ...
+```
+
+**Fix:** Use the `scale` parameter on the `Attention` component:
+
+```python
+# In your custom DecoderLayer:
+self.self_attn = Attention(config, scale=config.attention_multiplier)
+```
+
+The `Attention.__init__` accepts an optional `scale: float | None` parameter.
+When `None`, it defaults to `head_dim**-0.5`.
+
+### 6. Weight-free norms (no learnable parameters)
+
+**Symptom:** Weight keys like `model.norm.weight` appear in the model but not
+in the HuggingFace state dict, and `preprocess_weights` fills them with ones.
+The norm still uses the wrong algorithm (e.g. RMSNorm instead of LayerNorm).
+
+**Fix:** Use `_WeightFreeLayerNorm` from `models/olmo.py` which creates
+`nn.Parameter` with constant data (ones for scale, zeros for bias) that
+the ONNX `LayerNormalization` op requires, but the HuggingFace model has no
+corresponding weights for:
+
+```python
+class _WeightFreeLayerNorm(nn.Module):
+    def __init__(self, hidden_size: int, eps: float = 1e-5):
+        super().__init__()
+        self.scale = nn.Parameter(
+            [hidden_size], data=ir.tensor(np.ones(hidden_size, dtype=np.float32))
+        )
+        self.bias = nn.Parameter(
+            [hidden_size], data=ir.tensor(np.zeros(hidden_size, dtype=np.float32))
+        )
+        self.eps = eps
+
+    def forward(self, op, hidden_states):
+        return op.LayerNormalization(
+            hidden_states, self.scale, self.bias, epsilon=self.eps, axis=-1
+        )
+```
+
+### 7. Debugging workflow for logit mismatches
+
+When ONNX logits don't match HuggingFace, follow this sequence:
+
+1. **Check max abs diff on prefill** — tells you if the issue is in the
+   model computation (not just autoregressive error accumulation):
+   ```python
+   diff = np.abs(onnx_logits[0, -1] - hf_logits)
+   print(f"Max abs diff: {diff.max()}")  # > 0.01 is suspicious, > 0.5 is a bug
+   ```
+
+2. **Check the HuggingFace norm class** — most mismatches come from using the
+   wrong normalization type or epsilon.
+
+3. **Check for model-specific config fields** — inspect the HuggingFace config
+   dict for any field with "multiplier", "scaling", "factor", "epsilon", or
+   "bias" that isn't being extracted.
+
+4. **Check weight dtype** — ensure numpy arrays in rope/embeddings use float32.
+
+5. **Compare layer by layer** — if the diff is moderate (0.01-1.0), the issue
+   is likely an architectural difference in the norm or residual pattern.  If
+   the diff is huge (>10), check if weights are loaded to the wrong parameters.
+
+## Reference implementations
+
+| Model | File | Key differences from base |
+|-------|------|--------------------------|
+| Granite | `models/granite.py` | 4 scaling multipliers, custom attention scale |
+| OLMo-1B | `models/olmo.py` | Weight-free LayerNorm (not RMSNorm), eps=1e-5 |
+| OLMo-2 | `models/olmo.py` | Post-norm decoder layers, QK full norm |
+| Gemma | `models/gemma.py` | RMSNorm weight+1, embedding scaling |
+| Whisper | `components/_whisper.py` | Q pre-scaling, LayerNorm eps=1e-5, is_causal attr |
+| Phi3.5 | `components/_rotary_embedding.py` | LongRope with float32 factors |

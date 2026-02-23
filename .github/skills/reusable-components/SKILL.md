@@ -142,12 +142,17 @@ class TestMyComponent:
 
 ```python
 Attention(config)
+Attention(config, scale=0.015625)  # Override default 1/sqrt(head_dim) scale
 # Inputs:  hidden_states, attention_bias, position_embeddings, past_key_value
 # Outputs: attn_output, (key_cache, value_cache)
 ```
 
 Handles MHA, GQA, and MQA via `num_key_value_heads`.  Supports optional QK
 norm (`attn_qk_norm=True`) and bias on Q/K/V/O projections.
+
+The optional `scale` parameter overrides the default `head_dim**-0.5` attention
+scale.  Use this when a model specifies a custom attention multiplier (e.g.
+Granite's `attention_multiplier`).  When `None` (default), uses `1/sqrt(head_dim)`.
 
 The ONNX `Attention` op (opset 23) has an `is_causal` attribute.  For
 decoder self-attention in encoder-decoder models (e.g., Whisper), set
@@ -228,6 +233,35 @@ Uses the ONNX `LayerNormalization` op.  **Always check the model's HF
 config for the correct epsilon** — the default `1e-6` does not match all
 models.  For example, Whisper uses `1e-5`.  A wrong epsilon causes large
 numerical drift that amplifies through the network.
+
+#### Weight-free LayerNorm
+
+Some models (OLMo-1B) use LayerNorm **without learnable parameters** — the
+HuggingFace norm class has no `weight` or `bias` attributes.  The ONNX
+`LayerNormalization` op still requires a `Scale` input, so use constant
+ones/zeros via `nn.Parameter` with precomputed data:
+
+```python
+class _WeightFreeLayerNorm(nn.Module):
+    def __init__(self, hidden_size: int, eps: float = 1e-5):
+        super().__init__()
+        self.scale = nn.Parameter(
+            [hidden_size], data=ir.tensor(np.ones(hidden_size, dtype=np.float32))
+        )
+        self.bias = nn.Parameter(
+            [hidden_size], data=ir.tensor(np.zeros(hidden_size, dtype=np.float32))
+        )
+        self.eps = eps
+
+    def forward(self, op, hidden_states):
+        return op.LayerNormalization(
+            hidden_states, self.scale, self.bias, epsilon=self.eps, axis=-1
+        )
+```
+
+**Key:** RMSNorm vs LayerNorm is NOT interchangeable.  LayerNorm subtracts
+the mean; RMSNorm does not.  Using the wrong type causes max abs diff > 1.0
+that grows through layers.
 
 ### Linear
 
