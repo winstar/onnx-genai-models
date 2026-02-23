@@ -60,8 +60,16 @@ from onnx_genai_models.tasks import ModelTask, get_task
 logger = logging.getLogger(__name__)
 
 
-def _config_from_hf(hf_config, parent_config=None) -> BaseModelConfig:
-    """Select the right config class for a HuggingFace config object."""
+def _config_from_hf(hf_config, parent_config=None, module_class=None) -> BaseModelConfig:
+    """Select the right config class for a HuggingFace config object.
+
+    If *module_class* has a ``config_class`` attribute, that class is used.
+    Otherwise falls back to ``WhisperConfig`` for whisper models and
+    ``ArchitectureConfig`` for everything else.
+    """
+    config_cls = getattr(module_class, "config_class", None) if module_class else None
+    if config_cls is not None and config_cls is not ArchitectureConfig:
+        return config_cls.from_transformers(hf_config)
     if getattr(hf_config, "model_type", None) == "whisper":
         return WhisperConfig.from_transformers(hf_config)
     return ArchitectureConfig.from_transformers(hf_config, parent_config=parent_config)
@@ -75,7 +83,7 @@ def _default_task_for_model(model_type: str) -> str:
     """
     try:
         cls = registry.get(model_type)
-    except ValueError:
+    except KeyError:
         return "text-generation"
     return getattr(cls, "default_task", "text-generation")
 
@@ -834,7 +842,11 @@ def build(
     parent_config = hf_config
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
-    config = _config_from_hf(hf_config, parent_config=parent_config)
+
+    if module_class is None:
+        module_class = registry.get(model_type)
+
+    config = _config_from_hf(hf_config, parent_config=parent_config, module_class=module_class)
 
     if dtype is not None:
         dtype = resolve_dtype(dtype)
@@ -842,9 +854,6 @@ def build(
 
     if task is None:
         task = _default_task_for_model(model_type)
-
-    if module_class is None:
-        module_class = registry.get(model_type)
 
     model_module = module_class(config)
     onnx_model = build_from_module(model_module, config, task, opset_version=opset_version)
@@ -954,7 +963,11 @@ def build_package(
     parent_config = hf_config
     if hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
-    config = _config_from_hf(hf_config, parent_config=parent_config)
+
+    if module_class is None:
+        module_class = registry.get(model_type)
+
+    config = _config_from_hf(hf_config, parent_config=parent_config, module_class=module_class)
 
     if dtype is not None:
         dtype = resolve_dtype(dtype)
@@ -962,9 +975,6 @@ def build_package(
 
     if task is None:
         task = _default_task_for_model(model_type)
-
-    if module_class is None:
-        module_class = registry.get(model_type)
 
     model_module = module_class(config)
     pkg = build_package_from_module(model_module, config, task, opset_version=opset_version)

@@ -78,6 +78,7 @@ class CausalLMModel(nn.Module):
 
     default_task: str = "text-generation"
     category: str = "Text Generation"
+    config_class: type = ArchitectureConfig
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()

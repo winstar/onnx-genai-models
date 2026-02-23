@@ -100,6 +100,41 @@ def _save_model(
             ir.save(model, model_path, external_data=data_name, callback=callback)
 
 
+def _apply_optimize(model: ir.Model, optimize: str | None) -> None:
+    """Apply rewrite rules if --optimize is specified."""
+    if not optimize:
+        return
+
+    from onnxscript.rewriter import rewrite
+
+    from onnx_genai_models.rewrite_rules import (
+        group_query_attention_rules,
+        packed_attention_rules,
+        skip_norm_rules,
+    )
+
+    rule_map = {
+        "group_query_attention": group_query_attention_rules,
+        "packed_attention": packed_attention_rules,
+        "skip_norm": skip_norm_rules,
+    }
+
+    if optimize == "all":
+        rule_names = list(rule_map)
+    else:
+        rule_names = [r.strip() for r in optimize.split(",")]
+        for name in rule_names:
+            if name not in rule_map:
+                raise ValueError(
+                    f"Unknown rewrite rule '{name}'. Available: {sorted(rule_map)}"
+                )
+
+    for name in rule_names:
+        rules = rule_map[name]()
+        rewrite(model, pattern_rewrite_rules=rules)
+        print(f"Applied rewrite rule: {name}")
+
+
 def _cmd_build(args: argparse.Namespace) -> None:
     """Execute the 'build' subcommand."""
     import dataclasses
@@ -115,6 +150,8 @@ def _cmd_build(args: argparse.Namespace) -> None:
     output_dir = args.output_dir
     os.makedirs(output_dir, exist_ok=True)
     dtype_override = resolve_dtype(args.dtype)
+    optimize = args.optimize
+    component_filter = args.component
 
     # Auto-detect diffusers pipelines (always build as split components)
     if args.model and not args.config:
@@ -129,6 +166,9 @@ def _cmd_build(args: argparse.Namespace) -> None:
                 load_weights=load_weights,
             )
             for name, model in pkg.items():
+                if component_filter and name != component_filter:
+                    continue
+                _apply_optimize(model, optimize)
                 model_path = os.path.join(output_dir, f"{name}.onnx")
                 _save_model(model, model_path, args.external_data, args.max_shard_size)
                 print(f"Saved {name} to {model_path}")
@@ -168,6 +208,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
             )
 
         for name, model in pkg.items():
+            _apply_optimize(model, optimize)
             model_path = os.path.join(output_dir, f"{name}.onnx")
             _save_model(model, model_path, args.external_data, args.max_shard_size)
             print(f"Saved {name} to {model_path}")
@@ -206,6 +247,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
                 trust_remote_code=trust_remote_code,
             )
 
+        _apply_optimize(onnx_model, optimize)
         model_path = os.path.join(output_dir, "model.onnx")
         _save_model(onnx_model, model_path, args.external_data, args.max_shard_size)
         print(f"Model saved to {model_path}")
@@ -368,6 +410,25 @@ def main(argv: list[str] | None = None) -> None:
         choices=sorted(DTYPE_MAP),
         default=None,
         help="Target dtype for model weights (default: f32). Weights are cast at save time.",
+    )
+    build_parser.add_argument(
+        "--optimize",
+        nargs="?",
+        const="all",
+        default=None,
+        metavar="RULES",
+        help=(
+            "Apply rewrite rules after building. "
+            "Use without value for all rules, or specify comma-separated rule names "
+            "(e.g. --optimize=group_query_attention,skip_norm). "
+            "Available: group_query_attention, packed_attention, skip_norm."
+        ),
+    )
+    build_parser.add_argument(
+        "--component",
+        default=None,
+        metavar="NAME",
+        help="Build only this component from a diffusers pipeline (e.g. --component vae_decoder).",
     )
     build_parser.set_defaults(func=_cmd_build)
 

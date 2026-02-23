@@ -183,6 +183,7 @@ class WhisperForConditionalGeneration(nn.Module):
 
     default_task: str = "speech-to-text"
     category: str = "Speech-to-Text"
+    config_class: type = WhisperConfig
 
     def __init__(self, config: WhisperConfig):
         super().__init__()
