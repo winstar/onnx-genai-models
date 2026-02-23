@@ -693,3 +693,79 @@ class TestBuildGraphWhisper:
         assert any("self_attn" in n for n in init_names), "Should have self-attention"
         assert any("encoder_attn" in n for n in init_names), "Should have cross-attention"
         assert any("proj_out" in n for n in init_names), "Should have proj_out"
+
+
+class TestBuildVAEGraph:
+    """Verify VAE (AutoencoderKL) graph construction."""
+
+    def _vae_config(self):
+        from onnx_genai_models._diffusers_configs import VAEConfig
+        return VAEConfig(
+            in_channels=3,
+            out_channels=3,
+            latent_channels=4,
+            block_out_channels=(32, 64),
+            layers_per_block=1,
+            norm_num_groups=32,
+            act_fn="silu",
+            mid_block_add_attention=True,
+            use_quant_conv=True,
+            use_post_quant_conv=True,
+        )
+
+    def test_decoder_graph_builds(self):
+        from onnx_genai_models.models.vae import AutoencoderKLModel
+        from onnx_genai_models.tasks import VAETask
+
+        config = self._vae_config()
+        module = AutoencoderKLModel(config)
+        task = VAETask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "latent_sample" in input_names
+
+        output_names = {out.name for out in model.graph.outputs}
+        assert "sample" in output_names
+
+    def test_package_has_encoder_and_decoder(self):
+        from onnx_genai_models._exporter import build_package_from_module
+        from onnx_genai_models.models.vae import AutoencoderKLModel
+        from onnx_genai_models.tasks import VAETask
+
+        config = self._vae_config()
+        module = AutoencoderKLModel(config)
+        task = VAETask()
+        pkg = task.build_package(module, config, opset_version=23)
+
+        assert "encoder" in pkg
+        assert "decoder" in pkg
+
+        # Encoder: sample → latent_dist
+        enc_inputs = {inp.name for inp in pkg["encoder"].graph.inputs}
+        enc_outputs = {out.name for out in pkg["encoder"].graph.outputs}
+        assert "sample" in enc_inputs
+        assert "latent_dist" in enc_outputs
+
+        # Decoder: latent_sample → sample
+        dec_inputs = {inp.name for inp in pkg["decoder"].graph.inputs}
+        dec_outputs = {out.name for out in pkg["decoder"].graph.outputs}
+        assert "latent_sample" in dec_inputs
+        assert "sample" in dec_outputs
+
+    def test_decoder_has_initializers(self):
+        from onnx_genai_models.models.vae import AutoencoderKLModel
+        from onnx_genai_models.tasks import VAETask
+
+        config = self._vae_config()
+        module = AutoencoderKLModel(config)
+        task = VAETask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        init_names = list(model.graph.initializers)
+        assert len(init_names) > 0
+        has_conv = any("conv" in n for n in init_names)
+        has_norm = any("norm" in n for n in init_names)
+        assert has_conv, "Should have conv initializers"
+        assert has_norm, "Should have norm initializers"
