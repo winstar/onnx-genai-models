@@ -361,6 +361,7 @@ class TestBuildSeq2SeqGraph:
 
 # === Vision model configs ===
 _VISION_MODEL_CONFIGS: list[tuple[str, dict]] = [
+    ("clip_vision_model", {"hidden_act": "quick_gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
     ("vit", {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
 ]
 

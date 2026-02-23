@@ -16,6 +16,7 @@ SUPPORTED_ARCHITECTURES = {
     "chatglm",
     "cohere",
     "cohere2",
+    "clip_vision_model",
     "diffllama",
     "distilbert",
     "doge",

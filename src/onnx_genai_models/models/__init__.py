@@ -7,6 +7,7 @@ __all__ = [
     "BartForConditionalGeneration",
     "BertModel",
     "CausalLMModel",
+    "CLIPVisionModel",
     "DistilBertModel",
     "ChatGLMCausalLMModel",
     "ErnieCausalLMModel",
@@ -46,6 +47,7 @@ from onnx_genai_models.models.bart import BartForConditionalGeneration
 from onnx_genai_models.models.base import CausalLMModel
 from onnx_genai_models.models.bert import BertModel
 from onnx_genai_models.models.chatglm import ChatGLMCausalLMModel
+from onnx_genai_models.models.clip import CLIPVisionModel
 from onnx_genai_models.models.distilbert import DistilBertModel
 from onnx_genai_models.models.ernie import ErnieCausalLMModel
 from onnx_genai_models.models.gemma import Gemma2CausalLMModel, GemmaCausalLMModel
