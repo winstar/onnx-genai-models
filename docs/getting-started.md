@@ -1,7 +1,8 @@
 # Getting Started
 
 **onnx-genai-models** generates ONNX models for common GenAI architectures
-(LLMs, MoE, multimodal, speech-to-text) built directly as ONNX graphs using
+(LLMs, MoE, multimodal, speech-to-text, encoder-only, encoder-decoder, vision,
+audio, and diffusion) built directly as ONNX graphs using
 `onnxscript.nn.Module`. It supports building from HuggingFace model IDs with
 automatic weight downloading and conversion, including bfloat16 models via
 `ir.LazyTensor`-based dtype casting.
@@ -72,6 +73,24 @@ from onnx_genai_models import build_package
 pkg = build_package("openai/whisper-tiny")
 pkg.save("/output/whisper/")
 # Produces encoder.onnx and decoder.onnx
+```
+
+### Build different model types
+
+```python
+from onnx_genai_models import build
+
+# Encoder-only (BERT)
+model = build("bert-base-uncased")
+
+# Encoder-decoder (T5)
+model = build("google-t5/t5-small")
+
+# Multimodal (LLaVA)
+model = build("llava-hf/llava-1.5-7b-hf")
+
+# Audio encoder (Wav2Vec2)
+model = build("facebook/wav2vec2-base")
 ```
 
 ### Extensibility

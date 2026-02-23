@@ -21,7 +21,7 @@ automatically use `speech-to-text`, and standard LLMs use `text-generation`.
 |--------|-------------|
 | `--model MODEL_ID` | HuggingFace model identifier. |
 | `--config PATH` | Local config directory (alternative to `--model`). |
-| `--task TASK` | Model task (auto-detected if not specified). Available: `text-generation`, `vision-language`, `multimodal`, `speech-to-text`. |
+| `--task TASK` | Model task (auto-detected if not specified). Available: `text-generation`, `vision-language`, `multimodal`, `speech-to-text`, `feature-extraction`, `encoder-decoder`, `audio-feature-extraction`, `vae`, `denoising`, `controlnet`, `adapter`, `image-classification`. |
 | `--external-data FORMAT` | External data format: `onnx` (default), `safetensors`. |
 | `--max-shard-size SIZE` | Maximum shard size for safetensors (e.g. `5GB`). |
 | `--no-weights` | Export graph structure only, without weight data. |
@@ -52,4 +52,13 @@ onnx-genai-models build --model google/gemma-3-4b-pt output_dir/ --split-compone
 
 # Override task explicitly
 onnx-genai-models build --model google/gemma-3-4b-pt output_dir/ --task vision-language
+
+# Build an encoder-only model (BERT)
+onnx-genai-models build --model bert-base-uncased output_dir/
+
+# Build an encoder-decoder model (T5)
+onnx-genai-models build --model google-t5/t5-small output_dir/ --split-components
+
+# Build an audio encoder model
+onnx-genai-models build --model facebook/wav2vec2-base output_dir/
 ```

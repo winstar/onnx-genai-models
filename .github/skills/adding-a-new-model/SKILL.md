@@ -4,7 +4,8 @@ description: >
   Step-by-step guide for adding a new HuggingFace model architecture to the
   onnx-genai-models package. Covers config extraction, model class creation,
   registry registration, weight preprocessing, and testing. Use this skill
-  when the user wants to add support for a new LLM architecture.
+  when the user wants to add support for a new model architecture (LLM,
+  encoder-only, encoder-decoder, vision, audio, diffusion, or multimodal).
 ---
 
 # Skill: Adding a New Model
@@ -12,7 +13,8 @@ description: >
 ## When to use
 
 Use this skill when adding support for a new HuggingFace model architecture
-(e.g. a new LLM family) to the `onnx-genai-models` package.
+(e.g. a new LLM family, vision model, encoder-decoder, audio model, or
+diffusion component) to the `onnx-genai-models` package.
 
 ## Prerequisites
 
@@ -128,7 +130,9 @@ class MyMultiModalModel(nn.Module):
 ```
 
 Standard categories: `"Text Generation"`, `"Mixture of Experts"`,
-`"Multimodal"`, `"Speech-to-Text"`.  New categories are picked up
+`"Multimodal"`, `"Speech-to-Text"`, `"Audio"`, `"Diffusion"`,
+`"autoencoder"`, `"encoder-only"`, `"encoder"`, `"encoder-decoder"`,
+`"vision"`, `"causal-lm"`.  New categories are picked up
 automatically by the doc generator.
 
 ### 3. Identify what's different
@@ -267,3 +271,22 @@ reg.register("my_llama_variant", CausalLMModel)
 ```
 
 No new model file needed.
+
+## Example: adding a non-LLM model
+
+For models that aren't causal LMs, follow the same steps but use the
+appropriate base class and task:
+
+| Model type | Base class / pattern | Task | Config |
+|------------|---------------------|------|--------|
+| Encoder-only (BERT-like) | `BertModel` | `feature-extraction` | `ArchitectureConfig` |
+| Encoder-decoder (BART/T5-like) | `BartForConditionalGeneration` or `T5ForConditionalGeneration` | `encoder-decoder` | `ArchitectureConfig` |
+| Vision (ViT-like) | `ViTModel` or `CLIPVisionModel` | `image-classification` | `ArchitectureConfig` |
+| Audio encoder (Wav2Vec2-like) | `Wav2Vec2Model` | `audio-feature-extraction` | `ArchitectureConfig` |
+| Multimodal (LLaVA-like) | `LLaVAModel` | `vision-language` | `ArchitectureConfig` |
+| Diffusion denoiser | Custom (`UNet2DConditionModel`, etc.) | `denoising` | Custom config (e.g. `UNet2DConfig`) |
+| VAE | `AutoencoderKLModel` | `vae` | `VAEConfig` |
+| Adapter | `T2IAdapterModel` / `IPAdapterModel` | `adapter` | Custom config |
+
+Many new models can be registered as aliases of existing classes (e.g.
+`reg.register("my_bert_variant", BertModel)`) if the architecture matches.

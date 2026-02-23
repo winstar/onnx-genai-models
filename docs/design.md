@@ -30,19 +30,22 @@ applies pretrained HuggingFace weights.
      ┌───────▼────────┐            ┌─────────▼────────┐
      │ ArchitectureConfig │        │    ModelTask      │
      │ (from_transformers) │       │ CausalLMTask      │
-     │                    │        │ VisionLanguageTask│
+     │ DiffusersConfigs    │       │ VisionLanguageTask│
+     │                    │        │ VAETask, etc.     │
      └───────┬────────────┘        └─────────┬────────┘
              │                               │
      ┌───────▼───────────────────────────────▼──────┐
      │               Model Modules                   │
-     │  CausalLMModel · Gemma3MultiModalModel · …    │
-     │  (compose components into full architectures)  │
+     │  CausalLMModel · LLaVAModel · WhisperModel    │
+     │  UNet2DModel · DiTModel · AutoencoderKLModel  │
+     │  BertModel · T5Model · Wav2Vec2Model · …      │
      └───────┬──────────────────────────────────────┘
              │
      ┌───────▼───────────────────────────────────────┐
      │             Component Library                   │
      │  Attention · MLP · DecoderLayer · RMSNorm · …  │
      │  MoELayer · VisionModel · MultiModalProjectors │
+     │  ConvBlock · TimeEmbedding · ALiBiAttention     │
      └─────────────────────────────────────────────────┘
 ```
 
@@ -80,7 +83,10 @@ Key components:
 | `VisionModel` | SigLIP-style patch embedding + transformer encoder |
 | Projectors | `Gemma3MultiModalProjector`, `MLPMultiModalProjector`, `LinearMultiModalProjector` |
 | `InputMixer` | Scatter vision embeddings into text positions |
-| RoPE variants | `DefaultRope`, `LinearRope`, `DynamicNTKRope`, `Llama3Rope` |
+| RoPE variants | `DefaultRope`, `LinearRope`, `DynamicNTKRope`, `Llama3Rope`, `InterleavedMRope` |
+| `ALiBiAttention` | Attention with linear biases (Falcon, Bloom) |
+| `ConformerEncoder` | Conformer-based audio encoder (NeMo) |
+| Diffusion blocks | `TimeEmbedding`, `CrossAttnDownBlock2D`, `UNetMidBlock2D`, `UpBlock2D` |
 
 **Design principle:** Components are reusable across model families.  When a
 model family has a unique variant (e.g. Gemma's `weight + 1` norm), create a
@@ -145,6 +151,15 @@ A `ModelTask` defines the ONNX graph's input/output contract:
 |------|--------|---------|
 | `CausalLMTask` | input_ids, attention_mask, position_ids, past_key_values.*.{key,value} | logits, present.*.{key,value} |
 | `VisionLanguageTask` | (same as above) + pixel_values | (same as above) |
+| `FeatureExtractionTask` | input_ids, attention_mask | hidden_states |
+| `EncoderDecoderTask` | Encoder + decoder graphs (split components) | encoder: hidden_states; decoder: logits, present.*.{key,value} |
+| `SpeechToTextTask` | (encoder-decoder) audio_features → text tokens | logits |
+| `AudioFeatureExtractionTask` | audio_input | hidden_states |
+| `VAETask` | latent (decoder), pixel_values (encoder) | decoded image / latent |
+| `DenoisingTask` | sample, timestep, encoder_hidden_states | denoised output |
+| `ControlNetTask` | sample, timestep, encoder_hidden_states, controlnet_cond | multi-scale features |
+| `AdapterTask` | condition (T2I) or image_embeds (IP) | adapter features |
+| `ImageClassificationTask` | pixel_values | class logits |
 
 Tasks call the module's `forward()` method and wrap the result in a valid
 ONNX model with proper input/output naming and types.
@@ -188,6 +203,12 @@ Subclass `RMSNorm` to add the `weight + 1` offset.  Subclass `Embedding` to
 scale by `sqrt(hidden_size)`.  Gemma2 adds alternating sliding / full
 attention layers.  Gemma3 adds four-norm decoder layers with QK norm.
 
+### ALiBi models (Falcon, Bloom)
+
+Use `FalconCausalLMModel` with `ALiBiAttention`.  ALiBi provides positional
+information through attention biases rather than RoPE: slopes are
+geometrically spaced as `2^(-8/num_heads * (h+1))` per head.
+
 ### MoE models (PhiMoE, GPTOSS)
 
 Replace `MLP` with `MoELayer` in a custom `MoEDecoderLayer`.  The
@@ -199,7 +220,7 @@ Replace `MLP` with `MoELayer` in a custom `MoEDecoderLayer`.  The
 The `MoETextModel` accepts an optional `gate_factory` callable to inject
 the correct gate variant per layer.
 
-### Multimodal models (Gemma3)
+### Multimodal models (Gemma3, LLaVA, Phi3V)
 
 `Gemma3MultiModalModel` composes:
 
@@ -207,6 +228,10 @@ the correct gate variant per layer.
 2. `Gemma3MultiModalProjector` — AvgPool2d → RMSNorm → MatMul
 3. `InputMixer` — scatter vision embeddings at image-token positions
 4. `Gemma3CausalLMModel` — standard text decoder
+
+`LLaVAModel` follows a similar pattern with MLPMultiModalProjector.
+Many VL models (InternVL2, Pixtral, Idefics, Molmo, etc.) reuse the LLaVA
+pattern with CLIP/SigLIP vision encoder + projector + LLM.
 
 Uses `VisionLanguageTask` which adds `pixel_values` to the ONNX graph inputs.
 
@@ -217,6 +242,44 @@ Three projector variants are available for different model families:
 | `Gemma3MultiModalProjector` | AvgPool2d → RMSNorm → MatMul | Gemma3 |
 | `MLPMultiModalProjector` | Linear → GELU → Linear | LLaVA, Phi4MM |
 | `LinearMultiModalProjector` | Single Linear | PaliGemma |
+
+### Encoder-only models (BERT, RoBERTa)
+
+`BertModel` and `DistilBertModel` use `FeatureExtractionTask`. BERT-family
+models use absolute positional embeddings (learned, not RoPE) with
+`BertEmbeddings` and `EncoderLayer` components.
+
+### Encoder-decoder models (BART, T5, Whisper)
+
+`BartForConditionalGeneration` and `T5ForConditionalGeneration` use
+`EncoderDecoderTask` with split encoder/decoder components. Whisper is a
+specialised encoder-decoder for speech with `SpeechToTextTask`.
+
+### Audio encoder models (Wav2Vec2, HuBERT, WavLM)
+
+`Wav2Vec2Model` uses a CNN feature extractor followed by a transformer
+encoder. Uses `AudioFeatureExtractionTask`.
+
+### Diffusion models
+
+Several model families for image/video generation:
+
+| Model | Class | Task | Description |
+|-------|-------|------|-------------|
+| VAE | `AutoencoderKLModel` | `vae` | Image encoder/decoder for latent diffusion |
+| UNet | `UNet2DConditionModel` | `denoising` | Stable Diffusion denoiser with cross-attention |
+| DiT | `DiTTransformer2DModel` | `denoising` | Diffusion Transformer with AdaLN-Zero |
+| SD3 | `SD3Transformer2DModel` | `denoising` | MMDiT joint text-image attention blocks |
+| Flux | `FluxTransformer2DModel` | `denoising` | Double-stream + single-stream transformer |
+| ControlNet | `ControlNetModel` | `controlnet` | Conditioning adapter with zero-conv outputs |
+| Video VAE | `VideoAutoencoder3DModel` | `vae` | 3D convolution autoencoder for video |
+
+### Adapter models
+
+| Model | Class | Task | Description |
+|-------|-------|------|-------------|
+| T2I-Adapter | `T2IAdapterModel` | `adapter` | Pixel unshuffle + conv blocks → multi-scale features |
+| IP-Adapter | `IPAdapterModel` | `adapter` | Image projection → cross-attention tokens |
 
 ---
 
@@ -242,6 +305,7 @@ Compare ONNX model outputs against HuggingFace PyTorch reference:
 | `generation_test.py` | Qwen2.5-0.5B | Greedy generation token match |
 | `moe_integration_test.py` | Phi-tiny-MoE-instruct | Prefill + decode + generation |
 | `multimodal_integration_test.py` | Gemma-3-4b-pt | Prefill with image + decode |
+| `build_graph_test.py` | All 128 model types | Graph construction (unit tests) |
 
 Integration tests are marked `@pytest.mark.integration` and excluded from
 the default test run.  They download real model weights and run inference.
@@ -265,29 +329,54 @@ the default test run.  They download real model weights and run inference.
 ```
 src/onnx_genai_models/
 ├── __init__.py              # Public API
-├── _configs.py              # ArchitectureConfig
+├── _configs.py              # ArchitectureConfig (128 supported architectures)
+├── _diffusers_configs.py    # VAEConfig, UNet2DConfig, DiTConfig, etc.
 ├── _exporter.py             # build(), registry, weight pipeline
 ├── components/
 │   ├── __init__.py          # Component exports
-│   ├── _activations.py      # GELU, SiLU, etc.
-│   ├── _attention.py        # Multi-head / GQA attention
-│   ├── _common.py           # Embedding, Linear, LayerNorm, attention_bias
-│   ├── _decoder.py          # DecoderLayer (pre-norm residual)
+│   ├── _activations.py      # get_activation() → SiLU, GELU, etc.
+│   ├── _attention.py        # Multi-head / GQA attention with KV cache
+│   ├── _audio.py            # ConformerEncoder (NeMo subsampling, T5 bias, Conformer layers)
+│   ├── _common.py           # Embedding, Linear, LayerNorm, create_attention_bias
+│   ├── _decoder.py          # DecoderLayer (pre-norm residual block)
+│   ├── _lora.py             # LoRALinear (base + per-adapter A/B/scale)
 │   ├── _mlp.py              # Gate-up-down MLP
 │   ├── _moe.py              # MoELayer, TopKGate, SparseMixerGate
 │   ├── _multimodal.py       # Projectors + InputMixer
-│   ├── _rms_norm.py         # RMSNorm
+│   ├── _rms_norm.py         # RMSNorm (uses ONNX RMSNormalization op)
 │   ├── _rotary_embedding.py # RoPE variants + initialize_rope()
 │   └── _vision.py           # PatchEmbedding, VisionEncoder, VisionModel
 ├── models/
-│   ├── __init__.py          # Model exports
+│   ├── __init__.py          # Model exports (35+ model classes)
 │   ├── base.py              # TextModel, CausalLMModel
-│   ├── gemma.py / gemma2.py / gemma3.py / gemma3_text.py
+│   ├── adapters.py          # T2IAdapterModel, IPAdapterModel
+│   ├── bart.py              # BartForConditionalGeneration
+│   ├── bert.py / distilbert.py  # Encoder-only models
+│   ├── controlnet.py        # ControlNetModel
+│   ├── dit.py               # DiTTransformer2DModel
+│   ├── falcon.py            # FalconCausalLMModel (ALiBi)
+│   ├── flux_sd3.py          # SD3Transformer2DModel, FluxTransformer2DModel
+│   ├── gemma.py / gemma2.py / gemma3.py
+│   ├── llava.py             # LLaVAModel (generic VL pattern)
 │   ├── moe.py               # MoE models (PhiMoE, GPTOSS)
 │   ├── phi.py / qwen.py / chatglm.py / …
-│   └── _models_test.py      # Model-level build tests
+│   ├── t5.py                # T5ForConditionalGeneration
+│   ├── unet.py              # UNet2DConditionModel
+│   ├── vae.py               # AutoencoderKLModel
+│   ├── video_vae.py         # VideoAutoencoder3DModel
+│   ├── vit.py               # ViTModel
+│   ├── wav2vec2.py          # Wav2Vec2Model
+│   └── whisper.py           # WhisperForConditionalGeneration
 ├── tasks/
-│   └── __init__.py          # CausalLMTask, VisionLanguageTask
+│   ├── __init__.py          # CausalLMTask, VisionLanguageTask, VAETask, etc.
+│   ├── _adapter.py          # AdapterTask
+│   ├── _audio_feature_extraction.py  # AudioFeatureExtractionTask
+│   ├── _controlnet.py       # ControlNetTask
+│   ├── _denoising.py        # DenoisingTask
+│   └── _vae.py              # VAETask
+├── rewrite_rules/
+│   ├── __init__.py          # Rule exports
+│   └── _packed_attention.py # PackedAttention rewrite rule
 └── _testing/
     ├── __init__.py          # Test utilities
     ├── comparison.py        # assert_logits_close, assert_generation_match

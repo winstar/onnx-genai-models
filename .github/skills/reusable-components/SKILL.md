@@ -33,10 +33,15 @@ components/
 ├── _mlp.py                # Gate-up-down MLP
 ├── _moe.py                # MoELayer, TopKGate, SparseMixerGate
 ├── _multimodal.py         # Projectors + InputMixer
+├── _qwen3_vl_vision.py    # Qwen3-VL block-diagonal vision encoder
 ├── _rms_norm.py           # RMSNorm (uses ONNX RMSNormalization op) + apply_rms_norm helper
-├── _rotary_embedding.py   # RoPE variants + initialize_rope()
+├── _rotary_embedding.py   # RoPE variants (Default, Linear, Dynamic, Llama3, InterleavedMRope)
 └── _vision.py             # PatchEmbedding, VisionEncoder, VisionModel
 ```
+
+In addition, many models contain their own components inline (e.g. diffusion
+models define time embeddings, cross-attention blocks, and up/down sampling
+blocks directly in their model files).
 
 ## How to create a new component
 

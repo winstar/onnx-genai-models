@@ -13,7 +13,8 @@ description: >
 ## When to use
 
 Use this skill when adding a model that processes both images and text — such
-as Gemma3, LLaVA, Phi-3-Vision, or PaliGemma.
+as Gemma3, LLaVA, LLaVA-NeXT, Phi-3-Vision, PaliGemma, InternVL2, Pixtral,
+Idefics2/3, Molmo, Florence2, or Video-LLaVA.
 
 ## Architecture overview
 
@@ -43,8 +44,8 @@ embedding spaces.  Choose the one that matches the HuggingFace implementation:
 | Projector | Architecture | Models |
 |-----------|-------------|--------|
 | `Gemma3MultiModalProjector` | AvgPool2d → RMSNorm → MatMul | Gemma3 |
-| `MLPMultiModalProjector` | Linear → GELU → Linear | LLaVA, LLaVA-NeXT, VipLLaVA, Phi-4-MM |
-| `LinearMultiModalProjector` | Single Linear | PaliGemma, Qwen2-Audio |
+| `MLPMultiModalProjector` | Linear → GELU → Linear | LLaVA, LLaVA-NeXT, VipLLaVA, Phi-4-MM, InternVL2, Pixtral, Molmo |
+| `LinearMultiModalProjector` | Single Linear | PaliGemma, Qwen2-Audio, Idefics2, Florence2 |
 
 ### Gemma3MultiModalProjector
 

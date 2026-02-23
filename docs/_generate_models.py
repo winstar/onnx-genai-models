@@ -21,10 +21,18 @@ from onnx_genai_models._exporter import registry
 MODELS_DIR = os.path.join(os.path.dirname(__file__), "models")
 
 _CATEGORY_DESCRIPTIONS: dict[str, str] = {
-    "Text Generation": "Standard autoregressive language models.",
+    "Text Generation": "Standard autoregressive language models (CausalLM).",
     "Mixture of Experts": "Models that route tokens to a subset of expert MLPs.",
     "Multimodal": "Models that process images, audio, or other modalities alongside text.",
     "Speech-to-Text": "Encoder-decoder models for speech recognition.",
+    "Audio": "Audio encoder models for feature extraction (Wav2Vec2, HuBERT, WavLM).",
+    "encoder-only": "Encoder-only models for embeddings and classification (BERT, RoBERTa).",
+    "encoder-decoder": "Encoder-decoder sequence-to-sequence models (BART, T5, mBART).",
+    "vision": "Vision-only models for image classification and feature extraction.",
+    "Diffusion": "Diffusion model components: VAE, UNet, DiT, ControlNet, SD3, Flux denoisers.",
+    "autoencoder": "Variational autoencoders for image encoding/decoding.",
+    "causal-lm": "Absolute positional embedding language models (GPT-2 style).",
+    "encoder": "Encoder-only transformer models (BERT family).",
 }
 
 # Display order for categories
@@ -33,6 +41,14 @@ _CATEGORY_ORDER = [
     "Mixture of Experts",
     "Multimodal",
     "Speech-to-Text",
+    "Audio",
+    "encoder-only",
+    "encoder",
+    "encoder-decoder",
+    "causal-lm",
+    "vision",
+    "Diffusion",
+    "autoencoder",
 ]
 
 

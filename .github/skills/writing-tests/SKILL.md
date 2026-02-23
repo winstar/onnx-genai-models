@@ -164,8 +164,11 @@ class TestGreedyGeneration:
 | Test type | Recommended rtol/atol |
 |-----------|----------------------|
 | Standard text models | `1e-3` / `1e-3` |
-| Encoder-decoder (Whisper) | `1e-3` / `1e-3` |
+| Encoder-only (BERT) | `1e-3` / `1e-3` |
+| Encoder-decoder (Whisper, BART, T5) | `1e-3` / `1e-3` |
 | Multimodal models | `1e-2` / `1e-2` |
+| Diffusion models (UNet, DiT, VAE) | `1e-3` / `1e-3` |
+| Audio encoder models | `1e-3` / `1e-3` |
 | Generation (token IDs) | Exact match |
 
 Multimodal models use looser tolerances because the vision pipeline
