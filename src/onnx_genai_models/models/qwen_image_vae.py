@@ -266,22 +266,30 @@ class _MidBlock(nn.Module):
 # ---------------------------------------------------------------------------
 
 
-class _Downsample2d(nn.Module):
-    """Spatial 2D downsample: ZeroPad → Conv2d(stride=2)."""
+class _SequentialConv2d(nn.Module):
+    """Conv2d wrapped to match PyTorch Sequential(ZeroPad2d, Conv2d) naming.
 
-    def __init__(self, dim: int):
+    PyTorch names the Conv2d at index 1 in the Sequential, so weights are
+    stored as ``resample.1.weight`` and ``resample.1.bias``. We replicate
+    this naming by using setattr with key "1".
+    """
+
+    def __init__(self, conv: _Conv2d, asymmetric_pad: bool = False):
         super().__init__()
-        self.conv = _Conv2d(dim, dim, kernel_size=3, stride=2, padding=0)
+        # Use setattr with "1" to match PyTorch Sequential index naming
+        setattr(self, "1", conv)
+        self._asymmetric_pad = asymmetric_pad
 
     def forward(self, op: builder.OpBuilder, x):
-        # Apply asymmetric pad (0,1,0,1) on H,W — equivalent to ZeroPad2d
-        # x is (B*T, C, H, W) when called
-        x = op.Pad(
-            x,
-            op.Constant(value_ints=[0, 0, 0, 0, 0, 0, 1, 1]),
-            op.Constant(value_float=0.0),
-        )
-        return self.conv(op, x)
+        if self._asymmetric_pad:
+            # Asymmetric pad (0,1,0,1) on H,W — equivalent to ZeroPad2d
+            x = op.Pad(
+                x,
+                op.Constant(value_ints=[0, 0, 0, 0, 0, 0, 1, 1]),
+                op.Constant(value_float=0.0),
+            )
+        conv = getattr(self, "1")
+        return conv(op, x)
 
 
 class _Resample(nn.Module):
@@ -295,16 +303,26 @@ class _Resample(nn.Module):
         super().__init__()
         self._mode = mode
         if mode == "downsample2d":
-            self.resample = _Downsample2d(dim)
+            self.resample = _SequentialConv2d(
+                _Conv2d(dim, dim, kernel_size=3, stride=2, padding=0),
+                asymmetric_pad=True,
+            )
         elif mode == "downsample3d":
-            self.resample = _Downsample2d(dim)
+            self.resample = _SequentialConv2d(
+                _Conv2d(dim, dim, kernel_size=3, stride=2, padding=0),
+                asymmetric_pad=True,
+            )
             self.time_conv = _CausalConv3d(
                 dim, dim, (3, 1, 1), stride=(2, 1, 1), padding=(0, 0, 0)
             )
         elif mode == "upsample2d":
-            self.resample = _Conv2d(dim, dim // 2, kernel_size=3, padding=1)
+            self.resample = _SequentialConv2d(
+                _Conv2d(dim, dim // 2, kernel_size=3, padding=1),
+            )
         elif mode == "upsample3d":
-            self.resample = _Conv2d(dim, dim // 2, kernel_size=3, padding=1)
+            self.resample = _SequentialConv2d(
+                _Conv2d(dim, dim // 2, kernel_size=3, padding=1),
+            )
             self.time_conv = _CausalConv3d(dim, dim * 2, (3, 1, 1), padding=(1, 0, 0))
 
     def forward(self, op: builder.OpBuilder, x):
@@ -524,58 +542,5 @@ class AutoencoderKLQwenImageModel(nn.Module):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Map diffusers weight names to ONNX model parameter names.
-
-        Key naming differences (onnxscript nn.Module vs PyTorch nn.Module):
-        - Encoder down_blocks: flat ModuleList, names match (down_blocks.{i}.*)
-        - MidBlock: attentions.{i} → {i}, resnets.{j} (j>=1) → {j}
-        - Decoder up_blocks: up_blocks.{i}.resnets.{j} → {i}.{j}
-        - Decoder upsamplers: resample.1.* → resample.* (drop Sequential index)
-        """
-        import re
-
-        new_state_dict: dict[str, torch.Tensor] = {}
-        for name, tensor in state_dict.items():
-            new_name = name
-
-            # Encoder: down_blocks.{i}.* → {i}.* (onnxscript drops ModuleList prefix)
-            new_name = re.sub(
-                r"encoder\.down_blocks\.(\d+)\.",
-                r"encoder.\1.",
-                new_name,
-            )
-            # Encoder Resample: resample.1.* → resample.conv.* (Sequential index → named conv)
-            new_name = re.sub(
-                r"(encoder\.\d+)\.resample\.1\.",
-                r"\1.resample.conv.",
-                new_name,
-            )
-
-            # MidBlock: attentions.{i}.* → {i}.*
-            new_name = re.sub(
-                r"((?:encoder|decoder)\.mid_block)\.attentions\.(\d+)\.",
-                r"\1.\2.",
-                new_name,
-            )
-            # MidBlock: resnets.{i}.* (for i>=1) → {i}.*
-            new_name = re.sub(
-                r"((?:encoder|decoder)\.mid_block)\.resnets\.([1-9]\d*)\.",
-                r"\1.\2.",
-                new_name,
-            )
-
-            # Decoder up_blocks: up_blocks.{i}.resnets.{j}.* → {i}.{j}.*
-            new_name = re.sub(
-                r"decoder\.up_blocks\.(\d+)\.resnets\.(\d+)\.",
-                r"decoder.\1.\2.",
-                new_name,
-            )
-            # Decoder upsamplers: up_blocks.{i}.upsamplers.{j}.resample.1.* → {i}.upsamplers.{j}.resample.*
-            new_name = re.sub(
-                r"decoder\.up_blocks\.(\d+)\.upsamplers\.(\d+)\.resample\.1\.",
-                r"decoder.\1.upsamplers.\2.resample.",
-                new_name,
-            )
-
-            new_state_dict[new_name] = tensor
-        return new_state_dict
+        """No renaming needed — parameter names match diffusers exactly."""
+        return state_dict
