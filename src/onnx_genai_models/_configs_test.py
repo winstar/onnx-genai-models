@@ -121,6 +121,7 @@ class TestArchitectureConfig:
             "solar_open",
             "stablelm",
             "starcoder2",
+            "t5",
             "youtu",
         }
         assert expected == SUPPORTED_ARCHITECTURES

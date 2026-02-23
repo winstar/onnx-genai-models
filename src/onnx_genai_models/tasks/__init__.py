@@ -24,6 +24,7 @@ __all__ = [
     "ModelTask",
     "MultiModalTask",
     "Qwen3VLVisionLanguageTask",
+    "Seq2SeqTask",
     "SpeechToTextTask",
     "TASK_REGISTRY",
     "VisionLanguageTask",
@@ -34,6 +35,7 @@ from onnx_genai_models.tasks._base import ModelTask
 from onnx_genai_models.tasks._causal_lm import CausalLMTask
 from onnx_genai_models.tasks._feature_extraction import FeatureExtractionTask
 from onnx_genai_models.tasks._multimodal import MultiModalTask
+from onnx_genai_models.tasks._seq2seq import Seq2SeqTask
 from onnx_genai_models.tasks._speech_to_text import SpeechToTextTask
 from onnx_genai_models.tasks._vision_language import (
     Qwen3VLVisionLanguageTask,
@@ -46,6 +48,7 @@ from onnx_genai_models.tasks._vision_language import (
 
 TASK_REGISTRY: dict[str, type[ModelTask]] = {
     "feature-extraction": FeatureExtractionTask,
+    "seq2seq": Seq2SeqTask,
     "text-generation": CausalLMTask,
     "vision-language": VisionLanguageTask,
     "qwen3-vl-vision-language": Qwen3VLVisionLanguageTask,

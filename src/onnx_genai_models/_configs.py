@@ -68,6 +68,7 @@ SUPPORTED_ARCHITECTURES = {
     "solar_open",
     "stablelm",
     "starcoder2",
+    "t5",
     "youtu",
 }
 
@@ -161,6 +162,11 @@ class ArchitectureConfig(BaseModelConfig):
     # Encoder-specific config
     type_vocab_size: int = 0
 
+    # Encoder-decoder config
+    num_decoder_layers: int | None = None
+    relative_attention_num_buckets: int = 32
+    relative_attention_max_distance: int = 128
+
     # MoE config
     num_local_experts: int | None = None
     num_experts_per_tok: int | None = None
@@ -220,7 +226,8 @@ class ArchitectureConfig(BaseModelConfig):
             head_dim=(
                 config.head_dim
                 if (hasattr(config, "head_dim") and config.head_dim is not None)
-                else config.hidden_size // config.num_attention_heads
+                else getattr(config, "d_kv", None)
+                or config.hidden_size // config.num_attention_heads
             ),
             num_attention_heads=config.num_attention_heads,
             num_key_value_heads=(
@@ -306,6 +313,10 @@ class ArchitectureConfig(BaseModelConfig):
             num_experts_per_tok=(getattr(config, "num_experts_per_tok", None)),
             # Encoder-specific
             type_vocab_size=getattr(config, "type_vocab_size", 0),
+            # Encoder-decoder
+            num_decoder_layers=getattr(config, "num_decoder_layers", None),
+            relative_attention_num_buckets=getattr(config, "relative_attention_num_buckets", 32),
+            relative_attention_max_distance=getattr(config, "relative_attention_max_distance", 128),
         )
 
         # Vision config (from multimodal models)

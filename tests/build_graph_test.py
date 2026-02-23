@@ -307,6 +307,51 @@ class TestBuildEncoderGraph:
         assert has_mlp, "Should have MLP parameters"
 
 
+# === Encoder-decoder model configs ===
+_SEQ2SEQ_MODEL_CONFIGS: list[tuple[str, dict]] = [
+    ("t5", {"hidden_act": "relu", "num_decoder_layers": 2}),
+]
+
+_SEQ2SEQ_MODEL_PARAMS = [
+    pytest.param(model_type, overrides, id=model_type)
+    for model_type, overrides in _SEQ2SEQ_MODEL_CONFIGS
+]
+
+
+@pytest.mark.parametrize("model_type,config_overrides", _SEQ2SEQ_MODEL_PARAMS)
+class TestBuildSeq2SeqGraph:
+    """Verify that encoder-decoder model types build valid ONNX graphs."""
+
+    def test_encoder_graph_builds(self, model_type: str, config_overrides: dict):
+        config = _base_config(**config_overrides)
+        model_cls = registry.get(model_type)
+        module = model_cls(config)
+        task_name = _default_task_for_model(model_type)
+        task = get_task(task_name)
+        model = task.build_graph(module, config, opset_version=23)
+
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "input_ids" in input_names
+
+        output_names = {out.name for out in model.graph.outputs}
+        assert "last_hidden_state" in output_names
+
+    def test_package_has_encoder_and_decoder(self, model_type: str, config_overrides: dict):
+        config = _base_config(**config_overrides)
+        model_cls = registry.get(model_type)
+        module = model_cls(config)
+        task_name = _default_task_for_model(model_type)
+        task = get_task(task_name)
+        pkg = task.build_package(module, config, opset_version=23)
+
+        assert "encoder" in pkg
+        assert "decoder" in pkg
+
+        dec_outputs = {out.name for out in pkg["decoder"].graph.outputs}
+        assert "logits" in dec_outputs
+
+
 class TestBuildGraphLoRA:
     """Verify LoRA-specific structure in Phi4MM graph."""
 
