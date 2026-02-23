@@ -297,7 +297,7 @@ def apply_weights(model: ir.Model, state_dict: dict[str, torch.Tensor]) -> None:
 _DEFAULT_PASSES = [
     common_passes.IdentityEliminationPass(),
     common_passes.LiftConstantsToInitializersPass(),
-    common_passes.DeduplicateInitializersPass(),
+    # common_passes.DeduplicateInitializersPass(),
     common_passes.CommonSubexpressionEliminationPass(),
     common_passes.RemoveUnusedNodesPass(),
     common_passes.RemoveUnusedOpsetsPass(),
