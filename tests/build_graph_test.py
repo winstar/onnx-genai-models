@@ -251,6 +251,59 @@ class TestBuildGraph:
         assert has_mlp, "Should have MLP parameters"
 
 
+# === Encoder-only model configs ===
+_ENCODER_MODEL_CONFIGS: list[tuple[str, dict]] = [
+    ("bert", {"hidden_act": "gelu", "type_vocab_size": 2}),
+    ("roberta", {"hidden_act": "gelu", "type_vocab_size": 1}),
+]
+
+_ENCODER_MODEL_PARAMS = [
+    pytest.param(model_type, overrides, id=model_type)
+    for model_type, overrides in _ENCODER_MODEL_CONFIGS
+]
+
+
+@pytest.mark.parametrize("model_type,config_overrides", _ENCODER_MODEL_PARAMS)
+class TestBuildEncoderGraph:
+    """Verify that encoder-only model types build valid ONNX graphs."""
+
+    def test_graph_builds_without_weights(self, model_type: str, config_overrides: dict):
+        config = _base_config(**config_overrides)
+        model_cls = registry.get(model_type)
+        module = model_cls(config)
+        task_name = _default_task_for_model(model_type)
+        task = get_task(task_name)
+        model = task.build_graph(module, config, opset_version=23)
+
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "input_ids" in input_names
+        assert "attention_mask" in input_names
+        assert "token_type_ids" in input_names
+
+        output_names = {out.name for out in model.graph.outputs}
+        assert "last_hidden_state" in output_names
+        # No KV cache outputs for encoder-only models
+        assert not any(n.startswith("present.") for n in output_names)
+
+    def test_graph_has_initializers(self, model_type: str, config_overrides: dict):
+        config = _base_config(**config_overrides)
+        model_cls = registry.get(model_type)
+        module = model_cls(config)
+        task_name = _default_task_for_model(model_type)
+        task = get_task(task_name)
+        model = task.build_graph(module, config, opset_version=23)
+
+        init_names = list(model.graph.initializers)
+        assert len(init_names) > 0
+        has_embed = any("word_embeddings" in n for n in init_names)
+        has_attn = any("self_attn" in n for n in init_names)
+        has_mlp = any("mlp" in n for n in init_names)
+        assert has_embed, "Should have word embedding parameters"
+        assert has_attn, "Should have attention parameters"
+        assert has_mlp, "Should have MLP parameters"
+
+
 class TestBuildGraphLoRA:
     """Verify LoRA-specific structure in Phi4MM graph."""
 

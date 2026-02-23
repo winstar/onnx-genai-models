@@ -3,10 +3,13 @@
 
 __all__ = [
     "Attention",
+    "BertEmbeddings",
     "ConformerEncoder",
     "Conv1d",
     "DecoderLayer",
     "Embedding",
+    "EncoderAttention",
+    "EncoderLayer",
     "Gemma3MultiModalProjector",
     "InputMixer",
     "LayerNorm",
@@ -51,6 +54,11 @@ from onnx_genai_models.components._common import (
     create_attention_bias,
 )
 from onnx_genai_models.components._decoder import DecoderLayer, PostNormDecoderLayer
+from onnx_genai_models.components._encoder import (
+    BertEmbeddings,
+    EncoderAttention,
+    EncoderLayer,
+)
 from onnx_genai_models.components._lora import LoRALinear
 from onnx_genai_models.components._mlp import MLP
 from onnx_genai_models.components._moe import MoELayer, SparseMixerGate, TopKGate

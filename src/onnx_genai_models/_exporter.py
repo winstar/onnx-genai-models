@@ -170,6 +170,7 @@ def _create_default_registry() -> ModelRegistry:
         SmolLM3CausalLMModel,
         WhisperForConditionalGeneration,
     )
+    from onnx_genai_models.models.bert import BertModel
 
     reg = ModelRegistry()
     for name, cls in {
@@ -234,6 +235,9 @@ def _create_default_registry() -> ModelRegistry:
         "qwen3_vl_text": Qwen3VLTextModel,
         # === Speech ===
         "whisper": WhisperForConditionalGeneration,
+        # === Encoder-only ===
+        "bert": BertModel,
+        "roberta": BertModel,
     }.items():
         reg.register(name, cls)
     return reg

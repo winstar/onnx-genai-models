@@ -20,6 +20,7 @@ from __future__ import annotations
 
 __all__ = [
     "CausalLMTask",
+    "FeatureExtractionTask",
     "ModelTask",
     "MultiModalTask",
     "Qwen3VLVisionLanguageTask",
@@ -31,6 +32,7 @@ __all__ = [
 
 from onnx_genai_models.tasks._base import ModelTask
 from onnx_genai_models.tasks._causal_lm import CausalLMTask
+from onnx_genai_models.tasks._feature_extraction import FeatureExtractionTask
 from onnx_genai_models.tasks._multimodal import MultiModalTask
 from onnx_genai_models.tasks._speech_to_text import SpeechToTextTask
 from onnx_genai_models.tasks._vision_language import (
@@ -43,6 +45,7 @@ from onnx_genai_models.tasks._vision_language import (
 # ---------------------------------------------------------------------------
 
 TASK_REGISTRY: dict[str, type[ModelTask]] = {
+    "feature-extraction": FeatureExtractionTask,
     "text-generation": CausalLMTask,
     "vision-language": VisionLanguageTask,
     "qwen3-vl-vision-language": Qwen3VLVisionLanguageTask,

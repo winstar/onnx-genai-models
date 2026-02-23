@@ -11,6 +11,7 @@ from onnx_ir import tensor_adapters
 
 # https://github.com/huggingface/transformers/blob/3e975acc8bf6d029ec0a54b1c5d0691489dfb051/src/transformers/models/auto/configuration_auto.py#L36
 SUPPORTED_ARCHITECTURES = {
+    "bert",
     "chatglm",
     "cohere",
     "cohere2",
@@ -60,6 +61,7 @@ SUPPORTED_ARCHITECTURES = {
     "qwen2_5_vl_text",
     "qwen3_vl",
     "qwen3_vl_text",
+    "roberta",
     "smollm3",
     "solar_open",
     "stablelm",
@@ -153,6 +155,9 @@ class ArchitectureConfig(BaseModelConfig):
     attn_qk_norm: bool = False
     attn_qk_norm_full: bool = False
     mlp_bias: bool = False
+
+    # Encoder-specific config
+    type_vocab_size: int = 0
 
     # MoE config
     num_local_experts: int | None = None
@@ -292,6 +297,8 @@ class ArchitectureConfig(BaseModelConfig):
                 or getattr(config, "num_experts", None)
             ),
             num_experts_per_tok=(getattr(config, "num_experts_per_tok", None)),
+            # Encoder-specific
+            type_vocab_size=getattr(config, "type_vocab_size", 0),
         )
 
         # Vision config (from multimodal models)
