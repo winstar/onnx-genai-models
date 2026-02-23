@@ -9,7 +9,7 @@ and produces noise prediction.
 
 from __future__ import annotations
 
-from onnxscript import ir
+import onnx_ir as ir
 
 from onnx_genai_models._diffusers_configs import UNet2DConfig
 from onnx_genai_models._model_package import ModelPackage

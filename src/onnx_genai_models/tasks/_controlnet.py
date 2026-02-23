@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from onnxscript import ir
+import onnx_ir as ir
 
 from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models.models.controlnet import ControlNetConfig

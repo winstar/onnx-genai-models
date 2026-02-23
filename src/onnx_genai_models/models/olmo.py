@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import numpy as np
 import torch
-from onnxscript import ir, nn
+import onnx_ir as ir
+from onnxscript import nn
 from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig

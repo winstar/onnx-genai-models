@@ -10,7 +10,7 @@ Builds a ModelPackage with separate "encoder" and "decoder" ONNX graphs:
 
 from __future__ import annotations
 
-from onnxscript import ir
+import onnx_ir as ir
 
 from onnx_genai_models._diffusers_configs import QwenImageVAEConfig
 from onnx_genai_models._model_package import ModelPackage
