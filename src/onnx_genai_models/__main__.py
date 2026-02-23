@@ -206,8 +206,7 @@ def _save_package(
     pkg, output_dir: str, args, optimize: str | None, component_filter: str | None
 ) -> None:
     """Save a ModelPackage to disk, applying optimizations."""
-    split = args.split_components or len(pkg) > 1
-    if split:
+    if len(pkg) > 1:
         for name, model in pkg.items():
             if component_filter and name != component_filter:
                 continue
@@ -365,11 +364,6 @@ def main(argv: list[str] | None = None) -> None:
         "--no-weights",
         action="store_true",
         help="Do not include weights in the output ONNX model.",
-    )
-    build_parser.add_argument(
-        "--split-components",
-        action="store_true",
-        help="Save vision, text, and audio models as separate ONNX files.",
     )
     build_parser.add_argument(
         "--trust-remote-code",
