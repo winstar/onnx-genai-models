@@ -8,6 +8,7 @@ __all__ = [
     "BaseModelConfig",
     "CausalLMTask",
     "ModelPackage",
+    "ModelRegistration",
     "ModelRegistry",
     "ModelTask",
     "WhisperConfig",
@@ -28,6 +29,7 @@ __version__ = "0.1.0"
 from onnx_genai_models import components, models, tasks
 from onnx_genai_models._configs import ArchitectureConfig, BaseModelConfig, WhisperConfig
 from onnx_genai_models._exporter import (
+    ModelRegistration,
     ModelRegistry,
     apply_weights,
     build,

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 __all__ = [
     "DTYPE_MAP",
+    "ModelRegistration",
     "ModelRegistry",
     "apply_weights",
     "build",
@@ -43,6 +44,7 @@ __all__ = [
     "resolve_dtype",
 ]
 
+import dataclasses
 import json
 import logging
 
@@ -63,28 +65,39 @@ logger = logging.getLogger(__name__)
 def _config_from_hf(hf_config, parent_config=None, module_class=None) -> BaseModelConfig:
     """Select the right config class for a HuggingFace config object.
 
-    If *module_class* has a ``config_class`` attribute, that class is used.
-    Otherwise falls back to ``WhisperConfig`` for whisper models and
-    ``ArchitectureConfig`` for everything else.
+    Resolution order:
+
+    1. If *module_class* is given and has a non-default ``config_class``, use it.
+    2. Query the :data:`registry` for a config class registered for the model type.
+    3. Fall back to ``ArchitectureConfig``.
     """
+    # 1. Module-level override
     config_cls = getattr(module_class, "config_class", None) if module_class else None
     if config_cls is not None and config_cls is not ArchitectureConfig:
         return config_cls.from_transformers(hf_config)
-    if getattr(hf_config, "model_type", None) == "whisper":
-        return WhisperConfig.from_transformers(hf_config)
+    # 2. Registry lookup
+    model_type = getattr(hf_config, "model_type", None)
+    if model_type and model_type in registry:
+        reg_cls = registry.get_config_class(model_type)
+        if reg_cls is not None and reg_cls is not ArchitectureConfig:
+            return reg_cls.from_transformers(hf_config)
+    # 3. Default
     return ArchitectureConfig.from_transformers(hf_config, parent_config=parent_config)
 
 
 def _default_task_for_model(model_type: str) -> str:
     """Return the default task name for a HuggingFace model type.
 
-    Reads the ``default_task`` class attribute from the registered model class.
+    Reads from the :data:`registry` first, then falls back to the
+    ``default_task`` class attribute on the registered model class.
     Falls back to ``"text-generation"`` if not set or unregistered.
     """
-    try:
-        cls = registry.get(model_type)
-    except KeyError:
+    if model_type not in registry:
         return "text-generation"
+    task = registry.get_task(model_type)
+    if task is not None:
+        return task
+    cls = registry.get(model_type)
     return getattr(cls, "default_task", "text-generation")
 
 
@@ -93,29 +106,65 @@ def _default_task_for_model(model_type: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-class ModelRegistry:
-    """Registry mapping architecture names to module classes.
+@dataclasses.dataclass(frozen=True)
+class ModelRegistration:
+    """A single entry in the model registry.
 
-    The registry is used by :func:`build` to auto-detect the module class
-    for a given HuggingFace model. Users can register custom architectures::
+    Attributes:
+        module_class: The ``nn.Module`` subclass that builds the ONNX graph.
+        task: Default task name (e.g. ``"text-generation"``).  When ``None``
+            the task is read from ``module_class.default_task`` at resolution time.
+        config_class: Config class for parsing HuggingFace configs.  When ``None``
+            the class is read from ``module_class.config_class`` at resolution time.
+    """
+
+    module_class: type[nn.Module]
+    task: str | None = None
+    config_class: type[BaseModelConfig] | None = None
+
+
+class ModelRegistry:
+    """Registry mapping architecture names to module classes, tasks, and configs.
+
+    The registry is used by :func:`build` to auto-detect the module class,
+    default task, and config class for a given HuggingFace model.  Users can
+    register custom architectures::
 
         from onnx_genai_models import registry
 
+        # Simple (module class only — backward compatible)
         registry.register("my_arch", MyModelClass)
-        model = build("org/my-model")  # uses MyModelClass if model_type == "my_arch"
+
+        # Full (module + task + config)
+        registry.register(
+            "my_arch", MyModelClass,
+            task="text-generation",
+            config_class=MyConfig,
+        )
     """
 
     def __init__(self) -> None:
-        self._map: dict[str, type[nn.Module]] = {}
+        self._map: dict[str, ModelRegistration] = {}
 
-    def register(self, architecture: str, module_class: type[nn.Module]) -> None:
+    def register(
+        self,
+        architecture: str,
+        module_class: type[nn.Module],
+        *,
+        task: str | None = None,
+        config_class: type[BaseModelConfig] | None = None,
+    ) -> None:
         """Register a module class for an architecture name.
 
         Args:
             architecture: The architecture name (matching HF ``config.model_type``).
             module_class: The module class to use for this architecture.
+            task: Default task name for this architecture. When ``None``,
+                the task is read from ``module_class.default_task``.
+            config_class: Config class for this architecture. When ``None``,
+                the class is read from ``module_class.config_class``.
         """
-        self._map[architecture] = module_class
+        self._map[architecture] = ModelRegistration(module_class, task, config_class)
 
     def get(self, architecture: str) -> type[nn.Module]:
         """Look up the module class for an architecture.
@@ -135,7 +184,34 @@ class ModelRegistry:
                 f"Available: {sorted(self._map)}. "
                 f"Use registry.register('{architecture}', YourModuleClass) to add it."
             )
+        return self._map[architecture].module_class
+
+    def get_registration(self, architecture: str) -> ModelRegistration:
+        """Look up the full registration entry for an architecture.
+
+        Args:
+            architecture: The architecture name.
+
+        Returns:
+            The :class:`ModelRegistration` entry.
+
+        Raises:
+            KeyError: If the architecture is not registered.
+        """
+        if architecture not in self._map:
+            raise KeyError(
+                f"Architecture '{architecture}' is not registered. "
+                f"Available: {sorted(self._map)}."
+            )
         return self._map[architecture]
+
+    def get_task(self, architecture: str) -> str | None:
+        """Return the registered default task, or ``None``."""
+        return self._map[architecture].task if architecture in self._map else None
+
+    def get_config_class(self, architecture: str) -> type[BaseModelConfig] | None:
+        """Return the registered config class, or ``None``."""
+        return self._map[architecture].config_class if architecture in self._map else None
 
     def __contains__(self, architecture: str) -> bool:
         return architecture in self._map
@@ -193,47 +269,50 @@ def _create_default_registry() -> ModelRegistry:
     from onnx_genai_models.models.wav2vec2 import Wav2Vec2Model
 
     reg = ModelRegistry()
+
+    # --- Text Generation (Llama-compatible) ---
+    for name in (
+        "llama",
+        "mistral",
+        "qwen2",
+        "baichuan",
+        "codegen2",
+        "cohere",
+        "cohere2",
+        "command_r",
+        "deepseek_v2",
+        "deepseek_v3",
+        "diffllama",
+        "doge",
+        "dots1",
+        "exaone",
+        "exaone4",
+        "glm",
+        "glm4",
+        "helium",
+        "hunyuan_v1_dense",
+        "llama4_text",
+        "ministral",
+        "ministral3",
+        "mistral3",
+        "minicpm",
+        "minicpm3",
+        "nanochat",
+        "openelm",
+        "persimmon",
+        "qwen3_5_text",
+        "qwen3_next",
+        "solar_open",
+        "stablelm",
+        "starcoder2",
+        "yi",
+        "youtu",
+        "zamba",
+    ):
+        reg.register(name, CausalLMModel)
+
+    # --- Text Generation (architecture-specific) ---
     for name, cls in {
-        # === Text Generation (Llama-compatible) ===
-        "llama": CausalLMModel,
-        "mistral": CausalLMModel,
-        "qwen2": CausalLMModel,
-        "baichuan": CausalLMModel,
-        "codegen2": CausalLMModel,
-        "cohere": CausalLMModel,
-        "cohere2": CausalLMModel,
-        "command_r": CausalLMModel,
-        "deepseek_v2": CausalLMModel,
-        "deepseek_v3": CausalLMModel,
-        "diffllama": CausalLMModel,
-        "doge": CausalLMModel,
-        "dots1": CausalLMModel,
-        "exaone": CausalLMModel,
-        "exaone4": CausalLMModel,
-        "glm": CausalLMModel,
-        "glm4": CausalLMModel,
-        "helium": CausalLMModel,
-        "hunyuan_v1_dense": CausalLMModel,
-        "llama4_text": CausalLMModel,
-        "ministral": CausalLMModel,
-        "ministral3": CausalLMModel,
-        "mistral3": CausalLMModel,
-        "minicpm": CausalLMModel,
-        "minicpm3": CausalLMModel,
-        "nanochat": CausalLMModel,
-        "olmo2": OLMo2CausalLMModel,
-        "olmo3": OLMo2CausalLMModel,
-        "openelm": CausalLMModel,
-        "persimmon": CausalLMModel,
-        "qwen3_5_text": CausalLMModel,
-        "qwen3_next": CausalLMModel,
-        "solar_open": CausalLMModel,
-        "stablelm": CausalLMModel,
-        "starcoder2": CausalLMModel,
-        "yi": CausalLMModel,
-        "youtu": CausalLMModel,
-        "zamba": CausalLMModel,
-        # === Text Generation (architecture-specific) ===
         "bloom": FalconCausalLMModel,
         "chatglm": ChatGLMCausalLMModel,
         "ernie4_5": ErnieCausalLMModel,
@@ -245,97 +324,117 @@ def _create_default_registry() -> ModelRegistry:
         "internlm2": InternLM2CausalLMModel,
         "nemotron": NemotronCausalLMModel,
         "olmo": OLMoCausalLMModel,
+        "olmo2": OLMo2CausalLMModel,
+        "olmo3": OLMo2CausalLMModel,
         "phi": PhiCausalLMModel,
         "phi3": Phi3CausalLMModel,
         "phi3small": Phi3SmallCausalLMModel,
         "qwen": QwenCausalLMModel,
         "qwen3": Qwen3CausalLMModel,
         "smollm3": SmolLM3CausalLMModel,
-        # === Mixture of Experts ===
-        "arctic": MoECausalLMModel,
-        "dbrx": MoECausalLMModel,
-        "deepseek_v2_moe": MoECausalLMModel,
-        "gptoss": GPTOSSCausalLMModel,
-        "jamba": MoECausalLMModel,
-        "jetmoe": MoECausalLMModel,
-        "phimoe": Phi3MoECausalLMModel,
-        "granitemoe": MoECausalLMModel,
-        "mixtral": MoECausalLMModel,
-        "olmoe": MoECausalLMModel,
-        "qwen2_moe": MoECausalLMModel,
-        "qwen3_moe": MoECausalLMModel,
-        # === Multimodal ===
-        "chameleon": LLaVAModel,
-        "florence2": LLaVAModel,
-        "fuyu": LLaVAModel,
-        "gemma3": Gemma3CausalLMModel,
-        "gemma3_multimodal": Gemma3MultiModalModel,
-        "idefics2": LLaVAModel,
-        "idefics3": LLaVAModel,
-        "instructblip": LLaVAModel,
-        "internvl2": LLaVAModel,
-        "llava": LLaVAModel,
-        "llava_next": LLaVAModel,
-        "llava_onevision": LLaVAModel,
-        "molmo": LLaVAModel,
-        "paligemma": LLaVAModel,
-        "phi3v": Phi3VCausalLMModel,
-        "phi4mm": Phi4MMMultiModalModel,
-        "pixtral": LLaVAModel,
-        "qwen2_5_vl": Qwen25VLCausalLMModel,
-        "qwen2_5_vl_text": Qwen25VLTextModel,
-        "qwen3_vl": Qwen3VLCausalLMModel,
-        "qwen3_vl_text": Qwen3VLTextModel,
-        "video_llava": LLaVAModel,
-        # === Speech ===
-        "whisper": WhisperForConditionalGeneration,
-        # === Encoder-only ===
-        "albert": BertModel,
-        "bert": BertModel,
-        "camembert": BertModel,
-        "deberta": BertModel,
-        "deberta-v2": BertModel,
-        "distilbert": DistilBertModel,
-        "electra": BertModel,
-        "roberta": BertModel,
-        "xlm-roberta": BertModel,
-        "xlnet": BertModel,
-        # === Absolute positional embeddings (non-RoPE) ===
-        "gpt2": GPT2CausalLMModel,
-        "opt": OPTCausalLMModel,
-        # === Encoder-decoder ===
-        "bart": BartForConditionalGeneration,
-        "bigbird_pegasus": BartForConditionalGeneration,
-        "blenderbot": BartForConditionalGeneration,
-        "blenderbot-small": BartForConditionalGeneration,
-        "led": BartForConditionalGeneration,
-        "longt5": T5ForConditionalGeneration,
-        "m2m_100": BartForConditionalGeneration,
-        "marian": BartForConditionalGeneration,
-        "mbart": BartForConditionalGeneration,
-        "mt5": T5ForConditionalGeneration,
-        "nllb_moe": BartForConditionalGeneration,
-        "pegasus": BartForConditionalGeneration,
-        "plbart": BartForConditionalGeneration,
-        "prophetnet": BartForConditionalGeneration,
-        "t5": T5ForConditionalGeneration,
-        # === Vision ===
-        "beit": ViTModel,
-        "clip_vision_model": CLIPVisionModel,
-        "deit": ViTModel,
-        "dinov2": ViTModel,
-        "siglip_vision_model": CLIPVisionModel,
-        "swin": ViTModel,
-        "vit": ViTModel,
-        # === Audio ===
-        "musicgen": Wav2Vec2Model,
-        "seamless_m4t": Wav2Vec2Model,
-        "speecht5": Wav2Vec2Model,
-        "wav2vec2": Wav2Vec2Model,
-        "hubert": Wav2Vec2Model,
-        "wavlm": Wav2Vec2Model,
     }.items():
         reg.register(name, cls)
+
+    # --- Mixture of Experts ---
+    for name in (
+        "arctic",
+        "dbrx",
+        "deepseek_v2_moe",
+        "jamba",
+        "jetmoe",
+        "granitemoe",
+        "mixtral",
+        "olmoe",
+        "qwen2_moe",
+        "qwen3_moe",
+    ):
+        reg.register(name, MoECausalLMModel)
+    reg.register("gptoss", GPTOSSCausalLMModel)
+    reg.register("phimoe", Phi3MoECausalLMModel)
+
+    # --- Multimodal ---
+    for name in (
+        "chameleon",
+        "florence2",
+        "fuyu",
+        "idefics2",
+        "idefics3",
+        "instructblip",
+        "internvl2",
+        "llava",
+        "llava_next",
+        "llava_onevision",
+        "molmo",
+        "paligemma",
+        "pixtral",
+        "video_llava",
+    ):
+        reg.register(name, LLaVAModel, task="vision-language")
+    reg.register("gemma3", Gemma3CausalLMModel)
+    reg.register("gemma3_multimodal", Gemma3MultiModalModel, task="vision-language")
+    reg.register("phi3v", Phi3VCausalLMModel, task="vision-language")
+    reg.register("phi4mm", Phi4MMMultiModalModel, task="multimodal")
+    reg.register("qwen2_5_vl", Qwen25VLCausalLMModel)
+    reg.register("qwen2_5_vl_text", Qwen25VLTextModel)
+    reg.register("qwen3_vl", Qwen3VLCausalLMModel, task="qwen3-vl-vision-language")
+    reg.register("qwen3_vl_text", Qwen3VLTextModel)
+
+    # --- Speech ---
+    reg.register(
+        "whisper",
+        WhisperForConditionalGeneration,
+        task="speech-to-text",
+        config_class=WhisperConfig,
+    )
+
+    # --- Encoder-only ---
+    for name in (
+        "albert",
+        "bert",
+        "camembert",
+        "deberta",
+        "deberta-v2",
+        "electra",
+        "roberta",
+        "xlm-roberta",
+        "xlnet",
+    ):
+        reg.register(name, BertModel, task="feature-extraction")
+    reg.register("distilbert", DistilBertModel, task="feature-extraction")
+
+    # --- Absolute positional embeddings (non-RoPE) ---
+    reg.register("gpt2", GPT2CausalLMModel)
+    reg.register("opt", OPTCausalLMModel)
+
+    # --- Encoder-decoder ---
+    for name in (
+        "bart",
+        "bigbird_pegasus",
+        "blenderbot",
+        "blenderbot-small",
+        "led",
+        "m2m_100",
+        "marian",
+        "mbart",
+        "nllb_moe",
+        "pegasus",
+        "plbart",
+        "prophetnet",
+    ):
+        reg.register(name, BartForConditionalGeneration, task="seq2seq")
+    for name in ("longt5", "mt5", "t5"):
+        reg.register(name, T5ForConditionalGeneration, task="seq2seq")
+
+    # --- Vision ---
+    for name in ("beit", "deit", "dinov2", "swin", "vit"):
+        reg.register(name, ViTModel, task="image-classification")
+    for name in ("clip_vision_model", "siglip_vision_model"):
+        reg.register(name, CLIPVisionModel, task="image-classification")
+
+    # --- Audio ---
+    for name in ("musicgen", "seamless_m4t", "speecht5", "wav2vec2", "hubert", "wavlm"):
+        reg.register(name, Wav2Vec2Model, task="audio-feature-extraction")
+
     return reg
 
 
