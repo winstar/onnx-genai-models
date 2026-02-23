@@ -1044,3 +1044,116 @@ class TestAudioForward:
             rtol=1e-3,
             atol=1e-3,
         )
+
+
+# ---------------------------------------------------------------------------
+# Diffusers VAE Tests
+# ---------------------------------------------------------------------------
+
+
+class TestQwenImageVAEDecoder:
+    """Compare QwenImage 3D VAE decoder between ONNX and diffusers PyTorch."""
+
+    @pytest.mark.integration
+    def test_decoder_matches_diffusers(self):
+        """Decode a random latent and compare outputs."""
+        import onnx_ir
+        import onnxruntime as ort
+        from diffusers.models.autoencoders.autoencoder_kl_qwenimage import (
+            AutoencoderKLQwenImage,
+        )
+
+        from onnx_genai_models._diffusers_configs import QwenImageVAEConfig
+        from onnx_genai_models._exporter import apply_weights
+        from onnx_genai_models.models.qwen_image_vae import AutoencoderKLQwenImageModel
+        from onnx_genai_models.tasks._qwen_image_vae import QwenImageVAETask
+
+        # Tiny VAE for fast testing
+        hf = AutoencoderKLQwenImage(
+            base_dim=8,
+            z_dim=4,
+            dim_mult=[1, 2],
+            num_res_blocks=1,
+            temperal_downsample=[False],
+        )
+        hf.eval()
+
+        # Build ONNX decoder
+        config = QwenImageVAEConfig(
+            base_dim=8,
+            z_dim=4,
+            dim_mult=(1, 2),
+            num_res_blocks=1,
+            temperal_downsample=(False,),
+        )
+        module = AutoencoderKLQwenImageModel(config)
+        task = QwenImageVAETask()
+        dec_model = task._build_decoder_graph(module, config, 23)
+        sd = module.preprocess_weights(dict(hf.state_dict()))
+        apply_weights(dec_model, sd)
+
+        # Reference: diffusers decode
+        torch.manual_seed(42)
+        z = torch.randn(1, 4, 1, 4, 4)
+        with torch.no_grad():
+            hf_out = hf.decode(z).sample.numpy()
+
+        # ONNX decode
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(suffix=".onnx") as f:
+            onnx_ir.save(dec_model, f.name)
+            sess = ort.InferenceSession(f.name)
+            onnx_out = sess.run(None, {"latent_sample": z.numpy()})[0]
+
+        np.testing.assert_allclose(onnx_out, hf_out, atol=1e-4, rtol=1e-4)
+
+    @pytest.mark.integration
+    def test_encoder_matches_diffusers(self):
+        """Encode a random image and compare outputs."""
+        import onnx_ir
+        import onnxruntime as ort
+        from diffusers.models.autoencoders.autoencoder_kl_qwenimage import (
+            AutoencoderKLQwenImage,
+        )
+
+        from onnx_genai_models._diffusers_configs import QwenImageVAEConfig
+        from onnx_genai_models._exporter import apply_weights
+        from onnx_genai_models.models.qwen_image_vae import AutoencoderKLQwenImageModel
+        from onnx_genai_models.tasks._qwen_image_vae import QwenImageVAETask
+
+        hf = AutoencoderKLQwenImage(
+            base_dim=8,
+            z_dim=4,
+            dim_mult=[1, 2],
+            num_res_blocks=1,
+            temperal_downsample=[False],
+        )
+        hf.eval()
+
+        config = QwenImageVAEConfig(
+            base_dim=8,
+            z_dim=4,
+            dim_mult=(1, 2),
+            num_res_blocks=1,
+            temperal_downsample=(False,),
+        )
+        module = AutoencoderKLQwenImageModel(config)
+        task = QwenImageVAETask()
+        enc_model = task._build_encoder_graph(module, config, 23)
+        sd = module.preprocess_weights(dict(hf.state_dict()))
+        apply_weights(enc_model, sd)
+
+        torch.manual_seed(42)
+        x = torch.randn(1, 3, 1, 16, 16)
+        with torch.no_grad():
+            hf_out = hf._encode(x).numpy()
+
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(suffix=".onnx") as f:
+            onnx_ir.save(enc_model, f.name)
+            sess = ort.InferenceSession(f.name)
+            onnx_out = sess.run(None, {"sample": x.numpy()})[0]
+
+        np.testing.assert_allclose(onnx_out, hf_out, atol=1e-4, rtol=1e-4)

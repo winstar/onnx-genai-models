@@ -18,7 +18,6 @@ from onnxscript._internal import builder
 
 from onnx_genai_models._diffusers_configs import QwenImageVAEConfig
 
-
 # ---------------------------------------------------------------------------
 # Building blocks
 # ---------------------------------------------------------------------------
@@ -51,21 +50,38 @@ class _CausalConv3d(nn.Module):
         )
         self.bias = nn.Parameter((out_channels,))
         self._stride = stride
-        # Causal padding: full left pad on temporal, symmetric on spatial
-        self._pads = [
-            padding[2], padding[2],  # W
-            padding[1], padding[1],  # H
-            2 * padding[0], 0,       # T: all on left (causal)
+        # Causal padding for 5D input (B, C, T, H, W)
+        # PyTorch F.pad format: (W_l, W_r, H_l, H_r, T_l, T_r)
+        # ONNX Pad format: [B_begin, C_begin, T_begin, H_begin, W_begin,
+        #                    B_end, C_end, T_end, H_end, W_end]
+        t_left = 2 * padding[0]  # Causal: all padding on left
+        h_pad = padding[1]
+        w_pad = padding[2]
+        self._onnx_pads = [
+            0,
+            0,
+            t_left,
+            h_pad,
+            w_pad,  # begin pads
+            0,
+            0,
+            0,
+            h_pad,
+            w_pad,  # end pads (T has 0 on right = causal)
         ]
-        # Check if any padding is non-zero
-        self._needs_pad = any(p > 0 for p in self._pads)
+        self._needs_pad = any(p > 0 for p in self._onnx_pads)
 
     def forward(self, op: builder.OpBuilder, x):
         if self._needs_pad:
-            pads = self._pads
-            x = op.Pad(x, op.Constant(value_ints=[0, 0, *pads]), op.Constant(value_float=0.0))
+            x = op.Pad(
+                x,
+                op.Constant(value_ints=self._onnx_pads),
+                op.Constant(value_float=0.0),
+            )
         return op.Conv(
-            x, self.weight, self.bias,
+            x,
+            self.weight,
+            self.bias,
             strides=list(self._stride),
             pads=[0, 0, 0, 0, 0, 0],  # Already padded above
             dilations=[1, 1, 1],
@@ -84,7 +100,7 @@ class _RMSNorm3d(nn.Module):
         super().__init__()
         # gamma shape: (C, 1, 1, 1) for broadcasting over T, H, W
         self.gamma = nn.Parameter((dim, 1, 1, 1))
-        self._scale = dim ** 0.5
+        self._scale = dim**0.5
 
     def forward(self, op: builder.OpBuilder, x):
         # F.normalize(x, dim=1) * scale * gamma
@@ -124,7 +140,9 @@ class _Conv2d(nn.Module):
     def forward(self, op: builder.OpBuilder, x):
         p = self._padding
         return op.Conv(
-            x, self.weight, self.bias,
+            x,
+            self.weight,
+            self.bias,
             strides=[self._stride, self._stride],
             pads=[p, p, p, p],
         )
@@ -142,9 +160,7 @@ class _ResidualBlock(nn.Module):
         self.conv1 = _CausalConv3d(in_dim, out_dim, 3, padding=1)
         self.norm2 = _RMSNorm3d(out_dim)
         self.conv2 = _CausalConv3d(out_dim, out_dim, 3, padding=1)
-        self.conv_shortcut = (
-            _CausalConv3d(in_dim, out_dim, 1) if in_dim != out_dim else None
-        )
+        self.conv_shortcut = _CausalConv3d(in_dim, out_dim, 1) if in_dim != out_dim else None
         self._silu = _SiLU()
 
     def forward(self, op: builder.OpBuilder, x):
@@ -205,8 +221,8 @@ class _AttentionBlock(nn.Module):
         q, k, v = op.Split(qkv, num_outputs=3, axis=-1, _outputs=3)
 
         # Scaled dot-product attention
-        scale = self._dim ** -0.5
-        attn = op.Attention(q, k, v, scale=scale, num_heads=1)
+        scale = self._dim**-0.5
+        attn = op.Attention(q, k, v, scale=scale, q_num_heads=1, kv_num_heads=1)
 
         # Reshape back: (B*T, 1, H*W, C) → (B*T, C, H, W)
         attn = op.Transpose(
@@ -227,7 +243,7 @@ class _AttentionBlock(nn.Module):
 
 
 class _MidBlock(nn.Module):
-    """Middle block: ResNet → (Attention → ResNet) × num_layers."""
+    """Middle block: ResNet -> (Attention -> ResNet) x num_layers."""
 
     def __init__(self, dim: int, num_layers: int = 1):
         super().__init__()
@@ -282,7 +298,9 @@ class _Resample(nn.Module):
             self.resample = _Downsample2d(dim)
         elif mode == "downsample3d":
             self.resample = _Downsample2d(dim)
-            self.time_conv = _CausalConv3d(dim, dim, (3, 1, 1), stride=(2, 1, 1), padding=(0, 0, 0))
+            self.time_conv = _CausalConv3d(
+                dim, dim, (3, 1, 1), stride=(2, 1, 1), padding=(0, 0, 0)
+            )
         elif mode == "upsample2d":
             self.resample = _Conv2d(dim, dim // 2, kernel_size=3, padding=1)
         elif mode == "upsample3d":
@@ -302,7 +320,9 @@ class _Resample(nn.Module):
             x = self.time_conv(op, x)
             # time_conv output: (B, 2C, T, H, W) → reshape to (B, 2, C, T, H, W)
             two = op.Constant(value_ints=[2])
-            x = op.Reshape(x, op.Concat(b_shape, two, c_shape, t_shape, h_shape, w_shape, axis=0))
+            x = op.Reshape(
+                x, op.Concat(b_shape, two, c_shape, t_shape, h_shape, w_shape, axis=0)
+            )
             # Interleave: stack dim=0 and dim=1 along temporal → (B, C, T*2, H, W)
             x0 = op.Gather(x, op.Constant(value_ints=[0]), axis=1)
             x1 = op.Gather(x, op.Constant(value_ints=[1]), axis=1)
@@ -461,9 +481,7 @@ class _Decoder3d(nn.Module):
             upsample_mode = None
             if i != len(dim_mult) - 1:
                 upsample_mode = "upsample3d" if temperal_upsample[i] else "upsample2d"
-            self.up_blocks.append(
-                _UpBlock(in_dim, out_dim, num_res_blocks, upsample_mode)
-            )
+            self.up_blocks.append(_UpBlock(in_dim, out_dim, num_res_blocks, upsample_mode))
 
         self.norm_out = _RMSNorm3d(dims[-1])
         self.conv_out = _CausalConv3d(dims[-1], 3, 3, padding=1)
@@ -506,19 +524,58 @@ class AutoencoderKLQwenImageModel(nn.Module):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Map diffusers weight names to our ONNX model parameter names.
+        """Map diffusers weight names to ONNX model parameter names.
 
-        The diffusers model uses nn.ModuleList for down_blocks (a flat list
-        containing ResidualBlocks, AttentionBlocks, and Resample layers) and
-        up_blocks (each an UpBlock with resnets and upsamplers).
-        Our naming matches the diffusers structure closely.
+        Key naming differences (onnxscript nn.Module vs PyTorch nn.Module):
+        - Encoder down_blocks: flat ModuleList, names match (down_blocks.{i}.*)
+        - MidBlock: attentions.{i} → {i}, resnets.{j} (j>=1) → {j}
+        - Decoder up_blocks: up_blocks.{i}.resnets.{j} → {i}.{j}
+        - Decoder upsamplers: resample.1.* → resample.* (drop Sequential index)
         """
+        import re
+
         new_state_dict: dict[str, torch.Tensor] = {}
         for name, tensor in state_dict.items():
             new_name = name
-            # QwenImageRMS_norm gamma → our _RMSNorm3d gamma
-            # The names should already match since we use the same attribute names
-            # CausalConv3d weight/bias → _CausalConv3d weight/bias
-            # Conv2d weight/bias → _Conv2d weight/bias
+
+            # Encoder: down_blocks.{i}.* → {i}.* (onnxscript drops ModuleList prefix)
+            new_name = re.sub(
+                r"encoder\.down_blocks\.(\d+)\.",
+                r"encoder.\1.",
+                new_name,
+            )
+            # Encoder Resample: resample.1.* → resample.conv.* (Sequential index → named conv)
+            new_name = re.sub(
+                r"(encoder\.\d+)\.resample\.1\.",
+                r"\1.resample.conv.",
+                new_name,
+            )
+
+            # MidBlock: attentions.{i}.* → {i}.*
+            new_name = re.sub(
+                r"((?:encoder|decoder)\.mid_block)\.attentions\.(\d+)\.",
+                r"\1.\2.",
+                new_name,
+            )
+            # MidBlock: resnets.{i}.* (for i>=1) → {i}.*
+            new_name = re.sub(
+                r"((?:encoder|decoder)\.mid_block)\.resnets\.([1-9]\d*)\.",
+                r"\1.\2.",
+                new_name,
+            )
+
+            # Decoder up_blocks: up_blocks.{i}.resnets.{j}.* → {i}.{j}.*
+            new_name = re.sub(
+                r"decoder\.up_blocks\.(\d+)\.resnets\.(\d+)\.",
+                r"decoder.\1.\2.",
+                new_name,
+            )
+            # Decoder upsamplers: up_blocks.{i}.upsamplers.{j}.resample.1.* → {i}.upsamplers.{j}.resample.*
+            new_name = re.sub(
+                r"decoder\.up_blocks\.(\d+)\.upsamplers\.(\d+)\.resample\.1\.",
+                r"decoder.\1.upsamplers.\2.resample.",
+                new_name,
+            )
+
             new_state_dict[new_name] = tensor
         return new_state_dict
