@@ -525,7 +525,7 @@ def build_diffusers_pipeline(
         resolved_task = get_task(task_name)
 
         if hasattr(resolved_task, "build_package"):
-            sub_pkg = resolved_task.build_package(module_class, config, opset_version)
+            sub_pkg = resolved_task.build_package(model_module, config, opset_version)
             for sub_name, sub_model in sub_pkg.items():
                 _optimize(sub_model)
                 sub_model.graph.name = f"{model_id}/{component_name}/{sub_name}"
