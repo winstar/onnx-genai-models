@@ -18,9 +18,9 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import torch
 from onnxscript import nn
-from onnxscript._internal import builder
 
 from onnx_genai_models._diffusers_configs import UNet2DConfig
 from onnx_genai_models.models.vae import _Conv2d, _GroupNorm, _Linear, _SiLU
@@ -519,7 +519,6 @@ class UNet2DConditionModel(nn.Module):
         half_dim = self.time_proj_dim // 2
         exponent = -math.log(10000.0) / half_dim
         # Create frequency array as constant
-        import numpy as np
         freqs = np.exp(np.arange(half_dim) * exponent).astype(np.float32)
         freq_const = op.Constant(value_floats=freqs.tolist())
 

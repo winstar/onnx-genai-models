@@ -14,9 +14,9 @@ from __future__ import annotations
 import dataclasses
 import math
 
+import numpy as np
 import torch
 from onnxscript import nn
-from onnxscript._internal import builder
 
 from onnx_genai_models.models.dit import (
     _AdaLayerNormOutput,
@@ -211,7 +211,6 @@ class SD3Transformer2DModel(nn.Module):
     def _get_timestep_embedding(self, op, timestep):
         half_dim = self.time_proj_dim // 2
         exponent = -math.log(10000.0) / half_dim
-        import numpy as np
         freqs = np.exp(np.arange(half_dim) * exponent).astype(np.float32)
         freq_const = op.Constant(value_floats=freqs.tolist())
         t = op.Cast(timestep, to=1)
@@ -399,7 +398,6 @@ class FluxTransformer2DModel(nn.Module):
     def _get_timestep_embedding(self, op, timestep):
         half_dim = self.time_proj_dim // 2
         exponent = -math.log(10000.0) / half_dim
-        import numpy as np
         freqs = np.exp(np.arange(half_dim) * exponent).astype(np.float32)
         freq_const = op.Constant(value_floats=freqs.tolist())
         t = op.Cast(timestep, to=1)

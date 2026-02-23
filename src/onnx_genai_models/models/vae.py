@@ -428,8 +428,8 @@ class AutoencoderKLModel(nn.Module):
     with "encoder" and "decoder" components.
     """
 
-    default_task = "vae"
-    category = "autoencoder"
+    default_task: str = "vae"
+    category: str = "autoencoder"
 
     def __init__(self, config: VAEConfig):
         super().__init__()

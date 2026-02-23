@@ -17,10 +17,10 @@ HF weight naming:
 from __future__ import annotations
 
 import math
+import numpy as np
 
 import torch
 from onnxscript import nn
-from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components._common import Embedding, LayerNorm, Linear
@@ -132,8 +132,6 @@ def _create_alibi_bias(op, num_heads: int, seq_len, total_len):
     where bias[0, h, i, j] = -slope_h * |position_i - position_j|.
     Slopes are geometrically spaced: 2^(-8/num_heads * (h+1)).
     """
-    import numpy as np
-
     # Compute slopes
     closest_power_of_2 = 2 ** math.floor(math.log2(num_heads))
     base = 2 ** (-(2 ** -(math.log2(closest_power_of_2) - 3)))

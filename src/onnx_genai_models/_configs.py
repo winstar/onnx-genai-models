@@ -134,6 +134,7 @@ SUPPORTED_ARCHITECTURES = {
     "vit",
     "wav2vec2",
     "wavlm",
+    "whisper",
     "xlm-roberta",
     "xlnet",
     "yi",

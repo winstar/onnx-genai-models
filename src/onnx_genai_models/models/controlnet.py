@@ -18,10 +18,11 @@ HF diffusers class: ControlNetModel
 from __future__ import annotations
 
 import dataclasses
+import math
 
+import numpy as np
 import torch
 from onnxscript import nn
-from onnxscript._internal import builder
 
 from onnx_genai_models.models.unet import (
     _Conv2d,
@@ -177,12 +178,9 @@ class ControlNetModel(nn.Module):
             down_block_res_samples: List of residuals for UNet down blocks
             mid_block_res_sample: Residual for UNet mid block
         """
-        import math
-
         # Time embedding
         half_dim = self.time_proj_dim // 2
         exponent = -math.log(10000.0) / half_dim
-        import numpy as np
         freqs = np.exp(np.arange(half_dim) * exponent).astype(np.float32)
         freq_const = op.Constant(value_floats=freqs.tolist())
         t = op.Cast(timestep, to=1)

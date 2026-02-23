@@ -13,7 +13,6 @@ import dataclasses
 
 import torch
 from onnxscript import nn
-from onnxscript._internal import builder
 
 from onnx_genai_models.models.vae import _Conv2d, _GroupNorm, _Linear, _SiLU
 

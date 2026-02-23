@@ -19,9 +19,9 @@ from __future__ import annotations
 import dataclasses
 import math
 
+import numpy as np
 import torch
 from onnxscript import nn
-from onnxscript._internal import builder
 
 from onnx_genai_models.models.unet import _Linear
 from onnx_genai_models.models.vae import _Conv2d, _SiLU
@@ -306,7 +306,6 @@ class DiTTransformer2DModel(nn.Module):
         """Sinusoidal timestep embedding."""
         half_dim = self.time_proj_dim // 2
         exponent = -math.log(10000.0) / half_dim
-        import numpy as np
         freqs = np.exp(np.arange(half_dim) * exponent).astype(np.float32)
         freq_const = op.Constant(value_floats=freqs.tolist())
         t = op.Cast(timestep, to=1)
