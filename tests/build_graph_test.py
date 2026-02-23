@@ -886,3 +886,30 @@ class TestBuildUNetGraph:
         assert has_time_emb, "Should have time embedding initializers"
         assert has_conv, "Should have conv initializers"
         assert has_mid, "Should have mid block initializers"
+
+
+class TestBuildDiTGraph:
+    """Verify DiT transformer denoiser graph construction."""
+
+    def test_dit_graph_builds(self):
+        from onnx_genai_models.models.dit import DiTConfig, DiTTransformer2DModel
+        from onnx_genai_models.tasks import DenoisingTask
+
+        config = DiTConfig(
+            in_channels=4, out_channels=4, patch_size=2,
+            hidden_size=64, num_layers=2, num_attention_heads=4,
+            cross_attention_dim=32, caption_channels=32,
+            sample_size=8,
+        )
+        module = DiTTransformer2DModel(config)
+        task = DenoisingTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "sample" in input_names
+        assert "timestep" in input_names
+        assert "encoder_hidden_states" in input_names
+
+        output_names = {out.name for out in model.graph.outputs}
+        assert "noise_pred" in output_names
