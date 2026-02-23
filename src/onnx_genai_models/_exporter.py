@@ -174,6 +174,7 @@ def _create_default_registry() -> ModelRegistry:
     from onnx_genai_models.models.gpt2 import GPT2CausalLMModel
     from onnx_genai_models.models.opt import OPTCausalLMModel
     from onnx_genai_models.models.t5 import T5ForConditionalGeneration
+    from onnx_genai_models.models.vit import ViTModel
 
     reg = ModelRegistry()
     for name, cls in {
@@ -246,6 +247,8 @@ def _create_default_registry() -> ModelRegistry:
         "opt": OPTCausalLMModel,
         # === Encoder-decoder ===
         "t5": T5ForConditionalGeneration,
+        # === Vision ===
+        "vit": ViTModel,
     }.items():
         reg.register(name, cls)
     return reg

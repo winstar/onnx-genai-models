@@ -69,6 +69,7 @@ SUPPORTED_ARCHITECTURES = {
     "stablelm",
     "starcoder2",
     "t5",
+    "vit",
     "youtu",
 }
 
@@ -193,6 +194,11 @@ class ArchitectureConfig(BaseModelConfig):
     # MRoPE config (for multimodal position encoding)
     mrope_section: list[int] | None = None
 
+    # Standalone vision config
+    image_size: int = 224
+    patch_size: int = 16
+    num_channels: int = 3
+
     # Audio config (for multimodal models like Phi4-MM)
     audio_attention_dim: int | None = None
     audio_attention_heads: int | None = None
@@ -234,7 +240,7 @@ class ArchitectureConfig(BaseModelConfig):
                 getattr(config, "num_key_value_heads", config.num_attention_heads)
             ),
             num_hidden_layers=config.num_hidden_layers,
-            vocab_size=config.vocab_size,
+            vocab_size=getattr(config, "vocab_size", None) or 0,
             hidden_size=config.hidden_size,
             intermediate_size=(
                 getattr(config, "intermediate_size", None)
@@ -299,7 +305,7 @@ class ArchitectureConfig(BaseModelConfig):
                     rope_scaling.get("original_max_position_embeddings", None),
                 )
             ),
-            max_position_embeddings=config.max_position_embeddings,
+            max_position_embeddings=getattr(config, "max_position_embeddings", 0),
             tie_word_embeddings=(
                 getattr(config, "tie_word_embeddings", None)
                 if getattr(config, "tie_word_embeddings", None) is not None
@@ -317,6 +323,10 @@ class ArchitectureConfig(BaseModelConfig):
             num_decoder_layers=getattr(config, "num_decoder_layers", None),
             relative_attention_num_buckets=getattr(config, "relative_attention_num_buckets", 32),
             relative_attention_max_distance=getattr(config, "relative_attention_max_distance", 128),
+            # Standalone vision
+            image_size=getattr(config, "image_size", 224),
+            patch_size=getattr(config, "patch_size", 16),
+            num_channels=getattr(config, "num_channels", 3),
         )
 
         # Vision config (from multimodal models)

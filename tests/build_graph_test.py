@@ -352,6 +352,37 @@ class TestBuildSeq2SeqGraph:
         assert "logits" in dec_outputs
 
 
+# === Vision model configs ===
+_VISION_MODEL_CONFIGS: list[tuple[str, dict]] = [
+    ("vit", {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
+]
+
+_VISION_MODEL_PARAMS = [
+    pytest.param(model_type, overrides, id=model_type)
+    for model_type, overrides in _VISION_MODEL_CONFIGS
+]
+
+
+@pytest.mark.parametrize("model_type,config_overrides", _VISION_MODEL_PARAMS)
+class TestBuildVisionGraph:
+    """Verify that vision model types build valid ONNX graphs."""
+
+    def test_graph_builds_without_weights(self, model_type: str, config_overrides: dict):
+        config = _base_config(**config_overrides)
+        model_cls = registry.get(model_type)
+        module = model_cls(config)
+        task_name = _default_task_for_model(model_type)
+        task = get_task(task_name)
+        model = task.build_graph(module, config, opset_version=23)
+
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "pixel_values" in input_names
+
+        output_names = {out.name for out in model.graph.outputs}
+        assert "last_hidden_state" in output_names
+
+
 class TestBuildGraphLoRA:
     """Verify LoRA-specific structure in Phi4MM graph."""
 

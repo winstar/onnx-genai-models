@@ -35,6 +35,8 @@ __all__ = [
     "Qwen3VLTextModel",
     "QwenCausalLMModel",
     "SmolLM3CausalLMModel",
+    "T5ForConditionalGeneration",
+    "ViTModel",
     "WhisperForConditionalGeneration",
 ]
 
@@ -69,4 +71,6 @@ from onnx_genai_models.models.qwen import (
     QwenCausalLMModel,
 )
 from onnx_genai_models.models.smollm import SmolLM3CausalLMModel
+from onnx_genai_models.models.t5 import T5ForConditionalGeneration
+from onnx_genai_models.models.vit import ViTModel
 from onnx_genai_models.models.whisper import WhisperForConditionalGeneration

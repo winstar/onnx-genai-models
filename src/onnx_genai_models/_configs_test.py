@@ -122,6 +122,7 @@ class TestArchitectureConfig:
             "stablelm",
             "starcoder2",
             "t5",
+            "vit",
             "youtu",
         }
         assert expected == SUPPORTED_ARCHITECTURES
