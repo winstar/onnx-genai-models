@@ -233,8 +233,8 @@ See the **writing-tests** skill for full details.  At minimum:
    # Single model
    onnx-genai-models build --model org/my-small-model mymodel/output
 
-   # Multi-component (encoder-decoder or multimodal)
-   onnx-genai-models build --model org/my-small-model mymodel/output --split-components
+   # Multi-component (encoder-decoder) — produces separate encoder.onnx + decoder.onnx
+   onnx-genai-models build --model org/my-small-model mymodel/output
    ```
    The task is auto-detected from the model type. Use `--task` to override
    if needed (e.g. `--task text-generation`).

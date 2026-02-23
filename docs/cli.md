@@ -25,7 +25,6 @@ automatically use `speech-to-text`, and standard LLMs use `text-generation`.
 | `--external-data FORMAT` | External data format: `onnx` (default), `safetensors`. |
 | `--max-shard-size SIZE` | Maximum shard size for safetensors (e.g. `5GB`). |
 | `--no-weights` | Export graph structure only, without weight data. |
-| `--split-components` | Save multi-component models separately (e.g. encoder + decoder). |
 | `--dtype DTYPE` | Override model dtype: `f16`, `bf16`, `f32`. |
 | `--trust-remote-code` | Trust remote code when loading the HuggingFace model config. |
 | `--optimize [RULES]` | Apply rewrite rules after building. Use alone for all rules, or specify comma-separated names (e.g. `--optimize=group_query_attention,skip_norm`). |
@@ -46,8 +45,8 @@ onnx-genai-models build --config /path/to/model/ output_dir/
 # Export with safetensors external data
 onnx-genai-models build --model Qwen/Qwen2.5-0.5B output_dir/ --external-data safetensors
 
-# Split encoder-decoder into separate models
-onnx-genai-models build --model openai/whisper-tiny output_dir/ --split-components
+# Build encoder-decoder model (produces encoder.onnx + decoder.onnx)
+onnx-genai-models build --model openai/whisper-tiny output_dir/
 
 # Build a diffusers pipeline (auto-detected)
 onnx-genai-models build --model Qwen/Qwen-Image-2512 output_dir/

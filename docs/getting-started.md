@@ -35,7 +35,8 @@ pip install -e ".[testing]"
 from onnx_genai_models import build
 import onnx_ir as ir
 
-model = build("meta-llama/Llama-3.2-1B")
+pkg = build("meta-llama/Llama-3.2-1B")
+model = pkg["model"]
 ir.save(model, "llama-3.2-1b.onnx", external_data="llama-3.2-1b.onnx.data")
 ```
 
@@ -60,6 +61,7 @@ config = ArchitectureConfig(
 )
 
 model = build_from_module(CausalLMModel(config), config)
+model["model"]  # ir.Model
 ```
 
 ### Build a multi-component model
@@ -81,16 +83,16 @@ pkg.save("/output/whisper/")
 from onnx_genai_models import build
 
 # Encoder-only (BERT)
-model = build("bert-base-uncased")
+pkg = build("bert-base-uncased")
 
 # Encoder-decoder (T5)
-model = build("google-t5/t5-small")
+pkg = build("google-t5/t5-small")
 
 # Multimodal (LLaVA)
-model = build("llava-hf/llava-1.5-7b-hf")
+pkg = build("llava-hf/llava-1.5-7b-hf")
 
 # Audio encoder (Wav2Vec2)
-model = build("facebook/wav2vec2-base")
+pkg = build("facebook/wav2vec2-base")
 ```
 
 ### Extensibility
@@ -121,7 +123,8 @@ from onnxscript.rewriter import rewrite
 from onnx_genai_models import build
 from onnx_genai_models.rewrite_rules import group_query_attention_rules, skip_norm_rules
 
-model = build("Qwen/Qwen2.5-0.5B")
+pkg = build("Qwen/Qwen2.5-0.5B")
+model = pkg["model"]
 rewrite(model, pattern_rewrite_rules=group_query_attention_rules())
 rewrite(model, pattern_rewrite_rules=skip_norm_rules())
 ```

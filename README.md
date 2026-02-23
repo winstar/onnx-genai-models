@@ -31,8 +31,8 @@ multi-component export for pipelines.
 | **Diffusion** | Stable Diffusion (UNet + VAE + ControlNet), Flux, SD3, DiT, QwenImage |
 | **Adapters** | T2I-Adapter, IP-Adapter |
 
-Supports **112 Transformers model types** and **5 Diffusers component types**
-across **14 task types** and **45+ reusable components**.
+Supports **130 Transformers model types** and **5 Diffusers component types**
+across **14 task types** and **56+ reusable components**.
 
 See the [model documentation](https://onnx-genai-models.readthedocs.io/en/latest/models/index.html) for the complete list.
 
@@ -56,8 +56,9 @@ pip install -e ".[testing]"
 from onnx_genai_models import build
 import onnx_ir as ir
 
-# Build a single model with weights
-model = build("meta-llama/Llama-3.2-1B")
+# Build a model package with weights
+pkg = build("meta-llama/Llama-3.2-1B")
+model = pkg["model"]
 ir.save(model, "llama-3.2-1b.onnx", external_data="llama-3.2-1b.onnx.data")
 ```
 
@@ -73,8 +74,8 @@ onnx-genai-models build --model meta-llama/Llama-3.2-1B output_dir/ --no-weights
 # Build a diffusers pipeline (all components)
 onnx-genai-models build --model Qwen/Qwen-Image-2512 output_dir/
 
-# Split encoder-decoder into separate models
-onnx-genai-models build --model openai/whisper-tiny output_dir/ --split-components
+# Build encoder-decoder model (produces encoder.onnx + decoder.onnx)
+onnx-genai-models build --model openai/whisper-tiny output_dir/
 
 # Specify dtype
 onnx-genai-models build --model meta-llama/Llama-3.2-1B output_dir/ --dtype f16
