@@ -242,13 +242,19 @@ def _create_default_registry() -> ModelRegistry:
         "whisper": WhisperForConditionalGeneration,
         # === Encoder-only ===
         "bert": BertModel,
+        "electra": BertModel,
         "roberta": BertModel,
+        "xlm-roberta": BertModel,
         # === Absolute positional embeddings (non-RoPE) ===
         "gpt2": GPT2CausalLMModel,
         "opt": OPTCausalLMModel,
         # === Encoder-decoder ===
         "bart": BartForConditionalGeneration,
+        "m2m_100": BartForConditionalGeneration,
+        "marian": BartForConditionalGeneration,
         "mbart": BartForConditionalGeneration,
+        "mt5": T5ForConditionalGeneration,
+        "pegasus": BartForConditionalGeneration,
         "t5": T5ForConditionalGeneration,
         # === Vision ===
         "vit": ViTModel,

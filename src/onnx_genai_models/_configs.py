@@ -19,6 +19,7 @@ SUPPORTED_ARCHITECTURES = {
     "diffllama",
     "doge",
     "dots1",
+    "electra",
     "ernie4_5",
     "exaone4",
     "gemma",
@@ -36,11 +37,14 @@ SUPPORTED_ARCHITECTURES = {
     "internlm2",
     "llama",
     "llama4_text",
+    "m2m_100",
+    "marian",
     "mbart",
     "ministral",
     "ministral3",
     "mistral",
     "mixtral",
+    "mt5",
     "nanochat",
     "nemotron",
     "olmo",
@@ -48,6 +52,7 @@ SUPPORTED_ARCHITECTURES = {
     "olmo3",
     "olmoe",
     "opt",
+    "pegasus",
     "phi",
     "phi3",
     "phi3small",
@@ -72,6 +77,7 @@ SUPPORTED_ARCHITECTURES = {
     "starcoder2",
     "t5",
     "vit",
+    "xlm-roberta",
     "youtu",
 }
 
@@ -247,6 +253,8 @@ class ArchitectureConfig(BaseModelConfig):
             intermediate_size=(
                 getattr(config, "intermediate_size", None)
                 or getattr(config, "n_inner", None)
+                or getattr(config, "encoder_ffn_dim", None)
+                or getattr(config, "decoder_ffn_dim", None)
                 or 4 * config.hidden_size
             ),
             hidden_act=(
@@ -322,7 +330,10 @@ class ArchitectureConfig(BaseModelConfig):
             # Encoder-specific
             type_vocab_size=getattr(config, "type_vocab_size", 0),
             # Encoder-decoder
-            num_decoder_layers=getattr(config, "num_decoder_layers", None),
+            num_decoder_layers=(
+                getattr(config, "num_decoder_layers", None)
+                or getattr(config, "decoder_layers", None)
+            ),
             relative_attention_num_buckets=getattr(config, "relative_attention_num_buckets", 32),
             relative_attention_max_distance=getattr(config, "relative_attention_max_distance", 128),
             # Standalone vision

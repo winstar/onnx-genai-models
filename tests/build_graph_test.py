@@ -257,7 +257,9 @@ class TestBuildGraph:
 # === Encoder-only model configs ===
 _ENCODER_MODEL_CONFIGS: list[tuple[str, dict]] = [
     ("bert", {"hidden_act": "gelu", "type_vocab_size": 2}),
+    ("electra", {"hidden_act": "gelu", "type_vocab_size": 2}),
     ("roberta", {"hidden_act": "gelu", "type_vocab_size": 1}),
+    ("xlm-roberta", {"hidden_act": "gelu", "type_vocab_size": 1}),
 ]
 
 _ENCODER_MODEL_PARAMS = [
@@ -310,6 +312,9 @@ class TestBuildEncoderGraph:
 # === Encoder-decoder model configs ===
 _SEQ2SEQ_MODEL_CONFIGS: list[tuple[str, dict]] = [
     ("bart", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
+    ("marian", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
+    ("mt5", {"hidden_act": "relu", "num_decoder_layers": 2}),
+    ("pegasus", {"hidden_act": "relu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
     ("t5", {"hidden_act": "relu", "num_decoder_layers": 2}),
 ]
 
