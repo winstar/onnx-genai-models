@@ -21,6 +21,7 @@ from __future__ import annotations
 __all__ = [
     "AudioFeatureExtractionTask",
     "CausalLMTask",
+    "DenoisingTask",
     "FeatureExtractionTask",
     "ImageClassificationTask",
     "ModelTask",
@@ -37,6 +38,7 @@ __all__ = [
 from onnx_genai_models.tasks._audio_feature_extraction import AudioFeatureExtractionTask
 from onnx_genai_models.tasks._base import ModelTask
 from onnx_genai_models.tasks._causal_lm import CausalLMTask
+from onnx_genai_models.tasks._denoising import DenoisingTask
 from onnx_genai_models.tasks._feature_extraction import FeatureExtractionTask
 from onnx_genai_models.tasks._image_classification import ImageClassificationTask
 from onnx_genai_models.tasks._multimodal import MultiModalTask
@@ -54,6 +56,7 @@ from onnx_genai_models.tasks._vision_language import (
 
 TASK_REGISTRY: dict[str, type[ModelTask]] = {
     "audio-feature-extraction": AudioFeatureExtractionTask,
+    "denoising": DenoisingTask,
     "feature-extraction": FeatureExtractionTask,
     "image-classification": ImageClassificationTask,
     "seq2seq": Seq2SeqTask,

@@ -834,3 +834,55 @@ class TestBuildAudioGraph:
         has_attention = any("attention" in n for n in init_names)
         assert has_feature_extractor, "Should have feature extractor initializers"
         assert has_attention, "Should have attention initializers"
+
+
+class TestBuildUNetGraph:
+    """Verify UNet2DConditionModel graph construction."""
+
+    def _unet_config(self):
+        from onnx_genai_models._diffusers_configs import UNet2DConfig
+        return UNet2DConfig(
+            in_channels=4,
+            out_channels=4,
+            block_out_channels=(32, 64),
+            layers_per_block=1,
+            norm_num_groups=32,
+            cross_attention_dim=32,
+            attention_head_dim=8,
+        )
+
+    def test_unet_graph_builds(self):
+        from onnx_genai_models.models.unet import UNet2DConditionModel
+        from onnx_genai_models.tasks import DenoisingTask
+
+        config = self._unet_config()
+        module = UNet2DConditionModel(config)
+        task = DenoisingTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "sample" in input_names
+        assert "timestep" in input_names
+        assert "encoder_hidden_states" in input_names
+
+        output_names = {out.name for out in model.graph.outputs}
+        assert "noise_pred" in output_names
+
+    def test_unet_has_initializers(self):
+        from onnx_genai_models.models.unet import UNet2DConditionModel
+        from onnx_genai_models.tasks import DenoisingTask
+
+        config = self._unet_config()
+        module = UNet2DConditionModel(config)
+        task = DenoisingTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        init_names = list(model.graph.initializers)
+        assert len(init_names) > 0
+        has_time_emb = any("time_embedding" in n for n in init_names)
+        has_conv = any("conv" in n for n in init_names)
+        has_mid = any("mid_block" in n for n in init_names)
+        assert has_time_emb, "Should have time embedding initializers"
+        assert has_conv, "Should have conv initializers"
+        assert has_mid, "Should have mid block initializers"

@@ -41,6 +41,7 @@ __all__ = [
     "QwenCausalLMModel",
     "SmolLM3CausalLMModel",
     "T5ForConditionalGeneration",
+    "UNet2DConditionModel",
     "ViTModel",
     "Wav2Vec2Model",
     "WhisperForConditionalGeneration",
@@ -83,6 +84,7 @@ from onnx_genai_models.models.qwen import (
 )
 from onnx_genai_models.models.smollm import SmolLM3CausalLMModel
 from onnx_genai_models.models.t5 import T5ForConditionalGeneration
+from onnx_genai_models.models.unet import UNet2DConditionModel
 from onnx_genai_models.models.vit import ViTModel
 from onnx_genai_models.models.wav2vec2 import Wav2Vec2Model
 from onnx_genai_models.models.whisper import WhisperForConditionalGeneration
