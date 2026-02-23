@@ -33,6 +33,12 @@ def relu(op: builder.OpBuilder, x):
     return op.Relu(x)
 
 
+def relu2(op: builder.OpBuilder, x):
+    """Squared ReLU activation: relu(x)^2."""
+    r = op.Relu(x)
+    return op.Mul(r, r)
+
+
 def quick_gelu(op: builder.OpBuilder, x):
     """QuickGELU activation: x * sigmoid(1.702 * x)."""
     return op.Mul(x, op.Sigmoid(op.Mul(1.702, x)))
@@ -71,6 +77,7 @@ ACT2FN: OrderedDict[str, callable] = OrderedDict(
         "mish": mish,
         "quick_gelu": quick_gelu,
         "relu": relu,
+        "relu2": relu2,
         "sigmoid": sigmoid,
         "silu": silu,
         "swish": silu,

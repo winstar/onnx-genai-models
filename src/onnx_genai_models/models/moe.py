@@ -162,6 +162,28 @@ class GPTOSSCausalLMModel(CausalLMModel):
         return super().preprocess_weights(state_dict)
 
 
+class MoECausalLMModel(CausalLMModel):
+    """Generic Mixture of Experts causal language model.
+
+    Compatible with Mixtral, Qwen2-MoE, Qwen3-MoE, OLMoE, GraniteMoE, and
+    other standard MoE architectures using top-k sparse routing.
+    """
+
+    category: str = "Mixture of Experts"
+
+    def __init__(self, config: ArchitectureConfig):
+        nn.Module.__init__(self)
+        self.config = config
+        self.model = MoETextModel(config)
+        self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=False)
+
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
+        state_dict = _rename_moe_expert_weights(state_dict)
+        return super().preprocess_weights(state_dict)
+
+
 def _rename_moe_expert_weights(
     state_dict: dict[str, torch.Tensor],
 ) -> dict[str, torch.Tensor]:

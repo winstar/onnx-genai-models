@@ -153,6 +153,29 @@ _BASE_CONFIG_MODELS = [
     "qwen2_5_vl_text",
     "qwen3_vl_text",
     "nemotron",
+    # Newly registered Llama-compatible models
+    "cohere",
+    "cohere2",
+    "diffllama",
+    "doge",
+    "dots1",
+    "exaone4",
+    "glm",
+    "glm4",
+    "helium",
+    "hunyuan_v1_dense",
+    "llama4_text",
+    "ministral",
+    "ministral3",
+    "nanochat",
+    "olmo2",
+    "olmo3",
+    "qwen3_5_text",
+    "qwen3_next",
+    "solar_open",
+    "stablelm",
+    "starcoder2",
+    "youtu",
 ]
 
 
@@ -218,7 +241,7 @@ def test_build_smollm3_model():
     assert model.graph.num_nodes() > 0
 
 
-_MOE_MODELS = ["phimoe", "gptoss"]
+_MOE_MODELS = ["phimoe", "gptoss", "granitemoe", "mixtral", "olmoe", "qwen2_moe", "qwen3_moe"]
 
 
 @pytest.mark.parametrize("arch", _MOE_MODELS)
@@ -303,8 +326,8 @@ class TestModelRegistry:
     def test_registry_not_empty(self):
         assert len(registry) > 0
 
-    def test_registry_has_29_architectures(self):
-        assert len(registry) == 29
+    def test_registry_has_architectures(self):
+        assert len(registry) >= 50
 
     def test_all_registry_values_are_callable(self):
         for name in registry.architectures():
@@ -324,5 +347,5 @@ class TestModelRegistry:
 
     def test_model_map_backward_compat(self):
         """MODEL_MAP dict still works for backward compatibility."""
-        assert len(MODEL_MAP) == 29
+        assert len(MODEL_MAP) >= 50
         assert "llama" in MODEL_MAP

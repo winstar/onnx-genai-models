@@ -64,9 +64,33 @@ _LONGROPE_FACTORS = [1.0] * (int(_TINY_HEAD_DIM * 0.5) // 2)  # 4 factors for di
 
 # Each entry: (model_type, config_overrides)
 _MODEL_CONFIGS: list[tuple[str, dict]] = [
+    # === Text Generation (Llama-compatible) ===
     ("llama", {}),
     ("mistral", {}),
     ("qwen2", {}),
+    ("cohere", {"tie_word_embeddings": True}),
+    ("cohere2", {"tie_word_embeddings": True}),
+    ("diffllama", {}),
+    ("doge", {}),
+    ("dots1", {}),
+    ("exaone4", {}),
+    ("glm", {"attn_qkv_bias": True, "attn_o_bias": True}),
+    ("glm4", {"attn_qkv_bias": True, "attn_o_bias": True}),
+    ("helium", {}),
+    ("hunyuan_v1_dense", {}),
+    ("llama4_text", {}),
+    ("ministral", {}),
+    ("ministral3", {}),
+    ("nanochat", {"hidden_act": "relu2"}),
+    ("olmo2", {}),
+    ("olmo3", {}),
+    ("qwen3_5_text", {}),
+    ("qwen3_next", {}),
+    ("solar_open", {}),
+    ("stablelm", {"partial_rotary_factor": 0.25}),
+    ("starcoder2", {"hidden_act": "gelu_pytorch_tanh", "tie_word_embeddings": True}),
+    ("youtu", {"tie_word_embeddings": True}),
+    # === Text Generation (architecture-specific) ===
     ("gemma", {"attn_qkv_bias": True, "attn_o_bias": True}),
     ("gemma2", {"attn_qkv_bias": True, "attn_o_bias": True}),
     ("gemma3_text", {
@@ -143,6 +167,8 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
         },
     ),
     ("qwen3_vl_text", {"attn_qk_norm": True}),
+    ("smollm3", {}),
+    # === Mixture of Experts ===
     (
         "phimoe",
         {
@@ -157,7 +183,11 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
             "original_max_position_embeddings": 128,
         },
     ),
-    ("smollm3", {}),
+    ("granitemoe", {"num_local_experts": 4, "num_experts_per_tok": 2}),
+    ("mixtral", {"num_local_experts": 4, "num_experts_per_tok": 2}),
+    ("olmoe", {"num_local_experts": 4, "num_experts_per_tok": 2}),
+    ("qwen2_moe", {"num_local_experts": 4, "num_experts_per_tok": 2, "attn_qkv_bias": True}),
+    ("qwen3_moe", {"num_local_experts": 4, "num_experts_per_tok": 2, "attn_qk_norm": True}),
 ]
 
 _MODEL_PARAMS = [

@@ -12,18 +12,37 @@ from onnx_ir import tensor_adapters
 # https://github.com/huggingface/transformers/blob/3e975acc8bf6d029ec0a54b1c5d0691489dfb051/src/transformers/models/auto/configuration_auto.py#L36
 SUPPORTED_ARCHITECTURES = {
     "chatglm",
+    "cohere",
+    "cohere2",
+    "diffllama",
+    "doge",
+    "dots1",
     "ernie4_5",
+    "exaone4",
     "gemma",
     "gemma2",
     "gemma3",
     "gemma3_text",
+    "glm",
+    "glm4",
     "gptoss",
     "granite",
+    "granitemoe",
+    "helium",
+    "hunyuan_v1_dense",
     "internlm2",
     "llama",
+    "llama4_text",
+    "ministral",
+    "ministral3",
     "mistral",
+    "mixtral",
+    "nanochat",
     "nemotron",
     "olmo",
+    "olmo2",
+    "olmo3",
+    "olmoe",
     "phi",
     "phi3",
     "phi3small",
@@ -32,12 +51,20 @@ SUPPORTED_ARCHITECTURES = {
     "phimoe",
     "qwen",
     "qwen2",
+    "qwen2_moe",
     "qwen3",
+    "qwen3_moe",
+    "qwen3_5_text",
+    "qwen3_next",
     "qwen2_5_vl",
     "qwen2_5_vl_text",
     "qwen3_vl",
     "qwen3_vl_text",
     "smollm3",
+    "solar_open",
+    "stablelm",
+    "starcoder2",
+    "youtu",
 }
 
 
@@ -202,16 +229,24 @@ class ArchitectureConfig(BaseModelConfig):
             layer_types=(getattr(config, "layer_types", None)),
             sliding_window=(getattr(config, "sliding_window", None)),
             pad_token_id=(getattr(config, "pad_token_id", 0)),
-            rms_norm_eps=(getattr(config, "rms_norm_eps", 1e-6)),
+            rms_norm_eps=(
+                getattr(config, "rms_norm_eps", None)
+                or getattr(config, "layer_norm_eps", None)
+                or getattr(config, "layer_norm_epsilon", None)
+                or 1e-6
+            ),
             attn_qkv_bias=(
                 getattr(
                     config,
                     "attention_bias",
-                    model_type in ("qwen2", "qwen2_5_vl_text"),
+                    model_type in ("qwen2", "qwen2_5_vl_text", "qwen2_moe"),
                 )
             ),
             attn_o_bias=(getattr(config, "attention_bias", False)),
-            attn_qk_norm=(model_type in ("gemma3_text", "qwen3", "qwen3_vl", "qwen3_vl_text")),
+            attn_qk_norm=(
+                model_type in ("gemma3_text", "qwen3", "qwen3_vl", "qwen3_vl_text")
+                or getattr(config, "use_qk_norm", False)
+            ),
             mlp_bias=(getattr(config, "use_mlp_bias", False)),
             rope_type=(
                 rope_scaling.get("rope_type", None)
@@ -226,7 +261,11 @@ class ArchitectureConfig(BaseModelConfig):
                 or 10_000.0
             ),
             rope_scaling=(_normalize_rope_scaling(rope_scaling) or None),
-            partial_rotary_factor=(getattr(config, "partial_rotary_factor", 1.0)),
+            partial_rotary_factor=(
+                getattr(config, "partial_rotary_factor", None)
+                or rope_scaling.get("partial_rotary_factor", None)
+                or 1.0
+            ),
             rope_local_base_freq=(
                 getattr(config, "rope_local_base_freq", None)
                 or _nested_rope_theta(rope_scaling, "sliding_attention")
@@ -245,7 +284,10 @@ class ArchitectureConfig(BaseModelConfig):
                 else getattr(parent_config, "tie_word_embeddings", False)
             ),
             # MoE
-            num_local_experts=(getattr(config, "num_local_experts", None)),
+            num_local_experts=(
+                getattr(config, "num_local_experts", None)
+                or getattr(config, "num_experts", None)
+            ),
             num_experts_per_tok=(getattr(config, "num_experts_per_tok", None)),
         )
 
