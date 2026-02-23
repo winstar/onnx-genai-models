@@ -55,7 +55,11 @@ from onnx_ir import tensor_adapters
 from onnx_ir.passes import common as common_passes
 from onnxscript import nn
 
-from onnx_genai_models._configs import ArchitectureConfig, BaseModelConfig, WhisperConfig
+from onnx_genai_models._configs import (
+    ArchitectureConfig,
+    BaseModelConfig,
+    WhisperConfig,
+)
 from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models.tasks import ModelTask, get_task
 

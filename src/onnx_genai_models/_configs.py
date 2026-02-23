@@ -181,6 +181,60 @@ def _normalize_rope_scaling(rope_scaling: dict) -> dict:
 
 
 @dataclasses.dataclass
+class VisionConfig:
+    """Configuration for the vision encoder in multimodal models.
+
+    This groups all vision-related fields that were previously scattered
+    as ``vision_*`` prefixed fields on :class:`ArchitectureConfig`.
+    """
+
+    hidden_size: int | None = None
+    intermediate_size: int | None = None
+    num_hidden_layers: int | None = None
+    num_attention_heads: int | None = None
+    image_size: int | None = None
+    patch_size: int | None = None
+    norm_eps: float = 1e-6
+    mm_tokens_per_image: int | None = None
+    image_token_id: int | None = None
+    # Qwen VL-specific
+    out_hidden_size: int | None = None
+    in_channels: int = 3
+    spatial_merge_size: int = 2
+    temporal_patch_size: int = 2
+    num_position_embeddings: int | None = None
+    deepstack_visual_indexes: list[int] | None = None
+    # MRoPE section (for multimodal position encoding)
+    mrope_section: list[int] | None = None
+    # Phi4MM image embedding
+    image_crop_size: int | None = None
+    # LoRA config
+    lora: dict | None = None
+
+
+@dataclasses.dataclass
+class AudioConfig:
+    """Configuration for the audio encoder in multimodal models.
+
+    This groups all audio-related fields that were previously scattered
+    as ``audio_*`` prefixed fields on :class:`ArchitectureConfig`.
+    """
+
+    attention_dim: int | None = None
+    attention_heads: int | None = None
+    num_blocks: int | None = None
+    linear_units: int | None = None
+    kernel_size: int | None = None
+    input_size: int | None = None
+    conv_channels: int | None = None
+    t5_bias_max_distance: int | None = None
+    projection_hidden_size: int | None = None
+    token_id: int | None = None
+    # LoRA config
+    lora: dict | None = None
+
+
+@dataclasses.dataclass
 class BaseModelConfig:
     """Base configuration shared by all model architectures.
 
@@ -292,6 +346,10 @@ class ArchitectureConfig(BaseModelConfig):
     attention_multiplier: float | None = None
     logits_scaling: float = 1.0
     residual_multiplier: float = 1.0
+
+    # Composed sub-configs (new API — preferred over flat fields)
+    vision: VisionConfig | None = None
+    audio: AudioConfig | None = None
 
     @classmethod
     def from_transformers(cls, config, parent_config=None) -> ArchitectureConfig:
@@ -422,95 +480,169 @@ class ArchitectureConfig(BaseModelConfig):
         # Vision config (from multimodal models)
         # Use parent_config (composite config) when available for vision fields
         vision_source = parent_config or config
-        vision_config = getattr(vision_source, "vision_config", None)
-        if vision_config is None:
-            vision_config = getattr(config, "vision_config", None)
-        if vision_config is not None:
+        hf_vision_config = getattr(vision_source, "vision_config", None)
+        if hf_vision_config is None:
+            hf_vision_config = getattr(config, "vision_config", None)
+
+        vision_fields: dict = {}
+        if hf_vision_config is not None:
             vc = (
-                vision_config
-                if not isinstance(vision_config, dict)
-                else type("VC", (), vision_config)()
+                hf_vision_config
+                if not isinstance(hf_vision_config, dict)
+                else type("VC", (), hf_vision_config)()
             )
-            options.update(
-                vision_hidden_size=getattr(vc, "hidden_size", None),
-                vision_intermediate_size=getattr(vc, "intermediate_size", None),
-                vision_num_hidden_layers=(
+            vision_fields.update(
+                hidden_size=getattr(vc, "hidden_size", None),
+                intermediate_size=getattr(vc, "intermediate_size", None),
+                num_hidden_layers=(
                     getattr(vc, "num_hidden_layers", None) or getattr(vc, "depth", None)
                 ),
-                vision_num_attention_heads=(
+                num_attention_heads=(
                     getattr(vc, "num_attention_heads", None) or getattr(vc, "num_heads", None)
                 ),
-                vision_image_size=getattr(vc, "image_size", None),
-                vision_patch_size=getattr(vc, "patch_size", None),
-                vision_norm_eps=getattr(vc, "layer_norm_eps", 1e-6),
+                image_size=getattr(vc, "image_size", None),
+                patch_size=getattr(vc, "patch_size", None),
+                norm_eps=getattr(vc, "layer_norm_eps", 1e-6),
                 # Qwen VL-specific vision fields
-                vision_out_hidden_size=getattr(vc, "out_hidden_size", None),
-                vision_in_channels=getattr(vc, "in_channels", 3),
+                out_hidden_size=getattr(vc, "out_hidden_size", None),
+                in_channels=getattr(vc, "in_channels", 3),
                 spatial_merge_size=getattr(vc, "spatial_merge_size", 2),
                 temporal_patch_size=getattr(vc, "temporal_patch_size", 2),
-                vision_num_position_embeddings=getattr(vc, "num_position_embeddings", None),
+                num_position_embeddings=getattr(vc, "num_position_embeddings", None),
                 deepstack_visual_indexes=getattr(vc, "deepstack_visual_indexes", None),
             )
-        options.update(
-            mm_tokens_per_image=getattr(vision_source, "mm_tokens_per_image", None),
-            image_token_id=getattr(vision_source, "image_token_id", None),
+        vision_fields["mm_tokens_per_image"] = getattr(
+            vision_source, "mm_tokens_per_image", None
         )
+        vision_fields["image_token_id"] = getattr(vision_source, "image_token_id", None)
 
-        # MRoPE section — only for composite VL models (parent_config != config),
-        # not for text-only models where standard 1D RoPE suffices
+        # MRoPE section — only for composite VL models (parent_config != config)
         if parent_config is not None and parent_config is not config:
             mrope_section = rope_scaling.get("mrope_section", None)
             if mrope_section is not None:
-                options["mrope_section"] = mrope_section
+                vision_fields["mrope_section"] = mrope_section
 
         # LoRA config (e.g. Phi4-MM)
-        for attr in ("vision_lora", "speech_lora"):
-            lora_cfg = getattr(config, attr, None)
-            if lora_cfg is not None:
-                options[attr] = lora_cfg if isinstance(lora_cfg, dict) else vars(lora_cfg)
-
-        # Audio config (e.g. Phi4-MM conformer)
-        audio_processor = getattr(config, "audio_processor", None)
-        if isinstance(audio_processor, dict) and "config" in audio_processor:
-            ac = audio_processor["config"]
-            nemo = ac.get("nemo_conv_settings", {})
-            rel_bias = ac.get("relative_attention_bias_args", {})
-            options.update(
-                audio_attention_dim=ac.get("attention_dim"),
-                audio_attention_heads=ac.get("attention_heads"),
-                audio_num_blocks=ac.get("num_blocks"),
-                audio_linear_units=ac.get("linear_units"),
-                audio_kernel_size=ac.get("kernel_size"),
-                audio_input_size=ac.get("input_size"),
-                audio_conv_channels=nemo.get("conv_channels", ac.get("attention_dim")),
-                audio_t5_bias_max_distance=rel_bias.get("t5_bias_max_distance"),
+        vision_lora = getattr(config, "vision_lora", None)
+        if vision_lora is not None:
+            vision_fields["lora"] = (
+                vision_lora if isinstance(vision_lora, dict) else vars(vision_lora)
             )
 
         # Phi4MM image embedding config
         embd_layer = getattr(config, "embd_layer", None)
         if isinstance(embd_layer, dict):
             img_cfg = embd_layer.get("image_embd_layer", {})
-            options["image_crop_size"] = img_cfg.get("crop_size")
-            # The audio projection hidden size is the text hidden_size
-            options["audio_projection_hidden_size"] = config.hidden_size
+            vision_fields["image_crop_size"] = img_cfg.get("crop_size")
 
         # Phi4MM-specific: SigLIP vision encoder params (hardcoded in HF model)
         if model_type == "phi4mm":
-            options.update(
-                vision_hidden_size=1152,
-                vision_intermediate_size=4304,
-                vision_num_hidden_layers=27,
-                vision_num_attention_heads=16,
-                vision_image_size=options.get("image_crop_size") or 448,
-                vision_patch_size=14,
-                vision_norm_eps=1e-6,
+            vision_fields.update(
+                hidden_size=1152,
+                intermediate_size=4304,
+                num_hidden_layers=27,
+                num_attention_heads=16,
+                image_size=vision_fields.get("image_crop_size") or 448,
+                patch_size=14,
+                norm_eps=1e-6,
                 image_token_id=getattr(config, "special_image_token_id", 200010),
             )
-            # Audio token ID from audio_config
-            audio_config = getattr(config, "audio_config", None)
-            if audio_config is not None:
-                ac = audio_config if isinstance(audio_config, dict) else vars(audio_config)
-                options["audio_token_id"] = ac.get("audio_token_id")
+
+        # Build VisionConfig sub-config if any vision fields are set
+        has_vision = any(
+            v is not None
+            for k, v in vision_fields.items()
+            if k
+            not in ("norm_eps", "in_channels", "spatial_merge_size", "temporal_patch_size")
+        )
+        if has_vision:
+            options["vision"] = VisionConfig(**vision_fields)
+
+        # Populate flat vision fields for backward compatibility
+        if has_vision:
+            flat = vision_fields
+            options.update(
+                vision_hidden_size=flat.get("hidden_size"),
+                vision_intermediate_size=flat.get("intermediate_size"),
+                vision_num_hidden_layers=flat.get("num_hidden_layers"),
+                vision_num_attention_heads=flat.get("num_attention_heads"),
+                vision_image_size=flat.get("image_size"),
+                vision_patch_size=flat.get("patch_size"),
+                vision_norm_eps=flat.get("norm_eps", 1e-6),
+                vision_out_hidden_size=flat.get("out_hidden_size"),
+                vision_in_channels=flat.get("in_channels", 3),
+                spatial_merge_size=flat.get("spatial_merge_size", 2),
+                temporal_patch_size=flat.get("temporal_patch_size", 2),
+                vision_num_position_embeddings=flat.get("num_position_embeddings"),
+                deepstack_visual_indexes=flat.get("deepstack_visual_indexes"),
+                mm_tokens_per_image=flat.get("mm_tokens_per_image"),
+                image_token_id=flat.get("image_token_id"),
+                image_crop_size=flat.get("image_crop_size"),
+                vision_lora=flat.get("lora"),
+            )
+            mrope = flat.get("mrope_section")
+            if mrope is not None:
+                options["mrope_section"] = mrope
+
+        # Audio config (e.g. Phi4-MM conformer)
+        audio_fields: dict = {}
+        audio_processor = getattr(config, "audio_processor", None)
+        if isinstance(audio_processor, dict) and "config" in audio_processor:
+            ac = audio_processor["config"]
+            nemo = ac.get("nemo_conv_settings", {})
+            rel_bias = ac.get("relative_attention_bias_args", {})
+            audio_fields.update(
+                attention_dim=ac.get("attention_dim"),
+                attention_heads=ac.get("attention_heads"),
+                num_blocks=ac.get("num_blocks"),
+                linear_units=ac.get("linear_units"),
+                kernel_size=ac.get("kernel_size"),
+                input_size=ac.get("input_size"),
+                conv_channels=nemo.get("conv_channels", ac.get("attention_dim")),
+                t5_bias_max_distance=rel_bias.get("t5_bias_max_distance"),
+            )
+
+        if isinstance(embd_layer, dict):
+            audio_fields["projection_hidden_size"] = config.hidden_size
+
+        # Phi4MM audio token ID
+        if model_type == "phi4mm":
+            audio_config_dict = getattr(config, "audio_config", None)
+            if audio_config_dict is not None:
+                ac_dict = (
+                    audio_config_dict
+                    if isinstance(audio_config_dict, dict)
+                    else vars(audio_config_dict)
+                )
+                audio_fields["token_id"] = ac_dict.get("audio_token_id")
+
+        speech_lora = getattr(config, "speech_lora", None)
+        if speech_lora is not None:
+            audio_fields["lora"] = (
+                speech_lora if isinstance(speech_lora, dict) else vars(speech_lora)
+            )
+
+        # Build AudioConfig sub-config if any audio fields are set
+        has_audio = any(v is not None for v in audio_fields.values())
+        if has_audio:
+            options["audio"] = AudioConfig(**audio_fields)
+
+        # Populate flat audio fields for backward compatibility
+        if has_audio:
+            flat = audio_fields
+            options.update(
+                audio_attention_dim=flat.get("attention_dim"),
+                audio_attention_heads=flat.get("attention_heads"),
+                audio_num_blocks=flat.get("num_blocks"),
+                audio_linear_units=flat.get("linear_units"),
+                audio_kernel_size=flat.get("kernel_size"),
+                audio_input_size=flat.get("input_size"),
+                audio_conv_channels=flat.get("conv_channels"),
+                audio_t5_bias_max_distance=flat.get("t5_bias_max_distance"),
+                audio_projection_hidden_size=flat.get("projection_hidden_size"),
+                audio_token_id=flat.get("token_id"),
+                speech_lora=flat.get("lora"),
+            )
 
         # Model dtype from torch_dtype
         torch_dtype = getattr(config, "torch_dtype", None)
