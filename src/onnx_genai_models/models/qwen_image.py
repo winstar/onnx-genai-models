@@ -21,7 +21,6 @@ from onnxscript import nn
 
 from onnx_genai_models._diffusers_configs import QwenImageConfig
 
-
 # ---------------------------------------------------------------------------
 # Local building blocks (avoid transitive imports from dit/unet/vae)
 # ---------------------------------------------------------------------------
@@ -195,7 +194,7 @@ class _QwenImageJointAttention(nn.Module):
         v_cat = op.Transpose(v_cat, perm=[0, 2, 1, 3])
 
         # Scaled dot-product attention
-        scale = float(self.head_dim ** -0.5)
+        scale = float(self.head_dim**-0.5)
         attn_out = op.Attention(
             q_cat,
             k_cat,
@@ -266,13 +265,21 @@ class _QwenImageTransformerBlock(nn.Module):
         img_mod = op.Gelu(temb, approximate="tanh")  # SiLU approximated
         img_mod = self.img_mod_0(op, op.Mul(temb, op.Sigmoid(temb)))  # SiLU
         img_mod1, img_mod2 = op.Split(img_mod, num_outputs=2, axis=-1, _outputs=2)
-        img_shift1, img_scale1, img_gate1 = op.Split(img_mod1, num_outputs=3, axis=-1, _outputs=3)
-        img_shift2, img_scale2, img_gate2 = op.Split(img_mod2, num_outputs=3, axis=-1, _outputs=3)
+        img_shift1, img_scale1, img_gate1 = op.Split(
+            img_mod1, num_outputs=3, axis=-1, _outputs=3
+        )
+        img_shift2, img_scale2, img_gate2 = op.Split(
+            img_mod2, num_outputs=3, axis=-1, _outputs=3
+        )
 
         txt_mod = self.txt_mod_0(op, op.Mul(temb, op.Sigmoid(temb)))  # SiLU
         txt_mod1, txt_mod2 = op.Split(txt_mod, num_outputs=2, axis=-1, _outputs=2)
-        txt_shift1, txt_scale1, txt_gate1 = op.Split(txt_mod1, num_outputs=3, axis=-1, _outputs=3)
-        txt_shift2, txt_scale2, txt_gate2 = op.Split(txt_mod2, num_outputs=3, axis=-1, _outputs=3)
+        txt_shift1, txt_scale1, txt_gate1 = op.Split(
+            txt_mod1, num_outputs=3, axis=-1, _outputs=3
+        )
+        txt_shift2, txt_scale2, txt_gate2 = op.Split(
+            txt_mod2, num_outputs=3, axis=-1, _outputs=3
+        )
 
         # Image stream: norm1 + modulate
         img_normed = self.img_norm1(op, img_hidden)
@@ -323,7 +330,7 @@ class QwenImageTransformer2DModel(nn.Module):
     1. Patch embedding: Linear(in_channels → hidden_dim)
     2. Text embedding: RMSNorm → Linear(joint_attention_dim → hidden_dim)
     3. Timestep embedding: sinusoidal → MLP
-    4. N × QwenImageTransformerBlock (double-stream joint attention)
+    4. N x QwenImageTransformerBlock (double-stream joint attention)
     5. AdaLN output + unpatchify
 
     Forward: sample(latent) + timestep + encoder_hidden_states → noise_pred

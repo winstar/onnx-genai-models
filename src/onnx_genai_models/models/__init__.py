@@ -45,6 +45,7 @@ __all__ = [
     "Qwen3VLTextModel",
     "QwenCausalLMModel",
     "QwenImageTransformer2DModel",
+    "AutoencoderKLQwenImageModel",
     "SD3Transformer2DModel",
     "SmolLM3CausalLMModel",
     "T2IAdapterModel",
@@ -100,6 +101,7 @@ from onnx_genai_models.models.qwen import (
     QwenCausalLMModel,
 )
 from onnx_genai_models.models.qwen_image import QwenImageTransformer2DModel
+from onnx_genai_models.models.qwen_image_vae import AutoencoderKLQwenImageModel
 from onnx_genai_models.models.smollm import SmolLM3CausalLMModel
 from onnx_genai_models.models.t5 import T5ForConditionalGeneration
 from onnx_genai_models.models.unet import UNet2DConditionModel

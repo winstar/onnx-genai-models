@@ -1360,3 +1360,29 @@ class TestBuildQwenImageGraph:
         assert "timestep" in input_names
         assert "encoder_hidden_states" in input_names
         assert "noise_pred" in {out.name for out in model.graph.outputs}
+
+    def test_qwen_image_vae_encoder_decoder_graphs_build(self):
+        from onnx_genai_models._diffusers_configs import QwenImageVAEConfig
+        from onnx_genai_models.models.qwen_image_vae import AutoencoderKLQwenImageModel
+        from onnx_genai_models.tasks import QwenImageVAETask
+
+        config = QwenImageVAEConfig(
+            base_dim=8,
+            z_dim=4,
+            dim_mult=(1, 2),
+            num_res_blocks=1,
+            temperal_downsample=(False,),
+        )
+        module = AutoencoderKLQwenImageModel(config)
+        task = QwenImageVAETask()
+        pkg = task.build_package(module, config, opset_version=23)
+
+        enc = pkg["encoder"]
+        assert enc.graph is not None
+        assert "sample" in {inp.name for inp in enc.graph.inputs}
+        assert "latent_dist" in {out.name for out in enc.graph.outputs}
+
+        dec = pkg["decoder"]
+        assert dec.graph is not None
+        assert "latent_sample" in {inp.name for inp in dec.graph.inputs}
+        assert "sample" in {out.name for out in dec.graph.outputs}

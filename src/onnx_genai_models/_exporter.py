@@ -354,6 +354,7 @@ def _init_diffusers_class_map() -> None:
 
     from onnx_genai_models._diffusers_configs import (
         QwenImageConfig,
+        QwenImageVAEConfig,
         VAEConfig,
     )
     from onnx_genai_models.models.flux_sd3 import (
@@ -363,6 +364,7 @@ def _init_diffusers_class_map() -> None:
         SD3Transformer2DModel,
     )
     from onnx_genai_models.models.qwen_image import QwenImageTransformer2DModel
+    from onnx_genai_models.models.qwen_image_vae import AutoencoderKLQwenImageModel
     from onnx_genai_models.models.vae import AutoencoderKLModel
 
     _DIFFUSERS_CLASS_MAP.update(
@@ -375,8 +377,11 @@ def _init_diffusers_class_map() -> None:
                 "denoising",
             ),
             "AutoencoderKL": (AutoencoderKLModel, VAEConfig, "vae"),
-            # QwenImage VAE is a 3D causal VAE — not yet supported as ONNX model.
-            # "AutoencoderKLQwenImage": (..., QwenImageVAEConfig, "vae"),
+            "AutoencoderKLQwenImage": (
+                AutoencoderKLQwenImageModel,
+                QwenImageVAEConfig,
+                "qwen-image-vae",
+            ),
         }
     )
 
