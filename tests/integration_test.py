@@ -83,8 +83,12 @@ _TEXT_MODELS = [
 
 _VL_TEXT_MODELS = [
     # (model_id, module_class_name, trust_remote_code)
-    pytest.param("Qwen/Qwen2.5-VL-3B-Instruct", "Qwen25VLCausalLMModel", False, id="qwen2.5-vl-3b-text"),
-    pytest.param("Qwen/Qwen3-VL-2B-Instruct", "Qwen3VLTextModel", False, id="qwen3-vl-2b-text"),
+    pytest.param(
+        "Qwen/Qwen2.5-VL-3B-Instruct", "Qwen25VLCausalLMModel", False, id="qwen2.5-vl-3b-text"
+    ),
+    pytest.param(
+        "Qwen/Qwen3-VL-2B-Instruct", "Qwen3VLTextModel", False, id="qwen3-vl-2b-text"
+    ),
 ]
 
 
@@ -118,7 +122,9 @@ def _make_prefill_feeds(config, input_ids, attention_mask, position_ids):
     return feeds
 
 
-def _make_decode_feeds(config, decode_input_ids, decode_attention_mask, decode_position_ids, onnx_prefill_out):
+def _make_decode_feeds(
+    config, decode_input_ids, decode_attention_mask, decode_position_ids, onnx_prefill_out
+):
     """Create ONNX session feeds for a decode step using prior KV cache."""
     feeds = {
         "input_ids": decode_input_ids,
@@ -311,13 +317,19 @@ class TestVLTextForward:
     """
 
     def test_prefill_logits_match(
-        self, model_id: str, module_class_name: str, trust_remote_code: bool,
+        self,
+        model_id: str,
+        module_class_name: str,
+        trust_remote_code: bool,
     ):
         """Prefill with a short prompt, no image inputs."""
         module_class = getattr(models, module_class_name)
         onnx_model = build(
-            model_id, module_class=module_class,
-            task="text-generation", dtype="f32", load_weights=True,
+            model_id,
+            module_class=module_class,
+            task="text-generation",
+            dtype="f32",
+            load_weights=True,
         )
 
         torch_model, _, _ = load_torch_multimodal_model(model_id)
@@ -332,7 +344,10 @@ class TestVLTextForward:
         position_ids = np.arange(seq_len, dtype=np.int64)[np.newaxis, :]
 
         torch_logits, _ = _vl_text_forward(
-            torch_model, input_ids, attention_mask, position_ids,
+            torch_model,
+            input_ids,
+            attention_mask,
+            position_ids,
         )
 
         session = OnnxModelSession(onnx_model)
@@ -343,13 +358,19 @@ class TestVLTextForward:
         assert_logits_close(onnx_outputs["logits"], torch_logits, rtol=1e-3, atol=1e-3)
 
     def test_decode_step_logits_match(
-        self, model_id: str, module_class_name: str, trust_remote_code: bool,
+        self,
+        model_id: str,
+        module_class_name: str,
+        trust_remote_code: bool,
     ):
         """Single-token decode step with KV cache, no image inputs."""
         module_class = getattr(models, module_class_name)
         onnx_model = build(
-            model_id, module_class=module_class,
-            task="text-generation", dtype="f32", load_weights=True,
+            model_id,
+            module_class=module_class,
+            task="text-generation",
+            dtype="f32",
+            load_weights=True,
         )
 
         torch_model, _, _ = load_torch_multimodal_model(model_id)
@@ -365,7 +386,10 @@ class TestVLTextForward:
 
         # Prefill
         torch_logits_1, torch_kv = _vl_text_forward(
-            torch_model, input_ids, attention_mask, position_ids,
+            torch_model,
+            input_ids,
+            attention_mask,
+            position_ids,
         )
 
         session = OnnxModelSession(onnx_model)
@@ -387,7 +411,11 @@ class TestVLTextForward:
         )
 
         decode_feeds = _make_decode_feeds(
-            config, decode_input_ids, decode_attention_mask, decode_position_ids, onnx_out_1,
+            config,
+            decode_input_ids,
+            decode_attention_mask,
+            decode_position_ids,
+            onnx_out_1,
         )
         onnx_out_2 = session.run(decode_feeds)
         session.close()
@@ -401,13 +429,19 @@ class TestVLTextGeneration:
     """Compare greedy text generation between ONNX (text-only VL) and PyTorch."""
 
     def test_generate_tokens_match(
-        self, model_id: str, module_class_name: str, trust_remote_code: bool,
+        self,
+        model_id: str,
+        module_class_name: str,
+        trust_remote_code: bool,
     ):
         """Generated token IDs should be identical for greedy decoding."""
         module_class = getattr(models, module_class_name)
         onnx_model = build(
-            model_id, module_class=module_class,
-            task="text-generation", dtype="f32", load_weights=True,
+            model_id,
+            module_class=module_class,
+            task="text-generation",
+            dtype="f32",
+            load_weights=True,
         )
 
         torch_model, _, _ = load_torch_multimodal_model(model_id)
@@ -506,7 +540,9 @@ class TestVLFullForward:
     processes an image, and compares logits against HuggingFace.
     """
 
-    def test_prefill_logits_match(self, model_id: str, module_class_name: str, text_module_class_name: str):
+    def test_prefill_logits_match(
+        self, model_id: str, module_class_name: str, text_module_class_name: str
+    ):
         """Prefill with image + text prompt."""
         module_class = getattr(models, module_class_name)
 
@@ -568,7 +604,8 @@ class TestVLFullForward:
         # Compute vision inputs from grid_thw
         spatial_merge_size = config.spatial_merge_size
         cu_seqlens, rotary_pos_ids = _compute_vision_inputs(
-            grid_thw, spatial_merge_size,
+            grid_thw,
+            spatial_merge_size,
         )
 
         feeds = {
@@ -590,10 +627,15 @@ class TestVLFullForward:
         session.close()
 
         assert_logits_close(
-            onnx_out["logits"], hf_logits, rtol=2e-2, atol=2e-1,
+            onnx_out["logits"],
+            hf_logits,
+            rtol=2e-2,
+            atol=2e-1,
         )
 
-    def test_generate_tokens_match(self, model_id: str, module_class_name: str, text_module_class_name: str):
+    def test_generate_tokens_match(
+        self, model_id: str, module_class_name: str, text_module_class_name: str
+    ):
         """Full greedy generation using VL prefill + text-only decode.
 
         Prefills with the full VL model (vision + text), then continues
@@ -629,18 +671,26 @@ class TestVLFullForward:
         max_new = 20
         with torch.no_grad():
             hf_generated = torch_model.generate(
-                **hf_inputs, max_new_tokens=max_new, do_sample=False,
+                **hf_inputs,
+                max_new_tokens=max_new,
+                do_sample=False,
             )
         prompt_len = hf_inputs["input_ids"].shape[1]
         hf_new_tokens = hf_generated[0, prompt_len:].tolist()
 
         # Build both ONNX models: full VL for prefill, text-only for decode
         onnx_vl_model = build(
-            model_id, module_class=vl_module_class, dtype="f32", load_weights=True,
+            model_id,
+            module_class=vl_module_class,
+            dtype="f32",
+            load_weights=True,
         )
         onnx_text_model = build(
-            model_id, module_class=text_module_class,
-            task="text-generation", dtype="f32", load_weights=True,
+            model_id,
+            module_class=text_module_class,
+            task="text-generation",
+            dtype="f32",
+            load_weights=True,
         )
 
         config = _get_config(model_id)
@@ -663,7 +713,8 @@ class TestVLFullForward:
 
         spatial_merge_size = config.spatial_merge_size
         cu_seqlens, rotary_pos_ids = _compute_vision_inputs(
-            grid_thw, spatial_merge_size,
+            grid_thw,
+            spatial_merge_size,
         )
 
         # Step 1: VL prefill — process image + text, get logits + KV cache

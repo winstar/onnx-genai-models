@@ -84,7 +84,10 @@ class _AdaLayerNormZero(nn.Module):
         emb = self.linear(op, emb)
         # [B, 6*C] → 6 × [B, C]
         shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = op.Split(
-            emb, num_outputs=6, axis=-1, _outputs=6,
+            emb,
+            num_outputs=6,
+            axis=-1,
+            _outputs=6,
         )
         # Apply to hidden_states
         normed = self.norm(op, hidden_states)
@@ -121,11 +124,13 @@ class _DiTSelfAttention(nn.Module):
         k = self.to_k(op, hidden_states)
         v = self.to_v(op, hidden_states)
         attn_out = op.Attention(
-            q, k, v,
+            q,
+            k,
+            v,
             q_num_heads=self._num_heads,
             kv_num_heads=self._num_heads,
             is_causal=0,
-            scale=float(self._head_dim ** -0.5),
+            scale=float(self._head_dim**-0.5),
         )
         return self.to_out(op, attn_out)
 
@@ -149,11 +154,13 @@ class _DiTCrossAttention(nn.Module):
         k = self.to_k(op, encoder_hidden_states)
         v = self.to_v(op, encoder_hidden_states)
         attn_out = op.Attention(
-            q, k, v,
+            q,
+            k,
+            v,
             q_num_heads=self._num_heads,
             kv_num_heads=self._num_heads,
             is_causal=0,
-            scale=float(self._head_dim ** -0.5),
+            scale=float(self._head_dim**-0.5),
         )
         return op.Add(self.to_out(op, attn_out), hidden_states)
 
@@ -178,7 +185,9 @@ class _DiTFFN(nn.Module):
 class _DiTBlock(nn.Module):
     """DiT transformer block with AdaLN-Zero modulation."""
 
-    def __init__(self, hidden_size: int, num_heads: int, cross_attention_dim: int, eps: float = 1e-6):
+    def __init__(
+        self, hidden_size: int, num_heads: int, cross_attention_dim: int, eps: float = 1e-6
+    ):
         super().__init__()
         self.norm1 = _AdaLayerNormZero(hidden_size, eps=eps)
         self.attn1 = _DiTSelfAttention(hidden_size, num_heads)
@@ -188,7 +197,9 @@ class _DiTBlock(nn.Module):
     def forward(self, op, hidden_states, encoder_hidden_states, temb):
         # AdaLN-Zero modulation
         normed, shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = self.norm1(
-            op, hidden_states, temb,
+            op,
+            hidden_states,
+            temb,
         )
 
         # Apply scale and shift to normed hidden_states for self-attention
@@ -244,7 +255,9 @@ class DiTTransformer2DModel(nn.Module):
 
         # Patch embedding: Conv2d with stride=patch_size
         self.pos_embed = _PatchEmbed(
-            config.in_channels, hidden_size, patch_size,
+            config.in_channels,
+            hidden_size,
+            patch_size,
         )
 
         # Time embedding
@@ -259,8 +272,10 @@ class DiTTransformer2DModel(nn.Module):
         for _ in range(config.num_layers):
             self.transformer_blocks.append(
                 _DiTBlock(
-                    hidden_size, config.num_attention_heads,
-                    hidden_size, eps=config.norm_eps,
+                    hidden_size,
+                    config.num_attention_heads,
+                    hidden_size,
+                    eps=config.norm_eps,
                 )
             )
 
@@ -327,7 +342,9 @@ class DiTTransformer2DModel(nn.Module):
         hidden_states = op.Reshape(
             hidden_states,
             op.Concat(
-                batch, h_patches, w_patches,
+                batch,
+                h_patches,
+                w_patches,
                 op.Constant(value_ints=[p, p, c]),
                 axis=0,
             ),
@@ -338,7 +355,8 @@ class DiTTransformer2DModel(nn.Module):
         hidden_states = op.Reshape(
             hidden_states,
             op.Concat(
-                batch, op.Constant(value_ints=[c]),
+                batch,
+                op.Constant(value_ints=[c]),
                 op.Mul(h_patches, op.Constant(value_ints=[p])),
                 op.Mul(w_patches, op.Constant(value_ints=[p])),
                 axis=0,
@@ -346,7 +364,9 @@ class DiTTransformer2DModel(nn.Module):
         )
         return hidden_states
 
-    def preprocess_weights(self, state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         new_state_dict = {}
         for key, value in state_dict.items():
             new_key = key
@@ -361,7 +381,9 @@ class _PatchEmbed(nn.Module):
 
     def __init__(self, in_channels: int, hidden_size: int, patch_size: int):
         super().__init__()
-        self.proj = _Conv2d(in_channels, hidden_size, kernel_size=patch_size, stride=patch_size, padding=0)
+        self.proj = _Conv2d(
+            in_channels, hidden_size, kernel_size=patch_size, stride=patch_size, padding=0
+        )
 
     def forward(self, op, x):
         # [B, C, H, W] → [B, hidden, H/p, W/p]

@@ -7,11 +7,12 @@ from __future__ import annotations
 
 from collections import Counter
 
+from onnxscript.rewriter import rewrite
+
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._exporter import build_from_module
 from onnx_genai_models.models.qwen import Qwen3VLCausalLMModel
 from onnx_genai_models.rewrite_rules import packed_attention_rules
-from onnxscript.rewriter import rewrite
 
 
 def _make_tiny_qwen3_vl_config() -> ArchitectureConfig:
@@ -59,7 +60,9 @@ class TestPackedAttentionRules:
         config = _make_tiny_qwen3_vl_config()
         model = Qwen3VLCausalLMModel(config)
         onnx_model = build_from_module(
-            model, config, task="qwen3-vl-vision-language",
+            model,
+            config,
+            task="qwen3-vl-vision-language",
         )
 
         counts_before = _count_ops(onnx_model)

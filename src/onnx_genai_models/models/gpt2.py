@@ -49,7 +49,10 @@ class GPT2CausalLMModel(CausalLMModel):
             if entries is not None:
                 new_state_dict.update(entries)
         # Tied embeddings: lm_head uses the same weights as wte
-        if "lm_head.weight" not in new_state_dict and "model.embed_tokens.weight" in new_state_dict:
+        if (
+            "lm_head.weight" not in new_state_dict
+            and "model.embed_tokens.weight" in new_state_dict
+        ):
             new_state_dict["lm_head.weight"] = new_state_dict["model.embed_tokens.weight"]
         return new_state_dict
 
@@ -62,9 +65,7 @@ class _GPT2TextModel(nn.Module):
         self.embed_tokens = Embedding(
             config.vocab_size, config.hidden_size, config.pad_token_id
         )
-        self.embed_positions = Embedding(
-            config.max_position_embeddings, config.hidden_size
-        )
+        self.embed_positions = Embedding(config.max_position_embeddings, config.hidden_size)
         self.layers = nn.ModuleList(
             [_GPT2DecoderLayer(config) for _ in range(config.num_hidden_layers)]
         )
@@ -118,9 +119,7 @@ class _GPT2DecoderLayer(nn.Module):
         super().__init__()
         self.input_layernorm = LayerNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.self_attn = _GPT2Attention(config)
-        self.post_attention_layernorm = LayerNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
+        self.post_attention_layernorm = LayerNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.mlp = _GPT2MLP(config)
 
     def forward(
@@ -159,7 +158,9 @@ class _GPT2Attention(nn.Module):
         self.v_proj = Linear(self.hidden_size, self.hidden_size, bias=True)
         self.o_proj = Linear(self.hidden_size, self.hidden_size, bias=True)
 
-    def forward(self, op: builder.OpBuilder, hidden_states, attention_bias, past_key_value=None):
+    def forward(
+        self, op: builder.OpBuilder, hidden_states, attention_bias, past_key_value=None
+    ):
         query_states = self.q_proj(op, hidden_states)
         key_states = self.k_proj(op, hidden_states)
         value_states = self.v_proj(op, hidden_states)
@@ -221,7 +222,7 @@ def _rename_gpt2_weight(
     """
     # Strip transformer. prefix
     if name.startswith("transformer."):
-        name = name[len("transformer."):]
+        name = name[len("transformer.") :]
 
     # Embedding: wte -> model.embed_tokens
     if name == "wte.weight":

@@ -14,7 +14,6 @@ from onnx_genai_models.components._activations import ACT2FN
 from onnx_genai_models.components._common import Embedding, Linear
 from onnx_genai_models.components._rms_norm import RMSNorm
 
-
 # ---------------------------------------------------------------------------
 # T5 Components
 # ---------------------------------------------------------------------------
@@ -162,7 +161,9 @@ class T5DecoderBlock(nn.Module):
         residual = hidden_states
         hidden_states = self.cross_attn_norm(op, hidden_states)
         hidden_states, cross_kv = self.cross_attn(
-            op, hidden_states, key_value_states=encoder_hidden_states,
+            op,
+            hidden_states,
+            key_value_states=encoder_hidden_states,
             past_key_value=cross_past_key_value,
         )
         hidden_states = op.Add(residual, hidden_states)
@@ -355,7 +356,7 @@ def _rename_t5_weight(name: str) -> str | None:
         if not name.startswith(prefix):
             continue
 
-        rest = name[len(prefix):]
+        rest = name[len(prefix) :]
 
         # Final layer norm
         if rest.startswith("final_layer_norm."):
@@ -372,13 +373,13 @@ def _rename_t5_weight(name: str) -> str | None:
             # Try layer renames
             for old, new in _T5_LAYER_RENAMES.items():
                 if remainder.startswith(old):
-                    suffix = remainder[len(old):]
+                    suffix = remainder[len(old) :]
                     return f"{prefix}block.{block_idx}.{new}{suffix}"
 
             # Try FFN norm renames
             for old, new in _T5_FFN_NORM_RENAMES.items():
                 if remainder.startswith(old):
-                    suffix = remainder[len(old):]
+                    suffix = remainder[len(old) :]
                     return f"{prefix}block.{block_idx}.{new}{suffix}"
 
     return None

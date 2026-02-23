@@ -342,7 +342,8 @@ class ArchitectureConfig(BaseModelConfig):
             ),
             attn_o_bias=(getattr(config, "attention_bias", False)),
             attn_qk_norm=(
-                model_type in ("gemma3_text", "olmo2", "olmo3", "qwen3", "qwen3_vl", "qwen3_vl_text")
+                model_type
+                in ("gemma3_text", "olmo2", "olmo3", "qwen3", "qwen3_vl", "qwen3_vl_text")
                 or getattr(config, "use_qk_norm", False)
             ),
             attn_qk_norm_full=(model_type in ("olmo2", "olmo3")),
@@ -395,8 +396,12 @@ class ArchitectureConfig(BaseModelConfig):
                 getattr(config, "num_decoder_layers", None)
                 or getattr(config, "decoder_layers", None)
             ),
-            relative_attention_num_buckets=getattr(config, "relative_attention_num_buckets", 32),
-            relative_attention_max_distance=getattr(config, "relative_attention_max_distance", 128),
+            relative_attention_num_buckets=getattr(
+                config, "relative_attention_num_buckets", 32
+            ),
+            relative_attention_max_distance=getattr(
+                config, "relative_attention_max_distance", 128
+            ),
             # Standalone vision
             image_size=getattr(config, "image_size", 224),
             patch_size=getattr(config, "patch_size", 16),
@@ -451,9 +456,7 @@ class ArchitectureConfig(BaseModelConfig):
         for attr in ("vision_lora", "speech_lora"):
             lora_cfg = getattr(config, attr, None)
             if lora_cfg is not None:
-                options[attr] = (
-                    lora_cfg if isinstance(lora_cfg, dict) else vars(lora_cfg)
-                )
+                options[attr] = lora_cfg if isinstance(lora_cfg, dict) else vars(lora_cfg)
 
         # Audio config (e.g. Phi4-MM conformer)
         audio_processor = getattr(config, "audio_processor", None)

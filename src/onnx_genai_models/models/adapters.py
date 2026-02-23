@@ -95,7 +95,9 @@ class T2IAdapterModel(nn.Module):
         channels = config.channels
 
         # Pixel unshuffle input conv (4x4 stride to reduce resolution)
-        self.unshuffle = _Conv2d(config.in_channels * 16, channels[0], kernel_size=3, padding=1)
+        self.unshuffle = _Conv2d(
+            config.in_channels * 16, channels[0], kernel_size=3, padding=1
+        )
 
         # Adapter blocks
         self.body = nn.ModuleList()
@@ -133,7 +135,9 @@ class T2IAdapterModel(nn.Module):
 
         return features
 
-    def preprocess_weights(self, state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         return state_dict
 
 
@@ -171,7 +175,9 @@ class IPAdapterModel(nn.Module):
         self.config = config
         # Image projection: maps image embeddings to cross-attention tokens
         self.image_proj = _ImageProjection(
-            config.image_embed_dim, config.cross_attention_dim, config.num_tokens,
+            config.image_embed_dim,
+            config.cross_attention_dim,
+            config.num_tokens,
         )
 
     def forward(self, op, image_embeds):
@@ -185,7 +191,9 @@ class IPAdapterModel(nn.Module):
         """
         return self.image_proj(op, image_embeds)
 
-    def preprocess_weights(self, state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         return state_dict
 
 
@@ -205,7 +213,9 @@ class _ImageProjection(nn.Module):
         batch = op.Shape(hidden, start=0, end=1)
         hidden = op.Reshape(
             hidden,
-            op.Concat(batch, op.Constant(value_ints=[self._num_tokens, self._cross_dim]), axis=0),
+            op.Concat(
+                batch, op.Constant(value_ints=[self._num_tokens, self._cross_dim]), axis=0
+            ),
         )
         return self.norm(op, hidden)
 

@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import numpy as np
 import onnx_ir as ir
-
 from onnxscript.rewriter._basics import MatchResult
 from onnxscript.rewriter._rewrite_rule import RewriteRuleClassBase, RewriteRuleSet
 
@@ -55,7 +54,10 @@ class BlockDiagonalToPackedMHA(RewriteRuleClassBase):
         v_4d = op.Unsqueeze(v, [0])
         attn_bias_4d = op.Unsqueeze(attn_bias_2d, [0, 1])
         attn_out = op.Attention(
-            q_4d, k_4d, v_4d, attn_bias_4d,
+            q_4d,
+            k_4d,
+            v_4d,
+            attn_bias_4d,
             _allow_other_attributes=True,
             _outputs=["attn_out"],
         )
@@ -168,7 +170,8 @@ class BlockDiagonalToPackedMHA(RewriteRuleClassBase):
         # ---- token_offset computation ----
         # num_patches = len(cu_seqlens) - 1
         num_patches = op.Cast(
-            op.Sub(op.Size(cu_seqlens), op.Constant(value_int=1)), to=6,
+            op.Sub(op.Size(cu_seqlens), op.Constant(value_int=1)),
+            to=6,
         )
 
         # Sub-sequence lengths and maximum length

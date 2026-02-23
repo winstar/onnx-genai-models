@@ -39,9 +39,7 @@ _NUM_AUDIO_BLOCKS = 2
 
 def _load_phi4mm_config():
     """Load ArchitectureConfig for Phi4-MM, overriding layer counts."""
-    hf_config = transformers.AutoConfig.from_pretrained(
-        _MODEL_ID, trust_remote_code=True
-    )
+    hf_config = transformers.AutoConfig.from_pretrained(_MODEL_ID, trust_remote_code=True)
     text_config = hf_config if not hasattr(hf_config, "text_config") else hf_config.text_config
     # Override layer counts
     text_config.num_hidden_layers = _NUM_TEXT_LAYERS
@@ -67,18 +65,12 @@ def _build_phi4mm_multimodal(config):
 
 def _load_torch_phi4mm():
     """Load HuggingFace Phi4-MM model with layer counts overridden to 2."""
-    hf_config = transformers.AutoConfig.from_pretrained(
-        _MODEL_ID, trust_remote_code=True
-    )
+    hf_config = transformers.AutoConfig.from_pretrained(_MODEL_ID, trust_remote_code=True)
     text_config = hf_config if not hasattr(hf_config, "text_config") else hf_config.text_config
     text_config.num_hidden_layers = _NUM_TEXT_LAYERS
 
-    tokenizer = transformers.AutoTokenizer.from_pretrained(
-        _MODEL_ID, trust_remote_code=True
-    )
-    model = transformers.AutoModelForCausalLM.from_config(
-        text_config, trust_remote_code=True
-    )
+    tokenizer = transformers.AutoTokenizer.from_pretrained(_MODEL_ID, trust_remote_code=True)
+    model = transformers.AutoModelForCausalLM.from_config(text_config, trust_remote_code=True)
 
     # Load matching weights from full checkpoint
     full_state_dict = _download_weights(_MODEL_ID)
@@ -126,9 +118,7 @@ class TestPhi4MMMultiModalForward:
         position_ids = np.arange(seq_len, dtype=np.int64)[np.newaxis, :]
 
         # PyTorch (text-only)
-        torch_logits, _ = torch_forward(
-            torch_model, input_ids, attention_mask, position_ids
-        )
+        torch_logits, _ = torch_forward(torch_model, input_ids, attention_mask, position_ids)
 
         # ONNX
         session = OnnxModelSession(onnx_model)
@@ -137,7 +127,9 @@ class TestPhi4MMMultiModalForward:
             "attention_mask": attention_mask,
             "position_ids": position_ids,
             "pixel_values": np.zeros((1, 3, 448, 448), dtype=np.float32),
-            "audio_features": np.zeros((1, 1, config.audio_input_size or 80), dtype=np.float32),
+            "audio_features": np.zeros(
+                (1, 1, config.audio_input_size or 80), dtype=np.float32
+            ),
         }
         for i in range(config.num_hidden_layers):
             feeds[f"past_key_values.{i}.key"] = np.zeros(
@@ -197,7 +189,9 @@ class TestPhi4MMMultiModalForward:
             "attention_mask": attention_mask,
             "position_ids": position_ids,
             "pixel_values": pixel_values,
-            "audio_features": np.zeros((1, 1, config.audio_input_size or 80), dtype=np.float32),
+            "audio_features": np.zeros(
+                (1, 1, config.audio_input_size or 80), dtype=np.float32
+            ),
         }
         for i in range(config.num_hidden_layers):
             feeds[f"past_key_values.{i}.key"] = np.zeros(

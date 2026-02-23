@@ -39,13 +39,13 @@ class _CLIPVisionEmbeddings(nn.Module):
         batch_size = op.Shape(pixel_values, start=0, end=1)
 
         cls_tokens = op.Unsqueeze(self.class_embedding, [0, 0])
-        cls_tokens = op.Expand(cls_tokens, op.Concat(batch_size, [1], [self.class_embedding.shape[0]], axis=0))
+        cls_tokens = op.Expand(
+            cls_tokens, op.Concat(batch_size, [1], [self.class_embedding.shape[0]], axis=0)
+        )
         embeddings = op.Concat(cls_tokens, patch_embeds, axis=1)
 
         seq_len = op.Shape(embeddings, start=1, end=2)
-        position_ids = op.Range(
-            op.Constant(value_int=0), seq_len, op.Constant(value_int=1)
-        )
+        position_ids = op.Range(op.Constant(value_int=0), seq_len, op.Constant(value_int=1))
         position_ids = op.Cast(position_ids, to=7)
         position_ids = op.Unsqueeze(position_ids, [0])
         embeddings = op.Add(embeddings, self.position_embedding(op, position_ids))
@@ -71,7 +71,9 @@ class _Conv2d(nn.Module):
     def forward(self, op: builder.OpBuilder, x):
         # Conv2d: [batch, channels, H, W] -> [batch, out_channels, H', W']
         conv_out = op.Conv(
-            x, self.weight, self.bias,
+            x,
+            self.weight,
+            self.bias,
             kernel_shape=[self._kernel_size, self._kernel_size],
             strides=[self._stride, self._stride],
         )
@@ -90,9 +92,7 @@ class _CLIPVisionEncoderLayer(nn.Module):
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
-        self.self_attn = EncoderAttention(
-            config.hidden_size, config.num_attention_heads
-        )
+        self.self_attn = EncoderAttention(config.hidden_size, config.num_attention_heads)
         self.layer_norm1 = LayerNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.mlp = _CLIPMLP(config)
         self.layer_norm2 = LayerNorm(config.hidden_size, eps=config.rms_norm_eps)
@@ -181,11 +181,13 @@ def _rename_clip_vision_weight(name: str) -> str | None:
     # Strip various prefixes
     for prefix in ("vision_model.", "clip.vision_model.", "model.vision_model."):
         if name.startswith(prefix):
-            name = name[len(prefix):]
+            name = name[len(prefix) :]
             break
 
     # Skip text model and projection weights
-    if name.startswith(("text_model.", "text_projection.", "visual_projection.", "logit_scale")):
+    if name.startswith(
+        ("text_model.", "text_projection.", "visual_projection.", "logit_scale")
+    ):
         return None
 
     # Embeddings
@@ -206,7 +208,7 @@ def _rename_clip_vision_weight(name: str) -> str | None:
 
         for old, new in _CLIP_LAYER_RENAMES.items():
             if remainder.startswith(old):
-                suffix = remainder[len(old):]
+                suffix = remainder[len(old) :]
                 return f"encoder.{layer_idx}.{new}{suffix}"
 
         # layer_norm1, layer_norm2, mlp pass through

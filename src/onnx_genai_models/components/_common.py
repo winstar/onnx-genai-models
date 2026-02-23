@@ -98,9 +98,7 @@ def create_attention_bias(
     total_length = op.Shape(attention_mask, start=1, end=2)  # 1-D [1]
     start = op.Sub(total_length, query_length)
     # q_indices_2d: (batch_size, query_length)
-    q_indices_2d = op.Slice(
-        all_indices, start, total_length, [1]
-    )
+    q_indices_2d = op.Slice(all_indices, start, total_length, [1])
     # q_indices: (batch_size, query_length, 1)
     q_indices = op.Unsqueeze(q_indices_2d, [2])
 

@@ -56,9 +56,7 @@ def _load_weights_from_dir(model_dir: str) -> dict[str, torch.Tensor]:
         paths = sorted(glob.glob(os.path.join(model_dir, "*.safetensors")))
 
     if not paths:
-        raise FileNotFoundError(
-            f"No safetensors files found in {model_dir}"
-        )
+        raise FileNotFoundError(f"No safetensors files found in {model_dir}")
 
     state_dict: dict[str, torch.Tensor] = {}
     for path in tqdm.tqdm(paths, desc="Loading weights"):
@@ -116,7 +114,9 @@ def _cmd_build(args: argparse.Namespace) -> None:
         # Build as a multi-component package
         if args.config:
             config_path = args.config
-            hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=trust_remote_code)
+            hf_config = transformers.AutoConfig.from_pretrained(
+                config_path, trust_remote_code=trust_remote_code
+            )
             model_type = hf_config.model_type
             parent_config = hf_config
             if hasattr(hf_config, "text_config"):
@@ -136,8 +136,11 @@ def _cmd_build(args: argparse.Namespace) -> None:
                 pkg.apply_weights(state_dict)
         else:
             pkg = build_package(
-                args.model, task=task, dtype=dtype_override,
-                load_weights=load_weights, trust_remote_code=trust_remote_code,
+                args.model,
+                task=task,
+                dtype=dtype_override,
+                load_weights=load_weights,
+                trust_remote_code=trust_remote_code,
             )
 
         for name, model in pkg.items():
@@ -148,7 +151,9 @@ def _cmd_build(args: argparse.Namespace) -> None:
         # Build as a single model
         if args.config:
             config_path = args.config
-            hf_config = transformers.AutoConfig.from_pretrained(config_path, trust_remote_code=trust_remote_code)
+            hf_config = transformers.AutoConfig.from_pretrained(
+                config_path, trust_remote_code=trust_remote_code
+            )
             model_type = hf_config.model_type
             parent_config = hf_config
             if hasattr(hf_config, "text_config"):
@@ -170,8 +175,11 @@ def _cmd_build(args: argparse.Namespace) -> None:
                 apply_weights(onnx_model, state_dict)
         else:
             onnx_model = build(
-                args.model, task=task, dtype=dtype_override,
-                load_weights=load_weights, trust_remote_code=trust_remote_code,
+                args.model,
+                task=task,
+                dtype=dtype_override,
+                load_weights=load_weights,
+                trust_remote_code=trust_remote_code,
             )
 
         model_path = os.path.join(output_dir, "model.onnx")

@@ -69,10 +69,23 @@ class TestArchitectureConfig:
         )
         # Spot-check key architectures are present
         for arch in [
-            "llama", "bert", "t5", "bart", "vit",
-            "wav2vec2", "gpt2", "opt", "clip_vision_model",
-            "llava", "gemma3", "phi4mm", "qwen3_vl",
-            "mixtral", "deepseek_v2", "yi", "albert",
+            "llama",
+            "bert",
+            "t5",
+            "bart",
+            "vit",
+            "wav2vec2",
+            "gpt2",
+            "opt",
+            "clip_vision_model",
+            "llava",
+            "gemma3",
+            "phi4mm",
+            "qwen3_vl",
+            "mixtral",
+            "deepseek_v2",
+            "yi",
+            "albert",
         ]:
             assert arch in SUPPORTED_ARCHITECTURES, f"{arch} should be supported"
 

@@ -80,10 +80,12 @@ class WhisperEncoderModel(nn.Module):
             data=ir.tensor(pe_data),
         )
 
-        self.layers = nn.ModuleList([
-            WhisperEncoderLayer(d_model, encoder_heads, encoder_ffn, activation, eps=eps)
-            for _ in range(encoder_layers)
-        ])
+        self.layers = nn.ModuleList(
+            [
+                WhisperEncoderLayer(d_model, encoder_heads, encoder_ffn, activation, eps=eps)
+                for _ in range(encoder_layers)
+            ]
+        )
         self.layer_norm = LayerNorm(d_model, eps=eps)
 
     def forward(self, op: builder.OpBuilder, input_features):
@@ -127,10 +129,12 @@ class WhisperDecoderModel(nn.Module):
         self.embed_tokens = Embedding(config.vocab_size, d_model, config.pad_token_id)
         self.embed_positions = Embedding(max_target_positions, d_model)
 
-        self.layers = nn.ModuleList([
-            WhisperDecoderLayer(d_model, decoder_heads, decoder_ffn, activation, eps=eps)
-            for _ in range(decoder_layers)
-        ])
+        self.layers = nn.ModuleList(
+            [
+                WhisperDecoderLayer(d_model, decoder_heads, decoder_ffn, activation, eps=eps)
+                for _ in range(decoder_layers)
+            ]
+        )
         self.layer_norm = LayerNorm(d_model, eps=eps)
         self.proj_out = Linear(d_model, config.vocab_size, bias=False)
 
@@ -211,7 +215,7 @@ class WhisperForConditionalGeneration(nn.Module):
         remapped = {}
         for key, value in state_dict.items():
             if key.startswith("model."):
-                remapped[key[len("model."):]] = value
+                remapped[key[len("model.") :]] = value
             else:
                 remapped[key] = value
         return remapped

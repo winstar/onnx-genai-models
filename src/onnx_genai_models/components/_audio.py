@@ -149,16 +149,18 @@ class NeMoConvSubsampling(nn.Module):
             freq = (freq + 2 - 3) // 2 + 1
 
         c = conv_channels
-        self.conv = nn.ModuleList([
-            _Conv2d(1, c, kernel_size=3, stride=2, padding=1),              # 0
-            _SwishModule(),                                                  # 1
-            _Conv2d(c, c, kernel_size=3, stride=2, padding=1, groups=c),    # 2
-            _Conv2d(c, c, kernel_size=1),                                    # 3
-            _SwishModule(),                                                  # 4
-            _Conv2d(c, c, kernel_size=3, stride=2, padding=1, groups=c),    # 5
-            _Conv2d(c, c, kernel_size=1),                                    # 6
-            _SwishModule(),                                                  # 7
-        ])
+        self.conv = nn.ModuleList(
+            [
+                _Conv2d(1, c, kernel_size=3, stride=2, padding=1),  # 0
+                _SwishModule(),  # 1
+                _Conv2d(c, c, kernel_size=3, stride=2, padding=1, groups=c),  # 2
+                _Conv2d(c, c, kernel_size=1),  # 3
+                _SwishModule(),  # 4
+                _Conv2d(c, c, kernel_size=3, stride=2, padding=1, groups=c),  # 5
+                _Conv2d(c, c, kernel_size=1),  # 6
+                _SwishModule(),  # 7
+            ]
+        )
         self.out = Linear(conv_channels * freq, feat_out)
 
     def forward(self, op: builder.OpBuilder, x):
@@ -246,11 +248,13 @@ class ConformerFeedForward(nn.Module):
     def __init__(self, d_model: int, d_inner: int):
         super().__init__()
         self.layer_norm = LayerNorm(d_model)
-        self.net = nn.ModuleList([
-            _GLULinear(d_model, d_inner),   # 0: GLU (linear + split + gate)
-            _IdentityModule(),               # 1: dropout (no-op in inference)
-            Linear(d_inner, d_model),        # 2: projection
-        ])
+        self.net = nn.ModuleList(
+            [
+                _GLULinear(d_model, d_inner),  # 0: GLU (linear + split + gate)
+                _IdentityModule(),  # 1: dropout (no-op in inference)
+                Linear(d_inner, d_model),  # 2: projection
+            ]
+        )
 
     def forward(self, op: builder.OpBuilder, x):
         x = self.layer_norm(op, x)
@@ -437,15 +441,17 @@ class ConformerEncoder(nn.Module):
             t5_bias_max_distance,
         )
 
-        self.encoders = nn.ModuleList([
-            ConformerEncoderLayer(
-                attention_dim,
-                attention_heads,
-                linear_units,
-                kernel_size,
-            )
-            for _ in range(num_blocks)
-        ])
+        self.encoders = nn.ModuleList(
+            [
+                ConformerEncoderLayer(
+                    attention_dim,
+                    attention_heads,
+                    linear_units,
+                    kernel_size,
+                )
+                for _ in range(num_blocks)
+            ]
+        )
 
     def forward(self, op: builder.OpBuilder, audio_features):
         # audio_features: [B, T, input_size]

@@ -13,7 +13,6 @@ from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components._activations import ACT2FN
 from onnx_genai_models.components._common import Embedding, LayerNorm, Linear
 
-
 # ---------------------------------------------------------------------------
 # BART Components
 # ---------------------------------------------------------------------------
@@ -139,7 +138,9 @@ class _BartDecoderBlock(nn.Module):
         # Cross-attention
         residual = hidden_states
         hidden_states, cross_kv = self.encoder_attn(
-            op, hidden_states, key_value_states=encoder_hidden_states,
+            op,
+            hidden_states,
+            key_value_states=encoder_hidden_states,
             past_key_value=cross_past_key_value,
         )
         hidden_states = op.Add(residual, hidden_states)
@@ -329,7 +330,7 @@ def _rename_bart_weight(name: str) -> str | None:
     """Rename a HF BART weight to our naming convention."""
     # Strip "model." prefix
     if name.startswith("model."):
-        name = name[len("model."):]
+        name = name[len("model.") :]
     elif name == "lm_head.weight":
         return "decoder.lm_head.weight"
 
@@ -340,7 +341,7 @@ def _rename_bart_weight(name: str) -> str | None:
         if not name.startswith(prefix):
             continue
 
-        rest = name[len(prefix):]
+        rest = name[len(prefix) :]
 
         # Embeddings pass through
         if rest.startswith("embed_tokens.") or rest.startswith("embed_positions."):
@@ -359,7 +360,7 @@ def _rename_bart_weight(name: str) -> str | None:
             # Attention renames (out_proj → o_proj)
             for old, new in _BART_RENAMES.items():
                 if remainder.startswith(old):
-                    suffix = remainder[len(old):]
+                    suffix = remainder[len(old) :]
                     return f"{prefix}layers.{layer_idx}.{new}{suffix}"
 
             # LayerNorm and FFN pass through

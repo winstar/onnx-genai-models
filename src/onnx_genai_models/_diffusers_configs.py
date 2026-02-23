@@ -80,5 +80,7 @@ class UNet2DConfig:
             sample_size=config.get("sample_size", 64),
             addition_embed_type=config.get("addition_embed_type"),
             addition_time_embed_dim=config.get("addition_time_embed_dim"),
-            projection_class_embeddings_input_dim=config.get("projection_class_embeddings_input_dim"),
+            projection_class_embeddings_input_dim=config.get(
+                "projection_class_embeddings_input_dim"
+            ),
         )

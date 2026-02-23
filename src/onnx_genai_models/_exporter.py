@@ -546,7 +546,9 @@ def build(
 
     import transformers
 
-    hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=trust_remote_code)
+    hf_config = transformers.AutoConfig.from_pretrained(
+        model_id, trust_remote_code=trust_remote_code
+    )
     model_type = hf_config.model_type
     parent_config = hf_config
     if hasattr(hf_config, "text_config"):
@@ -655,7 +657,9 @@ def build_package(
 
     import transformers
 
-    hf_config = transformers.AutoConfig.from_pretrained(model_id, trust_remote_code=trust_remote_code)
+    hf_config = transformers.AutoConfig.from_pretrained(
+        model_id, trust_remote_code=trust_remote_code
+    )
     model_type = hf_config.model_type
     parent_config = hf_config
     if hasattr(hf_config, "text_config"):

@@ -151,7 +151,7 @@ class LLaVAModel(nn.Module):
             new_key = key
             # Strip "vision_tower.vision_model." → "vision_tower."
             if new_key.startswith("vision_tower.vision_model."):
-                new_key = "vision_tower." + new_key[len("vision_tower.vision_model."):]
+                new_key = "vision_tower." + new_key[len("vision_tower.vision_model.") :]
             # Map out_proj → o_proj in vision tower
             new_key = new_key.replace(".out_proj.", ".o_proj.")
             new_state_dict[new_key] = value

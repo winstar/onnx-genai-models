@@ -161,9 +161,7 @@ def _generate_index(entries: dict[str, type]) -> str:
         ]
         for model_type, cls in models:
             task = _get_task(cls)
-            lines.append(
-                f"| {{doc}}`{model_type}` | `{cls.__name__}` | `{task}` |"
-            )
+            lines.append(f"| {{doc}}`{model_type}` | `{cls.__name__}` | `{task}` |")
         lines.append("")
 
     # Any remaining categories not in _CATEGORY_ORDER
@@ -178,9 +176,7 @@ def _generate_index(entries: dict[str, type]) -> str:
         ]
         for model_type, cls in models:
             task = _get_task(cls)
-            lines.append(
-                f"| {{doc}}`{model_type}` | `{cls.__name__}` | `{task}` |"
-            )
+            lines.append(f"| {{doc}}`{model_type}` | `{cls.__name__}` | `{task}` |")
         lines.append("")
 
     # Hidden toctree

@@ -21,7 +21,6 @@ from onnxscript import nn
 from onnx_genai_models.models.dit import (
     _AdaLayerNormOutput,
     _AdaLayerNormZero,
-    _DiTCrossAttention,
     _DiTFFN,
     _DiTSelfAttention,
     _LayerNorm,
@@ -29,8 +28,6 @@ from onnx_genai_models.models.dit import (
     _TimestepEmbedding,
 )
 from onnx_genai_models.models.unet import _Linear
-from onnx_genai_models.models.vae import _SiLU
-
 
 # ---------------------------------------------------------------------------
 # SD3 (MMDiT)
@@ -85,15 +82,21 @@ class _JointAttentionBlock(nn.Module):
 
         # Context (text) stream: project context to hidden_size for joint attention
         self.norm1_context = _LayerNorm(context_dim, eps=eps)
-        self.context_proj_in = _Linear(context_dim, hidden_size) if context_dim != hidden_size else None
-        self.context_proj_out = _Linear(hidden_size, context_dim) if context_dim != hidden_size else None
+        self.context_proj_in = (
+            _Linear(context_dim, hidden_size) if context_dim != hidden_size else None
+        )
+        self.context_proj_out = (
+            _Linear(hidden_size, context_dim) if context_dim != hidden_size else None
+        )
         self.norm_context_ff = _LayerNorm(context_dim, eps=eps)
         self.ff_context = _DiTFFN(context_dim)
 
     def forward(self, op, hidden_states, encoder_hidden_states, temb):
         # AdaLN-Zero modulation for image stream
         normed, shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = self.norm1(
-            op, hidden_states, temb,
+            op,
+            hidden_states,
+            temb,
         )
         one = op.Constant(value_float=1.0)
         img_input = op.Mul(normed, op.Add(one, op.Unsqueeze(scale_msa, [1])))
@@ -111,7 +114,9 @@ class _JointAttentionBlock(nn.Module):
         # Split back
         img_seq_len = op.Shape(img_input, start=1, end=2)
         ctx_seq_len = op.Shape(ctx_normed, start=1, end=2)
-        img_attn, ctx_attn = op.Split(joint_output, op.Concat(img_seq_len, ctx_seq_len, axis=0), axis=1, _outputs=2)
+        img_attn, ctx_attn = op.Split(
+            joint_output, op.Concat(img_seq_len, ctx_seq_len, axis=0), axis=1, _outputs=2
+        )
 
         # Apply gate to image
         img_attn = op.Mul(img_attn, op.Unsqueeze(gate_msa, [1]))
@@ -119,8 +124,11 @@ class _JointAttentionBlock(nn.Module):
 
         # FFN for image
         normed_ff = op.LayerNormalization(
-            hidden_states, self.norm1.norm.weight, self.norm1.norm.bias,
-            axis=-1, epsilon=self.norm1.norm._eps,
+            hidden_states,
+            self.norm1.norm.weight,
+            self.norm1.norm.bias,
+            axis=-1,
+            epsilon=self.norm1.norm._eps,
         )
         ff_input = op.Mul(normed_ff, op.Add(one, op.Unsqueeze(scale_mlp, [1])))
         ff_input = op.Add(ff_input, op.Unsqueeze(shift_mlp, [1]))
@@ -160,13 +168,17 @@ class SD3Transformer2DModel(nn.Module):
         for _ in range(config.num_layers):
             self.transformer_blocks.append(
                 _JointAttentionBlock(
-                    hidden_size, config.num_attention_heads,
-                    config.joint_attention_dim, eps=config.norm_eps,
+                    hidden_size,
+                    config.num_attention_heads,
+                    config.joint_attention_dim,
+                    eps=config.norm_eps,
                 )
             )
 
         self.norm_out = _AdaLayerNormOutput(hidden_size, eps=config.norm_eps)
-        self.proj_out = _Linear(hidden_size, config.patch_size * config.patch_size * config.out_channels)
+        self.proj_out = _Linear(
+            hidden_size, config.patch_size * config.patch_size * config.out_channels
+        )
 
     def forward(self, op, sample, timestep, encoder_hidden_states):
         hidden_states = self.pos_embed(op, sample)
@@ -177,7 +189,10 @@ class SD3Transformer2DModel(nn.Module):
 
         for block in self.transformer_blocks:
             hidden_states, encoder_hidden_states = block(
-                op, hidden_states, encoder_hidden_states, temb,
+                op,
+                hidden_states,
+                encoder_hidden_states,
+                temb,
             )
 
         hidden_states = self.norm_out(op, hidden_states, temb)
@@ -200,7 +215,8 @@ class SD3Transformer2DModel(nn.Module):
         hidden_states = op.Reshape(
             hidden_states,
             op.Concat(
-                batch, op.Constant(value_ints=[c]),
+                batch,
+                op.Constant(value_ints=[c]),
                 op.Mul(h_patches, op.Constant(value_ints=[p])),
                 op.Mul(w_patches, op.Constant(value_ints=[p])),
                 axis=0,
@@ -218,7 +234,9 @@ class SD3Transformer2DModel(nn.Module):
         args = op.Mul(t, op.Unsqueeze(freq_const, [0]))
         return op.Concat(op.Cos(args), op.Sin(args), axis=-1)
 
-    def preprocess_weights(self, state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         new_state_dict = {}
         for key, value in state_dict.items():
             new_key = key.replace(".to_out.0.weight", ".to_out.weight")
@@ -279,7 +297,9 @@ class _FluxSingleBlock(nn.Module):
 
     def forward(self, op, hidden_states, temb):
         normed, shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = self.norm(
-            op, hidden_states, temb,
+            op,
+            hidden_states,
+            temb,
         )
         one = op.Constant(value_float=1.0)
         attn_input = op.Mul(normed, op.Add(one, op.Unsqueeze(scale_msa, [1])))
@@ -290,8 +310,11 @@ class _FluxSingleBlock(nn.Module):
         hidden_states = op.Add(hidden_states, attn_out)
 
         normed_ff = op.LayerNormalization(
-            hidden_states, self.norm.norm.weight, self.norm.norm.bias,
-            axis=-1, epsilon=self.norm.norm._eps,
+            hidden_states,
+            self.norm.norm.weight,
+            self.norm.norm.bias,
+            axis=-1,
+            epsilon=self.norm.norm._eps,
         )
         ff_input = op.Mul(normed_ff, op.Add(one, op.Unsqueeze(scale_mlp, [1])))
         ff_input = op.Add(ff_input, op.Unsqueeze(shift_mlp, [1]))
@@ -322,7 +345,9 @@ class FluxTransformer2DModel(nn.Module):
         self.transformer_blocks = nn.ModuleList()
         for _ in range(config.num_layers):
             self.transformer_blocks.append(
-                _JointAttentionBlock(hidden_size, config.num_attention_heads, hidden_size, eps=config.norm_eps)
+                _JointAttentionBlock(
+                    hidden_size, config.num_attention_heads, hidden_size, eps=config.norm_eps
+                )
             )
 
         # Single-stream blocks
@@ -333,7 +358,9 @@ class FluxTransformer2DModel(nn.Module):
             )
 
         self.norm_out = _AdaLayerNormOutput(hidden_size, eps=config.norm_eps)
-        self.proj_out = _Linear(hidden_size, config.patch_size * config.patch_size * config.out_channels)
+        self.proj_out = _Linear(
+            hidden_size, config.patch_size * config.patch_size * config.out_channels
+        )
 
     def forward(self, op, sample, timestep, encoder_hidden_states):
         hidden_states = self.pos_embed(op, sample)
@@ -345,7 +372,10 @@ class FluxTransformer2DModel(nn.Module):
         # Double-stream: joint attention
         for block in self.transformer_blocks:
             hidden_states, encoder_hidden_states = block(
-                op, hidden_states, encoder_hidden_states, temb,
+                op,
+                hidden_states,
+                encoder_hidden_states,
+                temb,
             )
 
         # Concatenate image + context for single-stream
@@ -387,7 +417,8 @@ class FluxTransformer2DModel(nn.Module):
         hidden_states = op.Reshape(
             hidden_states,
             op.Concat(
-                batch, op.Constant(value_ints=[c]),
+                batch,
+                op.Constant(value_ints=[c]),
                 op.Mul(h_patches, op.Constant(value_ints=[p])),
                 op.Mul(w_patches, op.Constant(value_ints=[p])),
                 axis=0,
@@ -405,7 +436,9 @@ class FluxTransformer2DModel(nn.Module):
         args = op.Mul(t, op.Unsqueeze(freq_const, [0]))
         return op.Concat(op.Cos(args), op.Sin(args), axis=-1)
 
-    def preprocess_weights(self, state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         new_state_dict = {}
         for key, value in state_dict.items():
             new_key = key.replace(".to_out.0.weight", ".to_out.weight")

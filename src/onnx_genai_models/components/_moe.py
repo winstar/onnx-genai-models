@@ -121,9 +121,7 @@ class MoELayer(nn.Module):
             self.gate = gate
         else:
             self.gate = TopKGate(config.hidden_size, self.num_experts, self.top_k)
-        self.experts = nn.ModuleList(
-            [MLP(config) for _ in range(self.num_experts)]
-        )
+        self.experts = nn.ModuleList([MLP(config) for _ in range(self.num_experts)])
 
     def forward(self, op: builder.OpBuilder, hidden_states):
         routing_weights, selected_experts = self.gate(op, hidden_states)

@@ -107,7 +107,14 @@ class WhisperEncoderLayer(nn.Module):
     Structure: LayerNorm → SelfAttn → Residual → LayerNorm → FFN → Residual
     """
 
-    def __init__(self, d_model: int, num_heads: int, ffn_dim: int, activation: str = "gelu", eps: float = 1e-5):
+    def __init__(
+        self,
+        d_model: int,
+        num_heads: int,
+        ffn_dim: int,
+        activation: str = "gelu",
+        eps: float = 1e-5,
+    ):
         super().__init__()
         self.self_attn = WhisperAttention(d_model, num_heads)
         self.self_attn_layer_norm = LayerNorm(d_model, eps=eps)
@@ -141,7 +148,14 @@ class WhisperDecoderLayer(nn.Module):
         → LayerNorm → FFN → Residual
     """
 
-    def __init__(self, d_model: int, num_heads: int, ffn_dim: int, activation: str = "gelu", eps: float = 1e-5):
+    def __init__(
+        self,
+        d_model: int,
+        num_heads: int,
+        ffn_dim: int,
+        activation: str = "gelu",
+        eps: float = 1e-5,
+    ):
         super().__init__()
         self.self_attn = WhisperAttention(d_model, num_heads, is_causal=True)
         self.self_attn_layer_norm = LayerNorm(d_model, eps=eps)

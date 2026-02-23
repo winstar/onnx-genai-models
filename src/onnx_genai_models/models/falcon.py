@@ -17,8 +17,8 @@ HF weight naming:
 from __future__ import annotations
 
 import math
-import numpy as np
 
+import numpy as np
 import torch
 from onnxscript import nn
 
@@ -55,19 +55,27 @@ class _ALiBiAttention(nn.Module):
         if past_key_value is not None:
             past_key, past_value = past_key_value
             outputs = op.Attention(
-                q, k, v, attention_bias, past_key, past_value,
+                q,
+                k,
+                v,
+                attention_bias,
+                past_key,
+                past_value,
                 q_num_heads=self.num_heads,
                 kv_num_heads=self.num_kv_heads,
-                scale=float(self.head_dim ** -0.5),
+                scale=float(self.head_dim**-0.5),
                 is_causal=0,  # ALiBi provides its own causal bias
                 _outputs=3,
             )
         else:
             outputs = op.Attention(
-                q, k, v, attention_bias,
+                q,
+                k,
+                v,
+                attention_bias,
                 q_num_heads=self.num_heads,
                 kv_num_heads=self.num_kv_heads,
-                scale=float(self.head_dim ** -0.5),
+                scale=float(self.head_dim**-0.5),
                 is_causal=0,
                 _outputs=3,
             )
@@ -97,7 +105,10 @@ class _ALiBiDecoderLayer(nn.Module):
         residual = hidden_states
         hidden_states = self.input_layernorm(op, hidden_states)
         attn_out, present_key, present_value = self.self_attn(
-            op, hidden_states, attention_bias, past_key_value,
+            op,
+            hidden_states,
+            attention_bias,
+            past_key_value,
         )
         hidden_states = op.Add(residual, attn_out)
 
@@ -137,12 +148,12 @@ def _create_alibi_bias(op, num_heads: int, seq_len, total_len):
     base = 2 ** (-(2 ** -(math.log2(closest_power_of_2) - 3)))
     slopes = []
     for i in range(1, closest_power_of_2 + 1):
-        slopes.append(base ** i)
+        slopes.append(base**i)
     if closest_power_of_2 != num_heads:
         extra_base = 2 ** (-(2 ** -(math.log2(2 * closest_power_of_2) - 3)))
         num_remaining = min(closest_power_of_2, num_heads - closest_power_of_2)
         for i in range(1, 2 * num_remaining + 1, 2):
-            slopes.append(extra_base ** i)
+            slopes.append(extra_base**i)
 
     slopes_np = np.array(slopes[:num_heads], dtype=np.float32)
     slopes_const = op.Constant(value_floats=slopes_np.tolist())  # [num_heads]
@@ -152,17 +163,23 @@ def _create_alibi_bias(op, num_heads: int, seq_len, total_len):
     # For causal: use q_pos - kv_pos, mask future with -inf
 
     # Create bias as: -slope * abs(q_idx - kv_idx), then mask future
-    q_indices = op.Cast(op.Range(
-        op.Constant(value_int=0),
-        op.Squeeze(seq_len, [0]),
-        op.Constant(value_int=1),
-    ), to=1)  # [seq_len]
+    q_indices = op.Cast(
+        op.Range(
+            op.Constant(value_int=0),
+            op.Squeeze(seq_len, [0]),
+            op.Constant(value_int=1),
+        ),
+        to=1,
+    )  # [seq_len]
 
-    kv_indices = op.Cast(op.Range(
-        op.Constant(value_int=0),
-        op.Squeeze(total_len, [0]),
-        op.Constant(value_int=1),
-    ), to=1)  # [total_len]
+    kv_indices = op.Cast(
+        op.Range(
+            op.Constant(value_int=0),
+            op.Squeeze(total_len, [0]),
+            op.Constant(value_int=1),
+        ),
+        to=1,
+    )  # [total_len]
 
     # Distance: [seq_len, 1] - [1, total_len] → [seq_len, total_len]
     q_expanded = op.Unsqueeze(q_indices, [1])
@@ -216,7 +233,11 @@ class FalconCausalLMModel(nn.Module):
         past_key_values: list | None = None,
     ):
         hidden_states, present_key_values = self.model(
-            op, input_ids, attention_mask, position_ids, past_key_values,
+            op,
+            input_ids,
+            attention_mask,
+            position_ids,
+            past_key_values,
         )
         logits = self.lm_head(op, hidden_states)
         return logits, present_key_values
@@ -234,7 +255,7 @@ class FalconCausalLMModel(nn.Module):
             new_key = key
             # Strip transformer. prefix
             if new_key.startswith("transformer."):
-                new_key = new_key[len("transformer."):]
+                new_key = new_key[len("transformer.") :]
             # Map word_embeddings → model.embed_tokens
             new_key = new_key.replace("word_embeddings.", "model.embed_tokens.")
             # Map h. → model.layers.
@@ -314,7 +335,10 @@ class _ALiBiTextModel(nn.Module):
         for i, layer in enumerate(self.layers):
             past_kv = past_key_values[i] if past_key_values else None
             hidden_states, present_key, present_value = layer(
-                op, hidden_states, alibi_bias, past_kv,
+                op,
+                hidden_states,
+                alibi_bias,
+                past_kv,
             )
             present_key_values.append((present_key, present_value))
 

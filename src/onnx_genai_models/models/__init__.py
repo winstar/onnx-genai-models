@@ -55,26 +55,30 @@ __all__ = [
     "WhisperForConditionalGeneration",
 ]
 
+from onnx_genai_models.models.adapters import IPAdapterModel, T2IAdapterModel
 from onnx_genai_models.models.bart import BartForConditionalGeneration
-from onnx_genai_models.models.vae import AutoencoderKLModel
 from onnx_genai_models.models.base import CausalLMModel
 from onnx_genai_models.models.bert import BertModel
 from onnx_genai_models.models.chatglm import ChatGLMCausalLMModel
 from onnx_genai_models.models.clip import CLIPVisionModel
 from onnx_genai_models.models.controlnet import ControlNetModel
-from onnx_genai_models.models.dit import DiTTransformer2DModel
 from onnx_genai_models.models.distilbert import DistilBertModel
+from onnx_genai_models.models.dit import DiTTransformer2DModel
 from onnx_genai_models.models.ernie import ErnieCausalLMModel
 from onnx_genai_models.models.falcon import FalconCausalLMModel
 from onnx_genai_models.models.flux_sd3 import FluxTransformer2DModel, SD3Transformer2DModel
 from onnx_genai_models.models.gemma import Gemma2CausalLMModel, GemmaCausalLMModel
 from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
 from onnx_genai_models.models.gemma3_text import Gemma3CausalLMModel
-from onnx_genai_models.models.granite import GraniteCausalLMModel
 from onnx_genai_models.models.gpt2 import GPT2CausalLMModel
+from onnx_genai_models.models.granite import GraniteCausalLMModel
 from onnx_genai_models.models.internlm import InternLM2CausalLMModel
 from onnx_genai_models.models.llava import LLaVAModel
-from onnx_genai_models.models.moe import GPTOSSCausalLMModel, MoECausalLMModel, Phi3MoECausalLMModel
+from onnx_genai_models.models.moe import (
+    GPTOSSCausalLMModel,
+    MoECausalLMModel,
+    Phi3MoECausalLMModel,
+)
 from onnx_genai_models.models.nemotron import NemotronCausalLMModel
 from onnx_genai_models.models.olmo import OLMo2CausalLMModel, OLMoCausalLMModel
 from onnx_genai_models.models.opt import OPTCausalLMModel
@@ -95,9 +99,9 @@ from onnx_genai_models.models.qwen import (
     QwenCausalLMModel,
 )
 from onnx_genai_models.models.smollm import SmolLM3CausalLMModel
-from onnx_genai_models.models.adapters import IPAdapterModel, T2IAdapterModel
 from onnx_genai_models.models.t5 import T5ForConditionalGeneration
 from onnx_genai_models.models.unet import UNet2DConditionModel
+from onnx_genai_models.models.vae import AutoencoderKLModel
 from onnx_genai_models.models.video_vae import VideoAutoencoderModel
 from onnx_genai_models.models.vit import ViTModel
 from onnx_genai_models.models.wav2vec2 import Wav2Vec2Model

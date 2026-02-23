@@ -96,11 +96,13 @@ class Qwen3VLVisionRotaryEmbedding(nn.Module):
         sin_table = np.sin(angles).astype(np.float32)
 
         self.cos_table = nn.Parameter(
-            list(cos_table.shape), name="cos_table",
+            list(cos_table.shape),
+            name="cos_table",
             data=ir.tensor(cos_table),
         )
         self.sin_table = nn.Parameter(
-            list(sin_table.shape), name="sin_table",
+            list(sin_table.shape),
+            name="sin_table",
             data=ir.tensor(sin_table),
         )
 
@@ -193,7 +195,9 @@ class Qwen3VLVisionAttention(nn.Module):
         total_seq = op.Shape(hidden_states, start=0, end=1)
         total_seq_scalar = op.Squeeze(total_seq)
         positions = op.Range(
-            op.Constant(value_int=0), total_seq_scalar, op.Constant(value_int=1),
+            op.Constant(value_int=0),
+            total_seq_scalar,
+            op.Constant(value_int=1),
         )
         positions_2d = op.Unsqueeze(positions, [1])  # (total_seq, 1)
         cu_seqlens_2d = op.Unsqueeze(cu_seqlens, [0])  # (1, num_sub_seqs+1)
@@ -361,7 +365,7 @@ class Qwen3VLVisionModel(nn.Module):
         self.hidden_size = hidden_size
         self.spatial_merge_size = spatial_merge_size
         self.deepstack_visual_indexes = deepstack_visual_indexes
-        self.num_grid_per_side = int(math.isqrt(num_position_embeddings))
+        self.num_grid_per_side = math.isqrt(num_position_embeddings)
 
         head_dim = hidden_size // num_heads
 
@@ -382,10 +386,12 @@ class Qwen3VLVisionModel(nn.Module):
             name="pos_embed.weight",
         )
 
-        self.blocks = nn.ModuleList([
-            Qwen3VLVisionBlock(hidden_size, intermediate_size, num_heads)
-            for _ in range(depth)
-        ])
+        self.blocks = nn.ModuleList(
+            [
+                Qwen3VLVisionBlock(hidden_size, intermediate_size, num_heads)
+                for _ in range(depth)
+            ]
+        )
 
         self.merger = Qwen3VLPatchMerger(
             hidden_size=hidden_size,
@@ -394,15 +400,17 @@ class Qwen3VLVisionModel(nn.Module):
             use_postshuffle_norm=False,
         )
 
-        self.deepstack_merger_list = nn.ModuleList([
-            Qwen3VLPatchMerger(
-                hidden_size=hidden_size,
-                out_hidden_size=out_hidden_size,
-                spatial_merge_size=spatial_merge_size,
-                use_postshuffle_norm=True,
-            )
-            for _ in range(len(deepstack_visual_indexes))
-        ])
+        self.deepstack_merger_list = nn.ModuleList(
+            [
+                Qwen3VLPatchMerger(
+                    hidden_size=hidden_size,
+                    out_hidden_size=out_hidden_size,
+                    spatial_merge_size=spatial_merge_size,
+                    use_postshuffle_norm=True,
+                )
+                for _ in range(len(deepstack_visual_indexes))
+            ]
+        )
 
     def _interpolate_pos_embed(self, op, grid_thw):
         """Bilinear interpolation of learned position embeddings.
@@ -470,13 +478,13 @@ class Qwen3VLVisionModel(nn.Module):
 
         # Compute 2D → 1D indices: base_h = h_floor * n, shape (H,)
         n_const = op.Constant(value_int=n)
-        base_h_floor = op.Mul(h_floor, n_const)   # (H,)
-        base_h_ceil = op.Mul(h_ceil, n_const)      # (H,)
+        base_h_floor = op.Mul(h_floor, n_const)  # (H,)
+        base_h_ceil = op.Mul(h_ceil, n_const)  # (H,)
 
         # Outer product → flatten: (H,1) + (1,W) → (H,W) → (H*W,)
         bh_floor_2d = op.Unsqueeze(base_h_floor, [1])  # (H, 1)
         bh_ceil_2d = op.Unsqueeze(base_h_ceil, [1])
-        w_floor_2d = op.Unsqueeze(w_floor, [0])         # (1, W)
+        w_floor_2d = op.Unsqueeze(w_floor, [0])  # (1, W)
         w_ceil_2d = op.Unsqueeze(w_ceil, [0])
 
         idx_00 = op.Reshape(op.Add(bh_floor_2d, w_floor_2d), [-1])  # (H*W,)
@@ -488,9 +496,9 @@ class Qwen3VLVisionModel(nn.Module):
         one_minus_dh = op.Sub(op.Constant(value_float=1.0), dh)  # (H,)
         one_minus_dw = op.Sub(op.Constant(value_float=1.0), dw)  # (W,)
 
-        dh_2d = op.Unsqueeze(dh, [1])                   # (H, 1)
+        dh_2d = op.Unsqueeze(dh, [1])  # (H, 1)
         one_minus_dh_2d = op.Unsqueeze(one_minus_dh, [1])
-        dw_2d = op.Unsqueeze(dw, [0])                   # (1, W)
+        dw_2d = op.Unsqueeze(dw, [0])  # (1, W)
         one_minus_dw_2d = op.Unsqueeze(one_minus_dw, [0])
 
         w_00 = op.Reshape(op.Mul(one_minus_dh_2d, one_minus_dw_2d), [-1, 1])

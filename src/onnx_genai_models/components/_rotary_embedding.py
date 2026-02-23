@@ -75,7 +75,9 @@ def apply_rotary_pos_emb(
     """
     cos, sin = position_embeddings
     return op.RotaryEmbedding(
-        x, cos, sin,
+        x,
+        cos,
+        sin,
         num_heads=num_heads,
         rotary_embedding_dim=rotary_embedding_dim,
     )
@@ -232,10 +234,14 @@ class InterleavedMRope(BaseRope):
                 w_mask[i] = True
 
         self.h_mask = nn.Parameter(
-            [rotary_dim], name="h_mask", data=ir.tensor(h_mask),
+            [rotary_dim],
+            name="h_mask",
+            data=ir.tensor(h_mask),
         )
         self.w_mask = nn.Parameter(
-            [rotary_dim], name="w_mask", data=ir.tensor(w_mask),
+            [rotary_dim],
+            name="w_mask",
+            data=ir.tensor(w_mask),
         )
 
     def forward(self, op: builder.OpBuilder, position_ids):

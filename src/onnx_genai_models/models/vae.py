@@ -14,7 +14,6 @@ from onnxscript._internal import builder
 
 from onnx_genai_models._diffusers_configs import VAEConfig
 
-
 # ---------------------------------------------------------------------------
 # Basic building blocks
 # ---------------------------------------------------------------------------
@@ -32,7 +31,9 @@ class _GroupNorm(nn.Module):
 
     def forward(self, op: builder.OpBuilder, x):
         return op.GroupNormalization(
-            x, self.weight, self.bias,
+            x,
+            self.weight,
+            self.bias,
             epsilon=self._eps,
             num_groups=self._num_groups,
         )
@@ -58,7 +59,9 @@ class _Conv2d(nn.Module):
 
     def forward(self, op: builder.OpBuilder, x):
         return op.Conv(
-            x, self.weight, self.bias,
+            x,
+            self.weight,
+            self.bias,
             kernel_shape=[self._kernel_size, self._kernel_size],
             strides=[self._stride, self._stride],
             pads=[self._padding, self._padding, self._padding, self._padding],
@@ -153,7 +156,7 @@ class _AttentionBlock(nn.Module):
         value = self.to_v(op, hidden_states)
 
         # Simple scaled dot-product attention
-        scale = op.Constant(value_float=float(self._channels ** -0.5))
+        scale = op.Constant(value_float=float(self._channels**-0.5))
         query = op.Mul(query, scale)
         attn_weights = op.MatMul(query, op.Transpose(key, perm=[0, 2, 1]))
         attn_weights = op.Softmax(attn_weights, axis=-1)
@@ -163,7 +166,9 @@ class _AttentionBlock(nn.Module):
 
         # Reshape back [B, H*W, C] → [B, C, H, W]
         hidden_states = op.Transpose(hidden_states, perm=[0, 2, 1])
-        hidden_states = op.Reshape(hidden_states, op.Concat(batch, channels, height, width, axis=0))
+        hidden_states = op.Reshape(
+            hidden_states, op.Concat(batch, channels, height, width, axis=0)
+        )
 
         return op.Add(hidden_states, residual)
 
@@ -294,13 +299,17 @@ class _MidBlock2D(nn.Module):
 
     def __init__(self, channels: int, norm_num_groups: int = 32, add_attention: bool = True):
         super().__init__()
-        self.resnets = nn.ModuleList([
-            _ResNetBlock2D(channels, channels, norm_num_groups),
-            _ResNetBlock2D(channels, channels, norm_num_groups),
-        ])
+        self.resnets = nn.ModuleList(
+            [
+                _ResNetBlock2D(channels, channels, norm_num_groups),
+                _ResNetBlock2D(channels, channels, norm_num_groups),
+            ]
+        )
 
         if add_attention:
-            self.attentions = nn.ModuleList([_AttentionBlock(channels, norm_num_groups=norm_num_groups)])
+            self.attentions = nn.ModuleList(
+                [_AttentionBlock(channels, norm_num_groups=norm_num_groups)]
+            )
         else:
             self.attentions = None
 
@@ -325,7 +334,9 @@ class _VAEEncoder(nn.Module):
     def __init__(self, config: VAEConfig):
         super().__init__()
         block_out_channels = config.block_out_channels
-        self.conv_in = _Conv2d(config.in_channels, block_out_channels[0], kernel_size=3, padding=1)
+        self.conv_in = _Conv2d(
+            config.in_channels, block_out_channels[0], kernel_size=3, padding=1
+        )
 
         self.down_blocks = nn.ModuleList()
         in_ch = block_out_channels[0]
@@ -333,7 +344,8 @@ class _VAEEncoder(nn.Module):
             is_last = i == len(block_out_channels) - 1
             self.down_blocks.append(
                 _DownEncoderBlock2D(
-                    in_ch, out_ch,
+                    in_ch,
+                    out_ch,
                     num_layers=config.layers_per_block,
                     norm_num_groups=config.norm_num_groups,
                     add_downsample=not is_last,
@@ -349,7 +361,9 @@ class _VAEEncoder(nn.Module):
 
         self.conv_norm_out = _GroupNorm(config.norm_num_groups, block_out_channels[-1])
         # Output 2*latent_channels for mean and logvar
-        self.conv_out = _Conv2d(block_out_channels[-1], 2 * config.latent_channels, kernel_size=3, padding=1)
+        self.conv_out = _Conv2d(
+            block_out_channels[-1], 2 * config.latent_channels, kernel_size=3, padding=1
+        )
         self._silu = _SiLU()
 
     def forward(self, op: builder.OpBuilder, sample):
@@ -375,7 +389,9 @@ class _VAEDecoder(nn.Module):
         block_out_channels = config.block_out_channels
         reversed_channels = list(reversed(block_out_channels))
 
-        self.conv_in = _Conv2d(config.latent_channels, reversed_channels[0], kernel_size=3, padding=1)
+        self.conv_in = _Conv2d(
+            config.latent_channels, reversed_channels[0], kernel_size=3, padding=1
+        )
 
         self.mid_block = _MidBlock2D(
             reversed_channels[0],
@@ -389,7 +405,8 @@ class _VAEDecoder(nn.Module):
             is_last = i == len(reversed_channels) - 1
             self.up_blocks.append(
                 _UpDecoderBlock2D(
-                    in_ch, out_ch,
+                    in_ch,
+                    out_ch,
                     num_layers=config.layers_per_block + 1,
                     norm_num_groups=config.norm_num_groups,
                     add_upsample=not is_last,
@@ -398,7 +415,9 @@ class _VAEDecoder(nn.Module):
             in_ch = out_ch
 
         self.conv_norm_out = _GroupNorm(config.norm_num_groups, reversed_channels[-1])
-        self.conv_out = _Conv2d(reversed_channels[-1], config.out_channels, kernel_size=3, padding=1)
+        self.conv_out = _Conv2d(
+            reversed_channels[-1], config.out_channels, kernel_size=3, padding=1
+        )
         self._silu = _SiLU()
 
     def forward(self, op: builder.OpBuilder, latent_sample):
@@ -439,16 +458,20 @@ class AutoencoderKLModel(nn.Module):
 
         if config.use_quant_conv:
             self.quant_conv = _Conv2d(
-                2 * config.latent_channels, 2 * config.latent_channels,
-                kernel_size=1, padding=0,
+                2 * config.latent_channels,
+                2 * config.latent_channels,
+                kernel_size=1,
+                padding=0,
             )
         else:
             self.quant_conv = None
 
         if config.use_post_quant_conv:
             self.post_quant_conv = _Conv2d(
-                config.latent_channels, config.latent_channels,
-                kernel_size=1, padding=0,
+                config.latent_channels,
+                config.latent_channels,
+                kernel_size=1,
+                padding=0,
             )
         else:
             self.post_quant_conv = None

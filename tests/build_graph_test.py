@@ -20,7 +20,12 @@ import onnx_ir as ir
 import pytest
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models._exporter import DTYPE_MAP, _default_task_for_model, build_from_module, registry
+from onnx_genai_models._exporter import (
+    DTYPE_MAP,
+    _default_task_for_model,
+    build_from_module,
+    registry,
+)
 from onnx_genai_models.tasks import (
     CausalLMTask,
     MultiModalTask,
@@ -96,11 +101,14 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
     # === Text Generation (architecture-specific) ===
     ("gemma", {"attn_qkv_bias": True, "attn_o_bias": True}),
     ("gemma2", {"attn_qkv_bias": True, "attn_o_bias": True}),
-    ("gemma3_text", {
-        "attn_qk_norm": True,
-        "rope_local_base_freq": 10_000.0,
-        "layer_types": ["full_attention", "sliding_attention"],
-    }),
+    (
+        "gemma3_text",
+        {
+            "attn_qk_norm": True,
+            "rope_local_base_freq": 10_000.0,
+            "layer_types": ["full_attention", "sliding_attention"],
+        },
+    ),
     ("granite", {}),
     ("olmo", {}),
     ("internlm2", {"attn_qkv_bias": True}),
@@ -211,21 +219,27 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
     # === Architecture-specific (untested classes) ===
     ("chatglm", {}),
     ("ernie4_5", {}),
-    ("gemma3", {
-        "attn_qk_norm": True,
-        "rope_local_base_freq": 10_000.0,
-        "layer_types": ["full_attention", "sliding_attention"],
-    }),
-    ("phi", {"partial_rotary_factor": 0.5}),
-    ("phi3", {
-        "partial_rotary_factor": 0.5,
-        "rope_type": "longrope",
-        "rope_scaling": {
-            "short_factor": _LONGROPE_FACTORS,
-            "long_factor": _LONGROPE_FACTORS,
+    (
+        "gemma3",
+        {
+            "attn_qk_norm": True,
+            "rope_local_base_freq": 10_000.0,
+            "layer_types": ["full_attention", "sliding_attention"],
         },
-        "original_max_position_embeddings": 128,
-    }),
+    ),
+    ("phi", {"partial_rotary_factor": 0.5}),
+    (
+        "phi3",
+        {
+            "partial_rotary_factor": 0.5,
+            "rope_type": "longrope",
+            "rope_scaling": {
+                "short_factor": _LONGROPE_FACTORS,
+                "long_factor": _LONGROPE_FACTORS,
+            },
+            "original_max_position_embeddings": 128,
+        },
+    ),
     ("phi3small", {"partial_rotary_factor": 0.5}),
     ("qwen", {}),
     # === MoE aliases ===
@@ -305,7 +319,10 @@ _ENCODER_MODEL_CONFIGS: list[tuple[str, dict]] = [
     ("camembert", {"hidden_act": "gelu", "type_vocab_size": 1}),
     ("deberta", {"hidden_act": "gelu", "type_vocab_size": 2}),
     ("deberta-v2", {"hidden_act": "gelu", "type_vocab_size": 2}),
-    ("distilbert", {"hidden_act": "gelu", "type_vocab_size": 0, "max_position_embeddings": 64}),
+    (
+        "distilbert",
+        {"hidden_act": "gelu", "type_vocab_size": 0, "max_position_embeddings": 64},
+    ),
     ("electra", {"hidden_act": "gelu", "type_vocab_size": 2}),
     ("roberta", {"hidden_act": "gelu", "type_vocab_size": 1}),
     ("xlm-roberta", {"hidden_act": "gelu", "type_vocab_size": 1}),
@@ -362,19 +379,40 @@ class TestBuildEncoderGraph:
 # === Encoder-decoder model configs ===
 _SEQ2SEQ_MODEL_CONFIGS: list[tuple[str, dict]] = [
     ("bart", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
-    ("bigbird_pegasus", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
-    ("blenderbot", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
-    ("blenderbot-small", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
+    (
+        "bigbird_pegasus",
+        {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64},
+    ),
+    (
+        "blenderbot",
+        {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64},
+    ),
+    (
+        "blenderbot-small",
+        {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64},
+    ),
     ("led", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
     ("longt5", {"hidden_act": "relu", "num_decoder_layers": 2}),
-    ("m2m_100", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
+    (
+        "m2m_100",
+        {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64},
+    ),
     ("marian", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
     ("mbart", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
     ("mt5", {"hidden_act": "relu", "num_decoder_layers": 2}),
-    ("nllb_moe", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
-    ("pegasus", {"hidden_act": "relu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
+    (
+        "nllb_moe",
+        {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64},
+    ),
+    (
+        "pegasus",
+        {"hidden_act": "relu", "num_decoder_layers": 2, "max_position_embeddings": 64},
+    ),
     ("plbart", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
-    ("prophetnet", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
+    (
+        "prophetnet",
+        {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64},
+    ),
     ("t5", {"hidden_act": "relu", "num_decoder_layers": 2}),
 ]
 
@@ -421,10 +459,16 @@ class TestBuildSeq2SeqGraph:
 # === Vision model configs ===
 _VISION_MODEL_CONFIGS: list[tuple[str, dict]] = [
     ("beit", {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
-    ("clip_vision_model", {"hidden_act": "quick_gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
+    (
+        "clip_vision_model",
+        {"hidden_act": "quick_gelu", "image_size": 32, "patch_size": 8, "num_channels": 3},
+    ),
     ("deit", {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
     ("dinov2", {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
-    ("siglip_vision_model", {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
+    (
+        "siglip_vision_model",
+        {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3},
+    ),
     ("swin", {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
     ("vit", {"hidden_act": "gelu", "image_size": 32, "patch_size": 8, "num_channels": 3}),
 ]
@@ -548,7 +592,9 @@ class TestBuildGraphVisionLanguage:
         model = task.build_graph(module, config, opset_version=23)
 
         input_names = {inp.name for inp in model.graph.inputs}
-        assert "pixel_values" in input_names, "VisionLanguageTask should add pixel_values input"
+        assert "pixel_values" in input_names, (
+            "VisionLanguageTask should add pixel_values input"
+        )
         assert "input_ids" in input_names
         assert "logits" in {out.name for out in model.graph.outputs}
 
@@ -682,10 +728,21 @@ class TestBuildGraphVisionLanguage:
             vision_norm_eps=1e-6,
             image_token_id=32000,
         )
-        for model_type in ("llava_next", "llava_onevision", "video_llava",
-                           "chameleon", "florence2", "fuyu", "idefics2",
-                           "idefics3", "instructblip", "internvl2", "molmo",
-                           "paligemma", "pixtral"):
+        for model_type in (
+            "llava_next",
+            "llava_onevision",
+            "video_llava",
+            "chameleon",
+            "florence2",
+            "fuyu",
+            "idefics2",
+            "idefics3",
+            "instructblip",
+            "internvl2",
+            "molmo",
+            "paligemma",
+            "pixtral",
+        ):
             model_cls = registry.get(model_type)
             module = model_cls(config)
             task = VisionLanguageTask()
@@ -696,10 +753,13 @@ class TestBuildGraphVisionLanguage:
 class TestBuildGraphDtype:
     """Verify dtype casting for model initializers."""
 
-    @pytest.mark.parametrize("dtype_str,expected", [
-        ("f16", "FLOAT16"),
-        ("bf16", "BFLOAT16"),
-    ])
+    @pytest.mark.parametrize(
+        "dtype_str,expected",
+        [
+            ("f16", "FLOAT16"),
+            ("bf16", "BFLOAT16"),
+        ],
+    )
     def test_dtype_casts_float_initializers(self, dtype_str, expected):
         """Build with dtype and verify Parameter-derived initializers are cast."""
         config = _base_config()
@@ -760,7 +820,9 @@ class TestBuildGraphMultiModal:
 
         input_names = {inp.name for inp in model.graph.inputs}
         assert "pixel_values" in input_names, "MultiModalTask should add pixel_values input"
-        assert "audio_features" in input_names, "MultiModalTask should add audio_features input"
+        assert "audio_features" in input_names, (
+            "MultiModalTask should add audio_features input"
+        )
         assert "input_ids" in input_names
         assert "logits" in {out.name for out in model.graph.outputs}
 
@@ -777,6 +839,7 @@ class TestBuildGraphWhisper:
 
     def _whisper_config(self):
         from onnx_genai_models._configs import WhisperConfig
+
         return WhisperConfig(
             vocab_size=512,
             hidden_size=_TINY_HIDDEN,
@@ -885,7 +948,9 @@ class TestBuildGraphWhisper:
 
         init_names = list(decoder.graph.initializers)
         assert any("embed_tokens" in n for n in init_names), "Should have token embeddings"
-        assert any("embed_positions" in n for n in init_names), "Should have position embeddings"
+        assert any("embed_positions" in n for n in init_names), (
+            "Should have position embeddings"
+        )
         assert any("self_attn" in n for n in init_names), "Should have self-attention"
         assert any("encoder_attn" in n for n in init_names), "Should have cross-attention"
         assert any("proj_out" in n for n in init_names), "Should have proj_out"
@@ -894,6 +959,7 @@ class TestBuildGraphWhisper:
         """Verify whisper model_type is properly registered."""
         model_cls = registry.get("whisper")
         from onnx_genai_models.models.whisper import WhisperForConditionalGeneration
+
         assert model_cls is WhisperForConditionalGeneration
 
 
@@ -902,6 +968,7 @@ class TestBuildVAEGraph:
 
     def _vae_config(self):
         from onnx_genai_models._diffusers_configs import VAEConfig
+
         return VAEConfig(
             in_channels=3,
             out_channels=3,
@@ -932,7 +999,6 @@ class TestBuildVAEGraph:
         assert "sample" in output_names
 
     def test_package_has_encoder_and_decoder(self):
-        from onnx_genai_models._exporter import build_package_from_module
         from onnx_genai_models.models.vae import AutoencoderKLModel
         from onnx_genai_models.tasks import VAETask
 
@@ -1025,6 +1091,7 @@ class TestBuildUNetGraph:
 
     def _unet_config(self):
         from onnx_genai_models._diffusers_configs import UNet2DConfig
+
         return UNet2DConfig(
             in_channels=4,
             out_channels=4,
@@ -1080,9 +1147,14 @@ class TestBuildDiTGraph:
         from onnx_genai_models.tasks import DenoisingTask
 
         config = DiTConfig(
-            in_channels=4, out_channels=4, patch_size=2,
-            hidden_size=64, num_layers=2, num_attention_heads=4,
-            cross_attention_dim=32, caption_channels=32,
+            in_channels=4,
+            out_channels=4,
+            patch_size=2,
+            hidden_size=64,
+            num_layers=2,
+            num_attention_heads=4,
+            cross_attention_dim=32,
+            caption_channels=32,
             sample_size=8,
         )
         module = DiTTransformer2DModel(config)
@@ -1107,10 +1179,13 @@ class TestBuildControlNetGraph:
         from onnx_genai_models.tasks import ControlNetTask
 
         config = ControlNetConfig(
-            in_channels=4, conditioning_channels=3,
+            in_channels=4,
+            conditioning_channels=3,
             block_out_channels=(32, 64),
-            layers_per_block=1, norm_num_groups=32,
-            cross_attention_dim=32, attention_head_dim=8,
+            layers_per_block=1,
+            norm_num_groups=32,
+            cross_attention_dim=32,
+            attention_head_dim=8,
         )
         module = ControlNetModel(config)
         task = ControlNetTask()
@@ -1137,8 +1212,11 @@ class TestBuildVideoVAEGraph:
         from onnx_genai_models.tasks import VAETask
 
         config = VideoVAEConfig(
-            in_channels=3, out_channels=3, latent_channels=4,
-            block_out_channels=(32, 64), layers_per_block=1,
+            in_channels=3,
+            out_channels=3,
+            latent_channels=4,
+            block_out_channels=(32, 64),
+            layers_per_block=1,
             norm_num_groups=32,
         )
         module = VideoAutoencoderModel(config)
@@ -1166,10 +1244,16 @@ class TestBuildSD3Graph:
         from onnx_genai_models.tasks import DenoisingTask
 
         config = SD3Config(
-            in_channels=4, out_channels=4, patch_size=2,
-            hidden_size=64, num_layers=2, num_attention_heads=4,
-            joint_attention_dim=32, caption_projection_dim=32,
-            cross_attention_dim=32, sample_size=8,
+            in_channels=4,
+            out_channels=4,
+            patch_size=2,
+            hidden_size=64,
+            num_layers=2,
+            num_attention_heads=4,
+            joint_attention_dim=32,
+            caption_projection_dim=32,
+            cross_attention_dim=32,
+            sample_size=8,
         )
         module = SD3Transformer2DModel(config)
         task = DenoisingTask()
@@ -1191,10 +1275,16 @@ class TestBuildFluxGraph:
         from onnx_genai_models.tasks import DenoisingTask
 
         config = FluxConfig(
-            in_channels=4, out_channels=4, patch_size=2,
-            hidden_size=64, num_layers=1, num_single_layers=2,
-            num_attention_heads=4, joint_attention_dim=32,
-            cross_attention_dim=32, sample_size=8,
+            in_channels=4,
+            out_channels=4,
+            patch_size=2,
+            hidden_size=64,
+            num_layers=1,
+            num_single_layers=2,
+            num_attention_heads=4,
+            joint_attention_dim=32,
+            cross_attention_dim=32,
+            sample_size=8,
         )
         module = FluxTransformer2DModel(config)
         task = DenoisingTask()

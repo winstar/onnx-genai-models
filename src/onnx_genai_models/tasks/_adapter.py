@@ -39,7 +39,10 @@ class AdapterTask:
             graph_inputs = [condition]
 
         graph = ir.Graph(
-            graph_inputs, [], nodes=[], name="main_graph",
+            graph_inputs,
+            [],
+            nodes=[],
+            name="main_graph",
             opset_imports={"": opset_version},
         )
         builder = GraphBuilder(graph)

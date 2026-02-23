@@ -20,9 +20,7 @@ import torch
 from onnxscript import nn
 
 from onnx_genai_models.models.vae import (
-    _AttentionBlock,
     _GroupNorm,
-    _Linear,
     _SiLU,
 )
 
@@ -79,9 +77,13 @@ class _Conv3d(nn.Module):
         self._padding = list(padding)
 
     def forward(self, op, x):
-        pads = [p for p in self._padding for _ in range(2)]  # [d_begin, h_begin, w_begin, d_end, h_end, w_end]
+        pads = [
+            p for p in self._padding for _ in range(2)
+        ]  # [d_begin, h_begin, w_begin, d_end, h_end, w_end]
         return op.Conv(
-            x, self.weight, self.bias,
+            x,
+            self.weight,
+            self.bias,
             kernel_shape=self._kernel_size,
             strides=self._stride,
             pads=pads,
@@ -101,8 +103,11 @@ class _ResNetBlock3D(nn.Module):
 
         if in_channels != out_channels:
             self.conv_shortcut = _Conv3d(
-                in_channels, out_channels,
-                kernel_size=(1, 1, 1), stride=(1, 1, 1), padding=(0, 0, 0),
+                in_channels,
+                out_channels,
+                kernel_size=(1, 1, 1),
+                stride=(1, 1, 1),
+                padding=(0, 0, 0),
             )
         else:
             self.conv_shortcut = None
@@ -145,7 +150,13 @@ class _DownBlock3D(nn.Module):
             # Downsample spatially (stride 2 in H,W), keep temporal
             self.downsamplers = nn.ModuleList()
             self.downsamplers.append(
-                _Conv3d(out_channels, out_channels, kernel_size=(1, 3, 3), stride=(1, 2, 2), padding=(0, 1, 1))
+                _Conv3d(
+                    out_channels,
+                    out_channels,
+                    kernel_size=(1, 3, 3),
+                    stride=(1, 2, 2),
+                    padding=(0, 1, 1),
+                )
             )
 
     def forward(self, op, hidden_states):
@@ -187,7 +198,9 @@ class _UpBlock3D(nn.Module):
         if self.upsamplers is not None:
             # Upsample 2x spatially via nearest neighbor
             hidden_states = op.Resize(
-                hidden_states, None, None,
+                hidden_states,
+                None,
+                None,
                 op.Constant(value_floats=[1.0, 1.0, 1.0, 2.0, 2.0]),
                 mode="nearest",
             )
@@ -229,10 +242,11 @@ class _VideoEncoder(nn.Module):
         for i, ch in enumerate(block_out_channels):
             input_channel = output_channel
             output_channel = ch
-            is_final = (i == len(block_out_channels) - 1)
+            is_final = i == len(block_out_channels) - 1
             self.down_blocks.append(
                 _DownBlock3D(
-                    input_channel, output_channel,
+                    input_channel,
+                    output_channel,
                     num_layers=config.layers_per_block,
                     norm_num_groups=config.norm_num_groups,
                     add_downsample=not is_final,
@@ -243,8 +257,10 @@ class _VideoEncoder(nn.Module):
         self.conv_norm_out = _GroupNorm(config.norm_num_groups, block_out_channels[-1])
         # Encode to 2*latent_channels (mean + logvar)
         self.conv_out = _Conv3d(
-            block_out_channels[-1], 2 * config.latent_channels,
-            kernel_size=(1, 3, 3), padding=(0, 1, 1),
+            block_out_channels[-1],
+            2 * config.latent_channels,
+            kernel_size=(1, 3, 3),
+            padding=(0, 1, 1),
         )
         self._silu = _SiLU()
 
@@ -276,10 +292,11 @@ class _VideoDecoder(nn.Module):
         for i, ch in enumerate(reversed_channels):
             input_channel = output_channel
             output_channel = ch
-            is_final = (i == len(reversed_channels) - 1)
+            is_final = i == len(reversed_channels) - 1
             self.up_blocks.append(
                 _UpBlock3D(
-                    input_channel, output_channel,
+                    input_channel,
+                    output_channel,
                     num_layers=config.layers_per_block + 1,
                     norm_num_groups=config.norm_num_groups,
                     add_upsample=not is_final,
@@ -288,8 +305,10 @@ class _VideoDecoder(nn.Module):
 
         self.conv_norm_out = _GroupNorm(config.norm_num_groups, block_out_channels[0])
         self.conv_out = _Conv3d(
-            block_out_channels[0], config.out_channels,
-            kernel_size=(1, 3, 3), padding=(0, 1, 1),
+            block_out_channels[0],
+            config.out_channels,
+            kernel_size=(1, 3, 3),
+            padding=(0, 1, 1),
         )
         self._silu = _SiLU()
 
@@ -331,5 +350,7 @@ class VideoAutoencoderModel(nn.Module):
         """Decoder forward pass."""
         return self.decoder(op, latent_sample)
 
-    def preprocess_weights(self, state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         return state_dict

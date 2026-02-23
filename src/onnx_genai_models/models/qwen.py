@@ -19,7 +19,7 @@ from onnx_genai_models.components._common import (
 )
 from onnx_genai_models.components._decoder import DecoderLayer
 from onnx_genai_models.components._rms_norm import RMSNorm
-from onnx_genai_models.components._rotary_embedding import InterleavedMRope, initialize_rope
+from onnx_genai_models.components._rotary_embedding import initialize_rope
 from onnx_genai_models.models.base import CausalLMModel
 
 
@@ -120,7 +120,10 @@ class _Qwen3VLTextModel(nn.Module):
         if vision_embeddings is not None and inputs_embeds is None:
             text_embeddings = self.embed_tokens(op, input_ids)
             hidden_states = self.input_mixer(
-                op, text_embeddings, vision_embeddings, input_ids,
+                op,
+                text_embeddings,
+                vision_embeddings,
+                input_ids,
             )
         elif inputs_embeds is not None:
             hidden_states = inputs_embeds
@@ -156,9 +159,8 @@ class _Qwen3VLTextModel(nn.Module):
             present_key_values.append(present_kv)
 
             # DeepStack: add intermediate vision features at image positions
-            if (
-                deepstack_visual_embeds is not None
-                and layer_idx < len(deepstack_visual_embeds)
+            if deepstack_visual_embeds is not None and layer_idx < len(
+                deepstack_visual_embeds
             ):
                 ds_embeds = deepstack_visual_embeds[layer_idx]
                 # Scatter vision features at visual token positions
@@ -348,14 +350,12 @@ class Qwen3VLCausalLMModel(nn.Module):
             new_key = key
             # Strip outer ``model.`` prefix
             if new_key.startswith("model."):
-                new_key = new_key[len("model."):]
+                new_key = new_key[len("model.") :]
             # HF flattens language_model.model → language_model; restore it
             if new_key.startswith("language_model.") and not new_key.startswith(
                 "language_model.lm_head"
             ):
-                new_key = new_key.replace(
-                    "language_model.", "language_model.model.", 1
-                )
+                new_key = new_key.replace("language_model.", "language_model.model.", 1)
             renamed[new_key] = value
 
         # Handle weight tying

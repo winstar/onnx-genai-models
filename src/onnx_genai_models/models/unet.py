@@ -25,7 +25,6 @@ from onnxscript import nn
 from onnx_genai_models._diffusers_configs import UNet2DConfig
 from onnx_genai_models.models.vae import _Conv2d, _GroupNorm, _Linear, _SiLU
 
-
 # ---------------------------------------------------------------------------
 # Time Embedding
 # ---------------------------------------------------------------------------
@@ -112,7 +111,13 @@ class _CrossAttentionBlock(nn.Module):
     Processes latent features conditioned on text encoder hidden states.
     """
 
-    def __init__(self, channels: int, cross_attention_dim: int, num_heads: int, norm_num_groups: int = 32):
+    def __init__(
+        self,
+        channels: int,
+        cross_attention_dim: int,
+        num_heads: int,
+        norm_num_groups: int = 32,
+    ):
         super().__init__()
         self.norm = _GroupNorm(norm_num_groups, channels)
         # Self-attention
@@ -154,7 +159,9 @@ class _CrossAttentionBlock(nn.Module):
 
         # Reshape back [B, H*W, C] → [B, C, H, W]
         hidden_states = op.Transpose(hidden_states, perm=[0, 2, 1])
-        hidden_states = op.Reshape(hidden_states, op.Concat(batch, channels, height, width, axis=0))
+        hidden_states = op.Reshape(
+            hidden_states, op.Concat(batch, channels, height, width, axis=0)
+        )
 
         return op.Add(hidden_states, residual)
 
@@ -177,11 +184,13 @@ class _BasicAttention(nn.Module):
         v = self.to_v(op, context)
 
         attn_out = op.Attention(
-            q, k, v,
+            q,
+            k,
+            v,
             q_num_heads=self._num_heads,
             kv_num_heads=self._num_heads,
             is_causal=0,
-            scale=float(self._head_dim ** -0.5),
+            scale=float(self._head_dim**-0.5),
         )
         return self.to_out(op, attn_out)
 
@@ -249,7 +258,9 @@ class _DownBlock2D(nn.Module):
             if cross_attention_dim:
                 num_heads = max(1, out_channels // attention_head_dim)
                 self.attentions.append(
-                    _CrossAttentionBlock(out_channels, cross_attention_dim, num_heads, norm_num_groups)
+                    _CrossAttentionBlock(
+                        out_channels, cross_attention_dim, num_heads, norm_num_groups
+                    )
                 )
 
         self.downsamplers = None
@@ -302,7 +313,9 @@ class _UpBlock2D(nn.Module):
             if cross_attention_dim:
                 num_heads = max(1, out_channels // attention_head_dim)
                 self.attentions.append(
-                    _CrossAttentionBlock(out_channels, cross_attention_dim, num_heads, norm_num_groups)
+                    _CrossAttentionBlock(
+                        out_channels, cross_attention_dim, num_heads, norm_num_groups
+                    )
                 )
 
         self.upsamplers = None
@@ -346,7 +359,9 @@ class _Upsample2D(nn.Module):
     def forward(self, op, hidden_states):
         # Upsample 2x using nearest neighbor
         hidden_states = op.Resize(
-            hidden_states, None, None,
+            hidden_states,
+            None,
+            None,
             op.Constant(value_floats=[1.0, 1.0, 2.0, 2.0]),
             mode="nearest",
         )
@@ -372,10 +387,16 @@ class _UNetMidBlock2DCrossAttn(nn.Module):
         super().__init__()
         num_heads = max(1, channels // attention_head_dim)
         self.resnets = nn.ModuleList()
-        self.resnets.append(_ResNetBlock2DWithTime(channels, channels, time_embed_dim, norm_num_groups))
-        self.resnets.append(_ResNetBlock2DWithTime(channels, channels, time_embed_dim, norm_num_groups))
+        self.resnets.append(
+            _ResNetBlock2DWithTime(channels, channels, time_embed_dim, norm_num_groups)
+        )
+        self.resnets.append(
+            _ResNetBlock2DWithTime(channels, channels, time_embed_dim, norm_num_groups)
+        )
         self.attentions = nn.ModuleList()
-        self.attentions.append(_CrossAttentionBlock(channels, cross_attention_dim, num_heads, norm_num_groups))
+        self.attentions.append(
+            _CrossAttentionBlock(channels, cross_attention_dim, num_heads, norm_num_groups)
+        )
 
     def forward(self, op, hidden_states, temb, encoder_hidden_states=None):
         hidden_states = self.resnets[0](op, hidden_states, temb)
@@ -410,7 +431,9 @@ class UNet2DConditionModel(nn.Module):
         self.time_embedding = _TimestepEmbedding(block_out_channels[0], time_embed_dim)
 
         # Input convolution
-        self.conv_in = _Conv2d(config.in_channels, block_out_channels[0], kernel_size=3, padding=1)
+        self.conv_in = _Conv2d(
+            config.in_channels, block_out_channels[0], kernel_size=3, padding=1
+        )
 
         # Down blocks
         self.down_blocks = nn.ModuleList()
@@ -418,7 +441,7 @@ class UNet2DConditionModel(nn.Module):
         for i, ch in enumerate(block_out_channels):
             input_channel = output_channel
             output_channel = ch
-            is_final = (i == len(block_out_channels) - 1)
+            is_final = i == len(block_out_channels) - 1
             self.down_blocks.append(
                 _DownBlock2D(
                     in_channels=input_channel,
@@ -449,7 +472,7 @@ class UNet2DConditionModel(nn.Module):
             input_channel = output_channel
             output_channel = ch
             prev_output_channel = reversed_channels[min(i + 1, len(reversed_channels) - 1)]
-            is_final = (i == len(reversed_channels) - 1)
+            is_final = i == len(reversed_channels) - 1
             self.up_blocks.append(
                 _UpBlock2D(
                     in_channels=input_channel,
@@ -466,7 +489,9 @@ class UNet2DConditionModel(nn.Module):
 
         # Output
         self.conv_norm_out = _GroupNorm(config.norm_num_groups, block_out_channels[0])
-        self.conv_out = _Conv2d(block_out_channels[0], config.out_channels, kernel_size=3, padding=1)
+        self.conv_out = _Conv2d(
+            block_out_channels[0], config.out_channels, kernel_size=3, padding=1
+        )
         self._silu = _SiLU()
 
     def forward(

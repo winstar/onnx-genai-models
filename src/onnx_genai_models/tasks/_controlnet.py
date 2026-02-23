@@ -40,7 +40,9 @@ class ControlNetTask:
         controlnet_cond = ir.Value(
             name="controlnet_cond",
             type=ir.TensorType(ir.DataType.FLOAT),
-            shape=ir.Shape(("batch", config.conditioning_channels, "cond_height", "cond_width")),
+            shape=ir.Shape(
+                ("batch", config.conditioning_channels, "cond_height", "cond_width")
+            ),
         )
 
         graph = ir.Graph(

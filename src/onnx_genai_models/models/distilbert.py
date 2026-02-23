@@ -48,9 +48,7 @@ class _DistilBertEncoderLayer(nn.Module):
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
-        self.attention = EncoderAttention(
-            config.hidden_size, config.num_attention_heads
-        )
+        self.attention = EncoderAttention(config.hidden_size, config.num_attention_heads)
         self.sa_layer_norm = LayerNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.ffn = _DistilBertFFN(config)
         self.output_layer_norm = LayerNorm(config.hidden_size, eps=config.rms_norm_eps)
@@ -99,7 +97,9 @@ class DistilBertModel(nn.Module):
         self.embeddings = _DistilBertEmbeddings(config)
         self.transformer = _DistilBertEncoder(config)
 
-    def forward(self, op: builder.OpBuilder, input_ids, attention_mask=None, token_type_ids=None):
+    def forward(
+        self, op: builder.OpBuilder, input_ids, attention_mask=None, token_type_ids=None
+    ):
         hidden_states = self.embeddings(op, input_ids)
         hidden_states = self.transformer(op, hidden_states)
         return hidden_states
@@ -146,7 +146,7 @@ def _rename_distilbert_weight(name: str) -> str | None:
     """Rename a HF DistilBERT weight to our naming convention."""
     # Strip "distilbert." prefix
     if name.startswith("distilbert."):
-        name = name[len("distilbert."):]
+        name = name[len("distilbert.") :]
 
     # Skip vocab projector / MLM head
     if name.startswith(("vocab_", "cls.")):
@@ -166,7 +166,7 @@ def _rename_distilbert_weight(name: str) -> str | None:
 
         for old, new in _DISTILBERT_RENAMES.items():
             if remainder.startswith(old):
-                suffix = remainder[len(old):]
+                suffix = remainder[len(old) :]
                 return f"transformer.layer.{layer_idx}.{new}{suffix}"
 
         # ffn, sa_layer_norm, output_layer_norm pass through

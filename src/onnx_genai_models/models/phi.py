@@ -70,7 +70,9 @@ def _parse_lora_adapters(
 class _LoRAAttention(Attention):
     """Attention with LoRA adapters on all projections."""
 
-    def __init__(self, config: ArchitectureConfig, lora_adapters: list[tuple[str, int, float]]):
+    def __init__(
+        self, config: ArchitectureConfig, lora_adapters: list[tuple[str, int, float]]
+    ):
         nn.Module.__init__(self)
         self.hidden_size = config.hidden_size
         self.head_dim = config.head_dim
@@ -87,10 +89,18 @@ class _LoRAAttention(Attention):
         q_size = self.num_attention_heads * self.head_dim
         kv_size = self.num_key_value_heads * self.head_dim
 
-        self.q_proj = LoRALinear(self.hidden_size, q_size, bias=config.attn_qkv_bias, lora_adapters=lora_adapters)
-        self.k_proj = LoRALinear(self.hidden_size, kv_size, bias=config.attn_qkv_bias, lora_adapters=lora_adapters)
-        self.v_proj = LoRALinear(self.hidden_size, kv_size, bias=config.attn_qkv_bias, lora_adapters=lora_adapters)
-        self.o_proj = LoRALinear(q_size, self.hidden_size, bias=config.attn_o_bias, lora_adapters=lora_adapters)
+        self.q_proj = LoRALinear(
+            self.hidden_size, q_size, bias=config.attn_qkv_bias, lora_adapters=lora_adapters
+        )
+        self.k_proj = LoRALinear(
+            self.hidden_size, kv_size, bias=config.attn_qkv_bias, lora_adapters=lora_adapters
+        )
+        self.v_proj = LoRALinear(
+            self.hidden_size, kv_size, bias=config.attn_qkv_bias, lora_adapters=lora_adapters
+        )
+        self.o_proj = LoRALinear(
+            q_size, self.hidden_size, bias=config.attn_o_bias, lora_adapters=lora_adapters
+        )
 
         self.q_norm = None
         self.k_norm = None
@@ -99,18 +109,37 @@ class _LoRAAttention(Attention):
 class _LoRAMLP(MLP):
     """MLP with LoRA adapters on all projections."""
 
-    def __init__(self, config: ArchitectureConfig, lora_adapters: list[tuple[str, int, float]]):
+    def __init__(
+        self, config: ArchitectureConfig, lora_adapters: list[tuple[str, int, float]]
+    ):
         nn.Module.__init__(self)
-        self.gate_proj = LoRALinear(config.hidden_size, config.intermediate_size, bias=config.mlp_bias, lora_adapters=lora_adapters)
-        self.up_proj = LoRALinear(config.hidden_size, config.intermediate_size, bias=config.mlp_bias, lora_adapters=lora_adapters)
-        self.down_proj = LoRALinear(config.intermediate_size, config.hidden_size, bias=config.mlp_bias, lora_adapters=lora_adapters)
+        self.gate_proj = LoRALinear(
+            config.hidden_size,
+            config.intermediate_size,
+            bias=config.mlp_bias,
+            lora_adapters=lora_adapters,
+        )
+        self.up_proj = LoRALinear(
+            config.hidden_size,
+            config.intermediate_size,
+            bias=config.mlp_bias,
+            lora_adapters=lora_adapters,
+        )
+        self.down_proj = LoRALinear(
+            config.intermediate_size,
+            config.hidden_size,
+            bias=config.mlp_bias,
+            lora_adapters=lora_adapters,
+        )
         self.act_fn = get_activation(config.hidden_act)
 
 
 class _LoRADecoderLayer(DecoderLayer):
     """Decoder layer with LoRA adapters."""
 
-    def __init__(self, config: ArchitectureConfig, lora_adapters: list[tuple[str, int, float]]):
+    def __init__(
+        self, config: ArchitectureConfig, lora_adapters: list[tuple[str, int, float]]
+    ):
         nn.Module.__init__(self)
         self.self_attn = _LoRAAttention(config, lora_adapters)
         self.mlp = _LoRAMLP(config, lora_adapters)
@@ -121,13 +150,16 @@ class _LoRADecoderLayer(DecoderLayer):
 class _LoRATextModel(TextModel):
     """Text model with LoRA-aware decoder layers."""
 
-    def __init__(self, config: ArchitectureConfig, lora_adapters: list[tuple[str, int, float]]):
+    def __init__(
+        self, config: ArchitectureConfig, lora_adapters: list[tuple[str, int, float]]
+    ):
         nn.Module.__init__(self)
-        self.embed_tokens = Embedding(config.vocab_size, config.hidden_size, config.pad_token_id)
-        self.layers = nn.ModuleList([
-            _LoRADecoderLayer(config, lora_adapters)
-            for _ in range(config.num_hidden_layers)
-        ])
+        self.embed_tokens = Embedding(
+            config.vocab_size, config.hidden_size, config.pad_token_id
+        )
+        self.layers = nn.ModuleList(
+            [_LoRADecoderLayer(config, lora_adapters) for _ in range(config.num_hidden_layers)]
+        )
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
 
@@ -176,7 +208,9 @@ def _preprocess_phi4mm_weights(
             state_dict[f"{base}v_proj.{suffix}"] = w.clone()
 
         # Split gate_up_proj base weight/bias
-        elif ("gate_up_proj.weight" in key or "gate_up_proj.bias" in key) and "lora" not in key:
+        elif (
+            "gate_up_proj.weight" in key or "gate_up_proj.bias" in key
+        ) and "lora" not in key:
             w = state_dict.pop(key)
             base = key.split("gate_up_proj.")[0]
             suffix = key.split("gate_up_proj.")[1]
@@ -273,11 +307,13 @@ class _Phi4MMProjectionMLP(nn.ModuleList):
     """
 
     def __init__(self, in_features: int, out_features: int):
-        super().__init__([
-            Linear(in_features, out_features),
-            _GELUModule(),
-            Linear(out_features, out_features),
-        ])
+        super().__init__(
+            [
+                Linear(in_features, out_features),
+                _GELUModule(),
+                Linear(out_features, out_features),
+            ]
+        )
 
     def forward(self, op: builder.OpBuilder, x):
         for layer in self:
@@ -323,8 +359,12 @@ class _Phi4MMAudioEmbedding(nn.Module):
         )
 
         # Audio projection ModuleDict: "speech" and "vision" branches
-        setattr(self, "audio_projection.speech", _Phi4MMProjectionMLP(audio_dim, text_hidden_size))
-        setattr(self, "audio_projection.vision", _Phi4MMProjectionMLP(audio_dim, text_hidden_size))
+        setattr(
+            self, "audio_projection.speech", _Phi4MMProjectionMLP(audio_dim, text_hidden_size)
+        )
+        setattr(
+            self, "audio_projection.vision", _Phi4MMProjectionMLP(audio_dim, text_hidden_size)
+        )
         self._projections = (
             getattr(self, "audio_projection.speech"),
             getattr(self, "audio_projection.vision"),
@@ -362,12 +402,13 @@ class _Phi4MMMultiModalTextModel(nn.Module):
         lora_adapters: list[tuple[str, int, float]],
     ):
         super().__init__()
-        self.embed_tokens = Embedding(config.vocab_size, config.hidden_size, config.pad_token_id)
+        self.embed_tokens = Embedding(
+            config.vocab_size, config.hidden_size, config.pad_token_id
+        )
         self.embed_tokens_extend = _Phi4MMImageAudioEmbedding(config)
-        self.layers = nn.ModuleList([
-            _LoRADecoderLayer(config, lora_adapters)
-            for _ in range(config.num_hidden_layers)
-        ])
+        self.layers = nn.ModuleList(
+            [_LoRADecoderLayer(config, lora_adapters) for _ in range(config.num_hidden_layers)]
+        )
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
         self._image_mixer = InputMixer(image_token_id=config.image_token_id or 200010)

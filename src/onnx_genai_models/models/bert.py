@@ -15,7 +15,6 @@ from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components import (
     BertEmbeddings,
     EncoderLayer,
-    Linear,
 )
 
 

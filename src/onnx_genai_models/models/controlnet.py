@@ -25,9 +25,7 @@ import torch
 from onnxscript import nn
 
 from onnx_genai_models.models.unet import (
-    _Conv2d,
     _DownBlock2D,
-    _GroupNorm,
     _SiLU,
     _TimestepEmbedding,
     _UNetMidBlock2DCrossAttn,
@@ -73,10 +71,14 @@ class _ControlNetConditioningEmbedding(nn.Module):
         self.blocks = nn.ModuleList()
         for i in range(len(channels) - 1):
             conv1 = _BaseConv2d(channels[i], channels[i], kernel_size=3, padding=1)
-            conv2 = _BaseConv2d(channels[i], channels[i + 1], kernel_size=3, stride=2, padding=1)
+            conv2 = _BaseConv2d(
+                channels[i], channels[i + 1], kernel_size=3, stride=2, padding=1
+            )
             self.blocks.append(conv1)
             self.blocks.append(conv2)
-        self.conv_out = _BaseConv2d(block_out_channels[0], block_out_channels[0], kernel_size=3, padding=1)
+        self.conv_out = _BaseConv2d(
+            block_out_channels[0], block_out_channels[0], kernel_size=3, padding=1
+        )
         self._silu = _SiLU()
 
     def forward(self, op, conditioning):
@@ -110,11 +112,14 @@ class ControlNetModel(nn.Module):
         self.time_embedding = _TimestepEmbedding(block_out_channels[0], time_embed_dim)
 
         # Input convolution (same as UNet)
-        self.conv_in = _BaseConv2d(config.in_channels, block_out_channels[0], kernel_size=3, padding=1)
+        self.conv_in = _BaseConv2d(
+            config.in_channels, block_out_channels[0], kernel_size=3, padding=1
+        )
 
         # Conditioning embedding
         self.controlnet_cond_embedding = _ControlNetConditioningEmbedding(
-            config.conditioning_channels, block_out_channels,
+            config.conditioning_channels,
+            block_out_channels,
         )
 
         # Down blocks (same as UNet encoder)
@@ -123,7 +128,7 @@ class ControlNetModel(nn.Module):
         for i, ch in enumerate(block_out_channels):
             input_channel = output_channel
             output_channel = ch
-            is_final = (i == len(block_out_channels) - 1)
+            is_final = i == len(block_out_channels) - 1
             self.down_blocks.append(
                 _DownBlock2D(
                     in_channels=input_channel,
@@ -162,7 +167,10 @@ class ControlNetModel(nn.Module):
                     _BaseConv2d(ch, ch, kernel_size=1, padding=0)
                 )
         self.controlnet_mid_block = _BaseConv2d(
-            block_out_channels[-1], block_out_channels[-1], kernel_size=1, padding=0,
+            block_out_channels[-1],
+            block_out_channels[-1],
+            kernel_size=1,
+            padding=0,
         )
 
     def forward(self, op, sample, timestep, encoder_hidden_states, controlnet_cond):
@@ -212,7 +220,9 @@ class ControlNetModel(nn.Module):
 
         return controlnet_outputs, mid_output
 
-    def preprocess_weights(self, state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         new_state_dict = {}
         for key, value in state_dict.items():
             new_key = key.replace(".to_out.0.weight", ".to_out.weight")

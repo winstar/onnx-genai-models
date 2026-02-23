@@ -87,15 +87,11 @@ class EncoderLayer(nn.Module):
     def forward(self, op: builder.OpBuilder, hidden_states, attention_mask=None):
         # Self-attention with post-norm
         attn_output = self.self_attn(op, hidden_states, attention_mask)
-        hidden_states = self.post_attention_layernorm(
-            op, op.Add(hidden_states, attn_output)
-        )
+        hidden_states = self.post_attention_layernorm(op, op.Add(hidden_states, attn_output))
 
         # MLP with post-norm
         mlp_output = self.mlp(op, hidden_states)
-        hidden_states = self.post_mlp_layernorm(
-            op, op.Add(hidden_states, mlp_output)
-        )
+        hidden_states = self.post_mlp_layernorm(op, op.Add(hidden_states, mlp_output))
 
         return hidden_states
 

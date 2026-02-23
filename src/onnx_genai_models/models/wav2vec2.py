@@ -22,7 +22,7 @@ import torch
 from onnxscript import nn
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models.components._common import Embedding, LayerNorm, Linear
+from onnx_genai_models.components._common import LayerNorm, Linear
 
 
 class _Conv1dFeatureExtractor(nn.Module):
@@ -51,7 +51,13 @@ class _Conv1dFeatureExtractor(nn.Module):
 class _ConvLayerBlock(nn.Module):
     """Single Conv1d + optional GroupNorm + GELU."""
 
-    def __init__(self, in_channels: int, out_channels: int, kernel_size: int, use_group_norm: bool = False):
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        kernel_size: int,
+        use_group_norm: bool = False,
+    ):
         super().__init__()
         self.conv = nn.Parameter((out_channels, in_channels, kernel_size))
         self.conv_bias = nn.Parameter((out_channels,))
@@ -65,7 +71,9 @@ class _ConvLayerBlock(nn.Module):
         hidden_states = op.Conv(hidden_states, self.conv, self.conv_bias)
         if self.use_group_norm:
             hidden_states = op.GroupNormalization(
-                hidden_states, self.layer_norm, self.layer_norm_bias,
+                hidden_states,
+                self.layer_norm,
+                self.layer_norm_bias,
                 num_groups=self.out_channels,
             )
         hidden_states = op.Gelu(hidden_states)
@@ -89,7 +97,9 @@ class _FeatureProjection(nn.Module):
 class _Wav2Vec2EncoderLayer(nn.Module):
     """Standard transformer encoder layer: self-attn + FFN with pre-norm."""
 
-    def __init__(self, hidden_size: int, intermediate_size: int, num_heads: int, eps: float = 1e-5):
+    def __init__(
+        self, hidden_size: int, intermediate_size: int, num_heads: int, eps: float = 1e-5
+    ):
         super().__init__()
         self.layer_norm = LayerNorm(hidden_size, eps=eps)
         head_dim = hidden_size // num_heads
@@ -127,11 +137,13 @@ class _Wav2Vec2Attention(nn.Module):
         k = self.k_proj(op, hidden_states)
         v = self.v_proj(op, hidden_states)
         attn_out = op.Attention(
-            q, k, v,
+            q,
+            k,
+            v,
             q_num_heads=self.num_heads,
             kv_num_heads=self.num_heads,
             is_causal=0,
-            scale=float(self.head_dim ** -0.5),
+            scale=float(self.head_dim**-0.5),
         )
         return self.o_proj(op, attn_out)
 
@@ -166,14 +178,18 @@ class Wav2Vec2Model(nn.Module):
         self.config = config
 
         # CNN feature extractor
-        conv_channels = getattr(config, "conv_channels", [1, 512, 512, 512, 512, 512, 512, 512])
+        conv_channels = getattr(
+            config, "conv_channels", [1, 512, 512, 512, 512, 512, 512, 512]
+        )
         conv_kernel_sizes = getattr(config, "conv_kernel_sizes", [10, 3, 3, 3, 3, 2, 2])
         self.feature_extractor = _Conv1dFeatureExtractor(conv_channels, conv_kernel_sizes)
 
         # Feature projection
         conv_dim = conv_channels[-1]
         self.feature_projection = _FeatureProjection(
-            conv_dim, config.hidden_size, eps=getattr(config, "layer_norm_eps", 1e-5),
+            conv_dim,
+            config.hidden_size,
+            eps=getattr(config, "layer_norm_eps", 1e-5),
         )
 
         # Transformer encoder
@@ -188,7 +204,8 @@ class Wav2Vec2Model(nn.Module):
             self.encoder.append(layer)
 
         self.layer_norm = LayerNorm(
-            config.hidden_size, eps=getattr(config, "layer_norm_eps", 1e-5),
+            config.hidden_size,
+            eps=getattr(config, "layer_norm_eps", 1e-5),
         )
 
     def forward(self, op, input_values, attention_mask=None):
@@ -224,7 +241,7 @@ class Wav2Vec2Model(nn.Module):
             # Strip wav2vec2. / hubert. prefix
             for prefix in ("wav2vec2.", "hubert.", "wavlm."):
                 if new_key.startswith(prefix):
-                    new_key = new_key[len(prefix):]
+                    new_key = new_key[len(prefix) :]
                     break
             # Map out_proj → o_proj
             new_key = new_key.replace(".out_proj.", ".o_proj.")

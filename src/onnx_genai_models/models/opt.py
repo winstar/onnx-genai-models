@@ -37,7 +37,10 @@ class OPTCausalLMModel(GPT2CausalLMModel):
             if entries is not None:
                 new_state_dict.update(entries)
         # Tied embeddings
-        if "lm_head.weight" not in new_state_dict and "model.embed_tokens.weight" in new_state_dict:
+        if (
+            "lm_head.weight" not in new_state_dict
+            and "model.embed_tokens.weight" in new_state_dict
+        ):
             new_state_dict["lm_head.weight"] = new_state_dict["model.embed_tokens.weight"]
         return new_state_dict
 
@@ -55,13 +58,11 @@ _OPT_LAYER_RENAMES = {
 }
 
 
-def _rename_opt_weight(
-    name: str, tensor: torch.Tensor
-) -> dict[str, torch.Tensor] | None:
+def _rename_opt_weight(name: str, tensor: torch.Tensor) -> dict[str, torch.Tensor] | None:
     """Rename and transform a single OPT weight."""
     # Strip model.decoder. prefix
     if name.startswith("model.decoder."):
-        name = name[len("model.decoder."):]
+        name = name[len("model.decoder.") :]
     elif name.startswith("lm_head."):
         return {name: tensor}
     else:
@@ -92,7 +93,7 @@ def _rename_opt_weight(
 
     for old, new in _OPT_LAYER_RENAMES.items():
         if rest.startswith(old):
-            remainder = rest[len(old):]
+            remainder = rest[len(old) :]
             return {f"{prefix}.{new}{remainder}": tensor}
 
     return None

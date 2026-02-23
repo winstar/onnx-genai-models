@@ -76,9 +76,9 @@ class TestWhisperEncoderForward:
         # HF Whisper encoder expects fixed length = max_source_positions * 2
         audio_len = config.max_source_positions * 2
         rng = np.random.default_rng(42)
-        input_features = rng.standard_normal(
-            (1, config.num_mel_bins, audio_len)
-        ).astype(np.float32)
+        input_features = rng.standard_normal((1, config.num_mel_bins, audio_len)).astype(
+            np.float32
+        )
 
         # PyTorch encoder
         torch_enc = torch_whisper_encoder_forward(torch_model, input_features)
@@ -89,8 +89,10 @@ class TestWhisperEncoderForward:
         encoder_session.close()
 
         assert_logits_close(
-            onnx_enc["encoder_hidden_states"], torch_enc,
-            rtol=1e-3, atol=1e-3,
+            onnx_enc["encoder_hidden_states"],
+            torch_enc,
+            rtol=1e-3,
+            atol=1e-3,
         )
 
 
@@ -107,12 +109,10 @@ class TestWhisperDecoderForward:
         # Get encoder hidden states from PyTorch (shared reference)
         audio_len = config.max_source_positions * 2
         rng = np.random.default_rng(42)
-        input_features = rng.standard_normal(
-            (1, config.num_mel_bins, audio_len)
-        ).astype(np.float32)
-        encoder_hidden_states = torch_whisper_encoder_forward(
-            torch_model, input_features
+        input_features = rng.standard_normal((1, config.num_mel_bins, audio_len)).astype(
+            np.float32
         )
+        encoder_hidden_states = torch_whisper_encoder_forward(torch_model, input_features)
 
         # Decoder inputs
         decoder_input_ids = np.array([[50258, 50259, 50360]], dtype=np.int64)
@@ -121,7 +121,9 @@ class TestWhisperDecoderForward:
 
         # PyTorch decoder
         torch_logits, _ = torch_whisper_decoder_forward(
-            torch_model, decoder_input_ids, encoder_hidden_states,
+            torch_model,
+            decoder_input_ids,
+            encoder_hidden_states,
         )
 
         # ONNX decoder
@@ -144,8 +146,10 @@ class TestWhisperDecoderForward:
         decoder_session.close()
 
         assert_logits_close(
-            onnx_out["logits"], torch_logits,
-            rtol=1e-3, atol=1e-3,
+            onnx_out["logits"],
+            torch_logits,
+            rtol=1e-3,
+            atol=1e-3,
         )
 
     def test_decoder_decode_step_logits_match(self):
@@ -157,19 +161,19 @@ class TestWhisperDecoderForward:
         # Encoder hidden states
         audio_len = config.max_source_positions * 2
         rng = np.random.default_rng(42)
-        input_features = rng.standard_normal(
-            (1, config.num_mel_bins, audio_len)
-        ).astype(np.float32)
-        encoder_hidden_states = torch_whisper_encoder_forward(
-            torch_model, input_features
+        input_features = rng.standard_normal((1, config.num_mel_bins, audio_len)).astype(
+            np.float32
         )
+        encoder_hidden_states = torch_whisper_encoder_forward(torch_model, input_features)
 
         # Prefill
         decoder_input_ids = np.array([[50258, 50259, 50360]], dtype=np.int64)
         seq_len = decoder_input_ids.shape[1]
 
         torch_logits_1, torch_kv = torch_whisper_decoder_forward(
-            torch_model, decoder_input_ids, encoder_hidden_states,
+            torch_model,
+            decoder_input_ids,
+            encoder_hidden_states,
         )
 
         decoder_session = OnnxModelSession(pkg["decoder"])
@@ -196,7 +200,9 @@ class TestWhisperDecoderForward:
         decode_pos = np.array([[seq_len]], dtype=np.int64)
 
         torch_logits_2, _ = torch_whisper_decoder_forward(
-            torch_model, decode_ids, encoder_hidden_states,
+            torch_model,
+            decode_ids,
+            encoder_hidden_states,
             past_key_values=torch_kv,
         )
 
@@ -212,8 +218,10 @@ class TestWhisperDecoderForward:
         decoder_session.close()
 
         assert_logits_close(
-            onnx_out_2["logits"], torch_logits_2,
-            rtol=1e-2, atol=1e-2,
+            onnx_out_2["logits"],
+            torch_logits_2,
+            rtol=1e-2,
+            atol=1e-2,
         )
 
 
@@ -245,10 +253,15 @@ class TestWhisperEndToEnd:
         hf_generated = [decoder_start_token_id]
         hf_past_kv = None
         for step in range(20):
-            ids = np.array([[hf_generated[-1]]], dtype=np.int64) if step > 0 \
+            ids = (
+                np.array([[hf_generated[-1]]], dtype=np.int64)
+                if step > 0
                 else np.array([hf_generated], dtype=np.int64)
+            )
             hf_logits, hf_past_kv = torch_whisper_decoder_forward(
-                torch_model, ids, torch_enc,
+                torch_model,
+                ids,
+                torch_enc,
                 past_key_values=hf_past_kv,
             )
             next_tok = int(np.argmax(hf_logits[0, -1, :]))
@@ -307,7 +320,5 @@ class TestWhisperEndToEnd:
         print(f"HF tokens:   {hf_generated}")
 
         assert onnx_generated == hf_generated, (
-            f"Token mismatch!\n"
-            f"ONNX text: {onnx_text}\n"
-            f"HF text:   {hf_text}"
+            f"Token mismatch!\nONNX text: {onnx_text}\nHF text:   {hf_text}"
         )

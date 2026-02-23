@@ -16,7 +16,6 @@ from onnxscript._internal import builder
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components import (
     EncoderAttention,
-    EncoderLayer,
     LayerNorm,
     Linear,
 )
@@ -41,9 +40,7 @@ class ViTModel(nn.Module):
         num_channels = getattr(config, "num_channels", 3)
         num_patches = (image_size // patch_size) ** 2
 
-        self.embeddings = _ViTEmbeddings(
-            config, num_patches, patch_size, num_channels
-        )
+        self.embeddings = _ViTEmbeddings(config, num_patches, patch_size, num_channels)
         self.encoder = _ViTEncoder(config)
         self.layernorm = LayerNorm(config.hidden_size, eps=config.rms_norm_eps)
 
@@ -69,9 +66,7 @@ class _ViTEmbeddings(nn.Module):
 
     def __init__(self, config, num_patches, patch_size, num_channels):
         super().__init__()
-        self.patch_embeddings = _Conv2dPatchEmbed(
-            num_channels, config.hidden_size, patch_size
-        )
+        self.patch_embeddings = _Conv2dPatchEmbed(num_channels, config.hidden_size, patch_size)
         # CLS token and position embeddings as parameters with pre-computed data
         self.cls_token = nn.Parameter(
             [1, 1, config.hidden_size],
@@ -79,7 +74,9 @@ class _ViTEmbeddings(nn.Module):
         )
         self.position_embeddings = nn.Parameter(
             [1, num_patches + 1, config.hidden_size],
-            data=ir.tensor(np.zeros((1, num_patches + 1, config.hidden_size), dtype=np.float32)),
+            data=ir.tensor(
+                np.zeros((1, num_patches + 1, config.hidden_size), dtype=np.float32)
+            ),
         )
 
     def forward(self, op: builder.OpBuilder, pixel_values):
@@ -142,10 +139,7 @@ class _ViTEncoder(nn.Module):
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
         self.layer = nn.ModuleList(
-            [
-                _ViTEncoderLayer(config)
-                for _ in range(config.num_hidden_layers)
-            ]
+            [_ViTEncoderLayer(config) for _ in range(config.num_hidden_layers)]
         )
 
     def forward(self, op: builder.OpBuilder, hidden_states):
@@ -228,7 +222,7 @@ def _rename_vit_weight(name: str) -> str | None:
     if name == "embeddings.position_embeddings":
         return "embeddings.position_embeddings"
     if name.startswith("embeddings.patch_embeddings.projection."):
-        suffix = name[len("embeddings.patch_embeddings.projection."):]
+        suffix = name[len("embeddings.patch_embeddings.projection.") :]
         return f"embeddings.patch_embeddings.projection.{suffix}"
 
     # Final layernorm
@@ -244,7 +238,7 @@ def _rename_vit_weight(name: str) -> str | None:
             return f"encoder.layer.{layer_idx}.{suffix}"
         for old, new in _VIT_LAYER_RENAMES.items():
             if suffix.startswith(old):
-                remainder = suffix[len(old):]
+                remainder = suffix[len(old) :]
                 return f"encoder.layer.{layer_idx}.{new}{remainder}"
 
     return None

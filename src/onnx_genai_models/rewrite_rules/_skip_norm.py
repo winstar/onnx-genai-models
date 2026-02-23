@@ -49,7 +49,9 @@ class AddRMSNormToSkipNorm(RewriteRuleClassBase):
     """
 
     def pattern(self, op, add_out, weight):
-        return op.RMSNormalization(add_out, weight, _allow_other_attributes=True, _outputs=["norm_out"])
+        return op.RMSNormalization(
+            add_out, weight, _allow_other_attributes=True, _outputs=["norm_out"]
+        )
 
     def check(self, context, add_out, norm_out, **_):
         result = MatchResult()

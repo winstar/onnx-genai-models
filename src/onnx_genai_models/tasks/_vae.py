@@ -55,7 +55,10 @@ class VAETask:
         )
 
         graph = ir.Graph(
-            [sample], [], nodes=[], name="vae_encoder",
+            [sample],
+            [],
+            nodes=[],
+            name="vae_encoder",
             opset_imports={"": opset_version},
         )
         builder = GraphBuilder(graph)
@@ -83,7 +86,10 @@ class VAETask:
         )
 
         graph = ir.Graph(
-            [latent_sample], [], nodes=[], name="vae_decoder",
+            [latent_sample],
+            [],
+            nodes=[],
+            name="vae_decoder",
             opset_imports={"": opset_version},
         )
         builder = GraphBuilder(graph)
