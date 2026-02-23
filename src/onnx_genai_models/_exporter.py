@@ -179,6 +179,7 @@ def _create_default_registry() -> ModelRegistry:
     from onnx_genai_models.models.opt import OPTCausalLMModel
     from onnx_genai_models.models.t5 import T5ForConditionalGeneration
     from onnx_genai_models.models.vit import ViTModel
+    from onnx_genai_models.models.wav2vec2 import Wav2Vec2Model
 
     reg = ModelRegistry()
     for name, cls in {
@@ -270,6 +271,10 @@ def _create_default_registry() -> ModelRegistry:
         "clip_vision_model": CLIPVisionModel,
         "deit": ViTModel,
         "vit": ViTModel,
+        # === Audio ===
+        "wav2vec2": Wav2Vec2Model,
+        "hubert": Wav2Vec2Model,
+        "wavlm": Wav2Vec2Model,
     }.items():
         reg.register(name, cls)
     return reg

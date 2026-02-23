@@ -39,6 +39,7 @@ SUPPORTED_ARCHITECTURES = {
     "granite",
     "granitemoe",
     "helium",
+    "hubert",
     "hunyuan_v1_dense",
     "internlm2",
     "llama",
@@ -86,6 +87,8 @@ SUPPORTED_ARCHITECTURES = {
     "starcoder2",
     "t5",
     "vit",
+    "wav2vec2",
+    "wavlm",
     "xlm-roberta",
     "youtu",
 }

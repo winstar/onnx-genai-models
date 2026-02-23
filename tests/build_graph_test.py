@@ -799,3 +799,38 @@ class TestBuildVAEGraph:
         has_norm = any("norm" in n for n in init_names)
         assert has_conv, "Should have conv initializers"
         assert has_norm, "Should have norm initializers"
+
+
+class TestBuildAudioGraph:
+    """Verify audio encoder-only models build valid ONNX graphs."""
+
+    def test_wav2vec2_graph_builds(self):
+        from onnx_genai_models.models.wav2vec2 import Wav2Vec2Model
+        from onnx_genai_models.tasks import AudioFeatureExtractionTask
+
+        config = _base_config()
+        module = Wav2Vec2Model(config)
+        task = AudioFeatureExtractionTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "input_values" in input_names
+
+        output_names = {out.name for out in model.graph.outputs}
+        assert "last_hidden_state" in output_names
+
+    def test_wav2vec2_has_initializers(self):
+        from onnx_genai_models.models.wav2vec2 import Wav2Vec2Model
+        from onnx_genai_models.tasks import AudioFeatureExtractionTask
+
+        config = _base_config()
+        module = Wav2Vec2Model(config)
+        task = AudioFeatureExtractionTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        init_names = list(model.graph.initializers)
+        has_feature_extractor = any("feature_extractor" in n for n in init_names)
+        has_attention = any("attention" in n for n in init_names)
+        assert has_feature_extractor, "Should have feature extractor initializers"
+        assert has_attention, "Should have attention initializers"

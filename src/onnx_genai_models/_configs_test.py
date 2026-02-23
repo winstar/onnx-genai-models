@@ -92,6 +92,7 @@ class TestArchitectureConfig:
             "granite",
             "granitemoe",
             "helium",
+            "hubert",
             "hunyuan_v1_dense",
             "internlm2",
             "llama",
@@ -139,6 +140,8 @@ class TestArchitectureConfig:
             "starcoder2",
             "t5",
             "vit",
+            "wav2vec2",
+            "wavlm",
             "xlm-roberta",
             "youtu",
         }
