@@ -64,6 +64,7 @@ class TestArchitectureConfig:
 
     def test_supported_architectures_includes_all_ort_models(self):
         expected = {
+            "bert",
             "chatglm",
             "cohere",
             "cohere2",
@@ -78,6 +79,7 @@ class TestArchitectureConfig:
             "gemma3_text",
             "glm",
             "glm4",
+            "gpt2",
             "gptoss",
             "granite",
             "granitemoe",
@@ -96,6 +98,7 @@ class TestArchitectureConfig:
             "olmo2",
             "olmo3",
             "olmoe",
+            "opt",
             "phi",
             "phi3",
             "phi3small",
@@ -113,6 +116,7 @@ class TestArchitectureConfig:
             "qwen2_5_vl_text",
             "qwen3_vl",
             "qwen3_vl_text",
+            "roberta",
             "smollm3",
             "solar_open",
             "stablelm",
