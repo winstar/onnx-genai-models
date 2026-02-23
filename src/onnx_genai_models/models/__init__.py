@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 __all__ = [
+    "BertModel",
     "CausalLMModel",
     "ChatGLMCausalLMModel",
     "ErnieCausalLMModel",
@@ -11,6 +12,7 @@ __all__ = [
     "Gemma3CausalLMModel",
     "Gemma3MultiModalModel",
     "GemmaCausalLMModel",
+    "GPT2CausalLMModel",
     "GPTOSSCausalLMModel",
     "GraniteCausalLMModel",
     "InternLM2CausalLMModel",
@@ -18,6 +20,7 @@ __all__ = [
     "NemotronCausalLMModel",
     "OLMo2CausalLMModel",
     "OLMoCausalLMModel",
+    "OPTCausalLMModel",
     "Phi3CausalLMModel",
     "Phi3MoECausalLMModel",
     "Phi3SmallCausalLMModel",
@@ -36,16 +39,19 @@ __all__ = [
 ]
 
 from onnx_genai_models.models.base import CausalLMModel
+from onnx_genai_models.models.bert import BertModel
 from onnx_genai_models.models.chatglm import ChatGLMCausalLMModel
 from onnx_genai_models.models.ernie import ErnieCausalLMModel
 from onnx_genai_models.models.gemma import Gemma2CausalLMModel, GemmaCausalLMModel
 from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
 from onnx_genai_models.models.gemma3_text import Gemma3CausalLMModel
 from onnx_genai_models.models.granite import GraniteCausalLMModel
+from onnx_genai_models.models.gpt2 import GPT2CausalLMModel
 from onnx_genai_models.models.internlm import InternLM2CausalLMModel
 from onnx_genai_models.models.moe import GPTOSSCausalLMModel, MoECausalLMModel, Phi3MoECausalLMModel
 from onnx_genai_models.models.nemotron import NemotronCausalLMModel
 from onnx_genai_models.models.olmo import OLMo2CausalLMModel, OLMoCausalLMModel
+from onnx_genai_models.models.opt import OPTCausalLMModel
 from onnx_genai_models.models.phi import (
     Phi3SmallCausalLMModel,
     Phi3VCausalLMModel,
