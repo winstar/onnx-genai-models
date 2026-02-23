@@ -26,6 +26,7 @@ from onnx_genai_models._exporter import (
     build_package,
     build_package_from_module,
     registry,
+    resolve_dtype,
 )
 
 
@@ -113,7 +114,7 @@ def _cmd_build(args: argparse.Namespace) -> None:
     trust_remote_code = args.trust_remote_code
     output_dir = args.output_dir
     os.makedirs(output_dir, exist_ok=True)
-    dtype_override = DTYPE_MAP[args.dtype] if args.dtype else None
+    dtype_override = resolve_dtype(args.dtype)
 
     # Auto-detect diffusers pipelines (always build as split components)
     if args.model and not args.config:
@@ -210,6 +211,101 @@ def _cmd_build(args: argparse.Namespace) -> None:
         print(f"Model saved to {model_path}")
 
 
+def _cmd_list(args: argparse.Namespace) -> None:
+    """Execute the 'list' subcommand."""
+    from onnx_genai_models.tasks import TASK_REGISTRY
+
+    resource = args.resource
+    if resource == "models":
+        architectures = registry.architectures()
+        print(f"Supported model architectures ({len(architectures)}):\n")
+        for arch in architectures:
+            module_class = registry.get(arch)
+            task = getattr(module_class, "default_task", "text-generation")
+            category = getattr(module_class, "category", "")
+            print(f"  {arch:<30} task={task:<25} category={category}")
+    elif resource == "tasks":
+        print(f"Available tasks ({len(TASK_REGISTRY)}):\n")
+        for name in sorted(TASK_REGISTRY):
+            cls = TASK_REGISTRY[name]
+            print(f"  {name:<35} {cls.__name__}")
+    elif resource == "dtypes":
+        seen: set[str] = set()
+        print("Available dtypes:\n")
+        for _name, dt in sorted(DTYPE_MAP.items()):
+            if dt.name not in seen:
+                aliases = [k for k, v in DTYPE_MAP.items() if v == dt]
+                print(f"  {' | '.join(aliases):<25} → {dt.name}")
+                seen.add(dt.name)
+    else:
+        print(f"Unknown resource '{resource}'. Use: models, tasks, dtypes")
+
+
+def _cmd_info(args: argparse.Namespace) -> None:
+    """Execute the 'info' subcommand."""
+    from onnx_genai_models._exporter import (
+        _DIFFUSERS_CLASS_MAP,
+        _init_diffusers_class_map,
+        _load_diffusers_pipeline_index,
+    )
+
+    model_id = args.model_id
+
+    # Check diffusers first
+    pipeline_index = _load_diffusers_pipeline_index(model_id)
+    if pipeline_index is not None:
+        pipeline_class = pipeline_index.get("_class_name", "Unknown")
+        print(f"Model:    {model_id}")
+        print(f"Type:     Diffusers pipeline ({pipeline_class})")
+        print("Components:")
+        for comp_name, info in pipeline_index.items():
+            if comp_name.startswith("_") or not isinstance(info, list):
+                continue
+            library, class_name = info
+            _init_diffusers_class_map()
+            supported = "✓" if class_name in _DIFFUSERS_CLASS_MAP else "✗"
+            print(f"  {supported} {comp_name:<20} {class_name} ({library})")
+        return
+
+    # Try transformers
+    try:
+        hf_config = transformers.AutoConfig.from_pretrained(
+            model_id, trust_remote_code=args.trust_remote_code
+        )
+    except Exception as e:
+        print(f"Error loading config for '{model_id}': {e}")
+        return
+
+    model_type = hf_config.model_type
+    in_registry = model_type in registry
+
+    print(f"Model:         {model_id}")
+    print(f"Model type:    {model_type}")
+    print(f"Supported:     {'✓' if in_registry else '✗ (not registered)'}")
+
+    if in_registry:
+        module_class = registry.get(model_type)
+        task = getattr(module_class, "default_task", "text-generation")
+        category = getattr(module_class, "category", "")
+        print(f"Module class:  {module_class.__name__}")
+        print(f"Default task:  {task}")
+        print(f"Category:      {category}")
+
+    # Show key config values
+    print("Config:")
+    for field in [
+        "hidden_size",
+        "num_hidden_layers",
+        "num_attention_heads",
+        "vocab_size",
+        "intermediate_size",
+        "torch_dtype",
+    ]:
+        val = getattr(hf_config, field, None)
+        if val is not None:
+            print(f"  {field}: {val}")
+
+
 def main(argv: list[str] | None = None) -> None:
     """Entry point for the CLI."""
     parser = argparse.ArgumentParser(
@@ -238,7 +334,7 @@ def main(argv: list[str] | None = None) -> None:
     build_parser.add_argument(
         "--task",
         default=None,
-        help="Model task (auto-detected if not specified). Available: text-generation, vision-language, speech-to-text, multimodal.",
+        help="Model task (auto-detected if not specified). Use 'onnx-genai-models list tasks' to see available tasks.",
     )
     build_parser.add_argument(
         "--external-data",
@@ -274,6 +370,30 @@ def main(argv: list[str] | None = None) -> None:
         help="Target dtype for model weights (default: f32). Weights are cast at save time.",
     )
     build_parser.set_defaults(func=_cmd_build)
+
+    # --- list ---
+    list_parser = subparsers.add_parser(
+        "list", help="List supported models, tasks, or dtypes."
+    )
+    list_parser.add_argument(
+        "resource",
+        choices=["models", "tasks", "dtypes"],
+        help="What to list.",
+    )
+    list_parser.set_defaults(func=_cmd_list)
+
+    # --- info ---
+    info_parser = subparsers.add_parser("info", help="Show information about a model.")
+    info_parser.add_argument(
+        "model_id",
+        help="HuggingFace model ID to inspect.",
+    )
+    info_parser.add_argument(
+        "--trust-remote-code",
+        action="store_true",
+        help="Trust remote code when loading the HuggingFace model config.",
+    )
+    info_parser.set_defaults(func=_cmd_info)
 
     args = parser.parse_args(argv)
     args.func(args)

@@ -40,6 +40,7 @@ __all__ = [
     "build_package",
     "build_package_from_module",
     "registry",
+    "resolve_dtype",
 ]
 
 import json
@@ -515,7 +516,7 @@ def build_diffusers_pipeline(
         )
 
     if dtype is not None and isinstance(dtype, str):
-        dtype = DTYPE_MAP[dtype]
+        dtype = resolve_dtype(dtype)
 
     package = ModelPackage({})
 
@@ -659,6 +660,25 @@ DTYPE_MAP: dict[str, ir.DataType] = {
     "bf16": ir.DataType.BFLOAT16,
     "bfloat16": ir.DataType.BFLOAT16,
 }
+
+
+def resolve_dtype(dtype: str | ir.DataType | None) -> ir.DataType | None:
+    """Resolve a dtype string to an ``ir.DataType``.
+
+    Args:
+        dtype: A dtype string (e.g. ``"f16"``), an ``ir.DataType``, or ``None``.
+
+    Returns:
+        The resolved ``ir.DataType``, or ``None`` if *dtype* is ``None``.
+
+    Raises:
+        ValueError: If the dtype string is not recognised.
+    """
+    if dtype is None or isinstance(dtype, ir.DataType):
+        return dtype
+    if dtype not in DTYPE_MAP:
+        raise ValueError(f"Unknown dtype '{dtype}'. Available: {sorted(DTYPE_MAP)}")
+    return DTYPE_MAP[dtype]
 
 
 def _cast_module_dtype(module: nn.Module, dtype: ir.DataType) -> None:
@@ -817,8 +837,7 @@ def build(
     config = _config_from_hf(hf_config, parent_config=parent_config)
 
     if dtype is not None:
-        if isinstance(dtype, str):
-            dtype = DTYPE_MAP[dtype]
+        dtype = resolve_dtype(dtype)
         config = dataclasses.replace(config, dtype=dtype)
 
     if task is None:
@@ -938,8 +957,7 @@ def build_package(
     config = _config_from_hf(hf_config, parent_config=parent_config)
 
     if dtype is not None:
-        if isinstance(dtype, str):
-            dtype = DTYPE_MAP[dtype]
+        dtype = resolve_dtype(dtype)
         config = dataclasses.replace(config, dtype=dtype)
 
     if task is None:

@@ -522,6 +522,60 @@ class ArchitectureConfig(BaseModelConfig):
 
         return cls(**options)
 
+    @classmethod
+    def from_file(cls, path: str, parent_config=None) -> ArchitectureConfig:
+        """Create config from a local model directory or config.json file.
+
+        Args:
+            path: Path to a directory containing ``config.json``, or a
+                direct path to a JSON config file.
+            parent_config: Optional parent HF config (for composite models).
+
+        Returns:
+            An ``ArchitectureConfig`` instance.
+        """
+        import transformers
+
+        config = transformers.AutoConfig.from_pretrained(path)
+        hf_config = config
+        if parent_config is None:
+            parent_config = config
+        if hasattr(config, "text_config"):
+            hf_config = config.text_config
+        return cls.from_transformers(hf_config, parent_config=parent_config)
+
+    def validate(self) -> None:
+        """Validate config field consistency.
+
+        Raises:
+            ValueError: If the config has invalid or inconsistent fields.
+        """
+        errors: list[str] = []
+        if self.hidden_size <= 0:
+            errors.append(f"hidden_size must be positive, got {self.hidden_size}")
+        if self.num_attention_heads <= 0:
+            errors.append(
+                f"num_attention_heads must be positive, got {self.num_attention_heads}"
+            )
+        if self.num_hidden_layers <= 0:
+            errors.append(f"num_hidden_layers must be positive, got {self.num_hidden_layers}")
+        if self.vocab_size <= 0:
+            errors.append(f"vocab_size must be positive, got {self.vocab_size}")
+        if self.head_dim <= 0:
+            errors.append(f"head_dim must be positive, got {self.head_dim}")
+        if (
+            self.num_key_value_heads > 0
+            and self.num_attention_heads % self.num_key_value_heads != 0
+        ):
+            errors.append(
+                f"num_attention_heads ({self.num_attention_heads}) must be "
+                f"divisible by num_key_value_heads ({self.num_key_value_heads})"
+            )
+        if errors:
+            raise ValueError(
+                "Invalid ArchitectureConfig:\n" + "\n".join(f"  - {e}" for e in errors)
+            )
+
 
 @dataclasses.dataclass
 class WhisperConfig(BaseModelConfig):
