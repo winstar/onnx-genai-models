@@ -135,7 +135,7 @@ class _QwenImageJointAttention(nn.Module):
         self.to_q = _Linear(dim, inner_dim)
         self.to_k = _Linear(dim, inner_dim)
         self.to_v = _Linear(dim, inner_dim)
-        self.to_out = _Linear(inner_dim, dim)
+        self.to_out = nn.ModuleList([_Linear(inner_dim, dim)])
 
         # Text stream projections (added_kv)
         self.add_q_proj = _Linear(dim, inner_dim)
@@ -229,7 +229,7 @@ class _QwenImageJointAttention(nn.Module):
             op.Constant(value_ints=[self.num_heads * self.head_dim]),
             axis=0,
         )
-        img_out = self.to_out(op, op.Reshape(img_attn, out_shape))
+        img_out = self.to_out[0](op, op.Reshape(img_attn, out_shape))
         txt_out = self.to_add_out(op, op.Reshape(txt_attn, out_shape))
 
         return img_out, txt_out
@@ -419,9 +419,6 @@ class QwenImageTransformer2DModel(nn.Module):
         new_state_dict: dict[str, torch.Tensor] = {}
         for key, value in state_dict.items():
             new_key = key
-            # diffusers uses ".to_out.0.weight" while we use ".to_out.weight"
-            new_key = new_key.replace(".to_out.0.weight", ".to_out.weight")
-            new_key = new_key.replace(".to_out.0.bias", ".to_out.bias")
             # Map img_mod Sequential(SiLU, Linear) to our direct Linear
             new_key = new_key.replace(".img_mod.1.", ".img_mod_0.")
             new_key = new_key.replace(".txt_mod.1.", ".txt_mod_0.")
@@ -430,13 +427,6 @@ class QwenImageTransformer2DModel(nn.Module):
             new_key = new_key.replace(".img_mlp.net.2.", ".img_mlp.net_2.")
             new_key = new_key.replace(".txt_mlp.net.0.proj.", ".txt_mlp.net_0_proj.")
             new_key = new_key.replace(".txt_mlp.net.2.", ".txt_mlp.net_2.")
-            # Map attention sub-module names
-            new_key = new_key.replace(".attn.to_q.", ".attn.to_q.")  # same
-            new_key = new_key.replace(".attn.to_k.", ".attn.to_k.")  # same
-            new_key = new_key.replace(".attn.to_v.", ".attn.to_v.")  # same
-            # Map QK norm
-            # diffusers: attn.norm_q.weight → attn.norm_q (RMSNorm has no weight param)
-            # Actually RMSNorm in diffusers doesn't have weights for QK norm
             # Map txt_norm (RMSNorm weight)
             new_key = new_key.replace("txt_norm.weight", "txt_norm")
             # Timestep embedding

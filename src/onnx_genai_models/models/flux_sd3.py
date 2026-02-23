@@ -237,12 +237,8 @@ class SD3Transformer2DModel(nn.Module):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        new_state_dict = {}
-        for key, value in state_dict.items():
-            new_key = key.replace(".to_out.0.weight", ".to_out.weight")
-            new_key = new_key.replace(".to_out.0.bias", ".to_out.bias")
-            new_state_dict[new_key] = value
-        return new_state_dict
+        """No renaming needed — parameter names match diffusers directly."""
+        return state_dict
 
 
 # ---------------------------------------------------------------------------
@@ -439,9 +435,5 @@ class FluxTransformer2DModel(nn.Module):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        new_state_dict = {}
-        for key, value in state_dict.items():
-            new_key = key.replace(".to_out.0.weight", ".to_out.weight")
-            new_key = new_key.replace(".to_out.0.bias", ".to_out.bias")
-            new_state_dict[new_key] = value
-        return new_state_dict
+        """No renaming needed — parameter names match diffusers directly."""
+        return state_dict

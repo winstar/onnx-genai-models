@@ -133,7 +133,7 @@ class _AttentionBlock(nn.Module):
         self.to_q = _Linear(channels, channels)
         self.to_k = _Linear(channels, channels)
         self.to_v = _Linear(channels, channels)
-        self.to_out = _Linear(channels, channels)
+        self.to_out = nn.ModuleList([_Linear(channels, channels)])
         self._channels = channels
         self._num_heads = max(1, channels // num_head_channels) if num_head_channels > 0 else 1
 
@@ -162,7 +162,7 @@ class _AttentionBlock(nn.Module):
         attn_weights = op.Softmax(attn_weights, axis=-1)
         hidden_states = op.MatMul(attn_weights, value)
 
-        hidden_states = self.to_out(op, hidden_states)
+        hidden_states = self.to_out[0](op, hidden_states)
 
         # Reshape back [B, H*W, C] → [B, C, H, W]
         hidden_states = op.Transpose(hidden_states, perm=[0, 2, 1])
@@ -479,14 +479,5 @@ class AutoencoderKLModel(nn.Module):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Rename diffusers VAE weights to match our naming convention.
-
-        Most names pass through directly since we match diffusers naming.
-        The main change is to_out.0 → to_out for attention output projection.
-        """
-        new_state_dict = {}
-        for name, tensor in state_dict.items():
-            # to_out.0.weight → to_out.weight
-            new_name = name.replace(".to_out.0.", ".to_out.")
-            new_state_dict[new_name] = tensor
-        return new_state_dict
+        """No renaming needed — parameter names match diffusers directly."""
+        return state_dict
