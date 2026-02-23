@@ -174,6 +174,7 @@ def _create_default_registry() -> ModelRegistry:
     from onnx_genai_models.models.bert import BertModel
     from onnx_genai_models.models.clip import CLIPVisionModel
     from onnx_genai_models.models.distilbert import DistilBertModel
+    from onnx_genai_models.models.falcon import FalconCausalLMModel
     from onnx_genai_models.models.gpt2 import GPT2CausalLMModel
     from onnx_genai_models.models.llava import LLaVAModel
     from onnx_genai_models.models.opt import OPTCausalLMModel
@@ -223,8 +224,10 @@ def _create_default_registry() -> ModelRegistry:
         "youtu": CausalLMModel,
         "zamba": CausalLMModel,
         # === Text Generation (architecture-specific) ===
+        "bloom": FalconCausalLMModel,
         "chatglm": ChatGLMCausalLMModel,
         "ernie4_5": ErnieCausalLMModel,
+        "falcon": FalconCausalLMModel,
         "gemma": GemmaCausalLMModel,
         "gemma2": Gemma2CausalLMModel,
         "gemma3_text": Gemma3CausalLMModel,

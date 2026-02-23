@@ -14,6 +14,7 @@ __all__ = [
     "DistilBertModel",
     "ChatGLMCausalLMModel",
     "ErnieCausalLMModel",
+    "FalconCausalLMModel",
     "Gemma2CausalLMModel",
     "Gemma3CausalLMModel",
     "Gemma3MultiModalModel",
@@ -60,6 +61,7 @@ from onnx_genai_models.models.controlnet import ControlNetModel
 from onnx_genai_models.models.dit import DiTTransformer2DModel
 from onnx_genai_models.models.distilbert import DistilBertModel
 from onnx_genai_models.models.ernie import ErnieCausalLMModel
+from onnx_genai_models.models.falcon import FalconCausalLMModel
 from onnx_genai_models.models.gemma import Gemma2CausalLMModel, GemmaCausalLMModel
 from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
 from onnx_genai_models.models.gemma3_text import Gemma3CausalLMModel

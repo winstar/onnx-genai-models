@@ -191,6 +191,9 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
     ("olmoe", {"num_local_experts": 4, "num_experts_per_tok": 2}),
     ("qwen2_moe", {"num_local_experts": 4, "num_experts_per_tok": 2, "attn_qkv_bias": True}),
     ("qwen3_moe", {"num_local_experts": 4, "num_experts_per_tok": 2, "attn_qk_norm": True}),
+    # === ALiBi attention (Falcon, Bloom) ===
+    ("falcon", {"attn_qkv_bias": True}),
+    ("bloom", {"attn_qkv_bias": True}),
 ]
 
 _MODEL_PARAMS = [
