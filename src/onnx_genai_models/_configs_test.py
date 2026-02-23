@@ -64,6 +64,7 @@ class TestArchitectureConfig:
 
     def test_supported_architectures_includes_all_ort_models(self):
         expected = {
+            "bart",
             "bert",
             "chatglm",
             "cohere",
@@ -88,6 +89,7 @@ class TestArchitectureConfig:
             "internlm2",
             "llama",
             "llama4_text",
+            "mbart",
             "ministral",
             "ministral3",
             "mistral",

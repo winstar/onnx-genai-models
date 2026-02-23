@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 __all__ = [
+    "BartForConditionalGeneration",
     "BertModel",
     "CausalLMModel",
     "ChatGLMCausalLMModel",
@@ -40,6 +41,7 @@ __all__ = [
     "WhisperForConditionalGeneration",
 ]
 
+from onnx_genai_models.models.bart import BartForConditionalGeneration
 from onnx_genai_models.models.base import CausalLMModel
 from onnx_genai_models.models.bert import BertModel
 from onnx_genai_models.models.chatglm import ChatGLMCausalLMModel

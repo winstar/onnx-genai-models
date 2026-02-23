@@ -309,6 +309,7 @@ class TestBuildEncoderGraph:
 
 # === Encoder-decoder model configs ===
 _SEQ2SEQ_MODEL_CONFIGS: list[tuple[str, dict]] = [
+    ("bart", {"hidden_act": "gelu", "num_decoder_layers": 2, "max_position_embeddings": 64}),
     ("t5", {"hidden_act": "relu", "num_decoder_layers": 2}),
 ]
 

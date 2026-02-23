@@ -170,6 +170,7 @@ def _create_default_registry() -> ModelRegistry:
         SmolLM3CausalLMModel,
         WhisperForConditionalGeneration,
     )
+    from onnx_genai_models.models.bart import BartForConditionalGeneration
     from onnx_genai_models.models.bert import BertModel
     from onnx_genai_models.models.gpt2 import GPT2CausalLMModel
     from onnx_genai_models.models.opt import OPTCausalLMModel
@@ -246,6 +247,8 @@ def _create_default_registry() -> ModelRegistry:
         "gpt2": GPT2CausalLMModel,
         "opt": OPTCausalLMModel,
         # === Encoder-decoder ===
+        "bart": BartForConditionalGeneration,
+        "mbart": BartForConditionalGeneration,
         "t5": T5ForConditionalGeneration,
         # === Vision ===
         "vit": ViTModel,
