@@ -17,6 +17,7 @@ __all__ = [
     "MLPMultiModalProjector",
     "MoELayer",
     "PatchEmbedding",
+    "PostNormDecoderLayer",
     "Qwen3VLPatchEmbed",
     "Qwen3VLPatchMerger",
     "Qwen3VLVisionAttention",
@@ -49,7 +50,7 @@ from onnx_genai_models.components._common import (
     Linear,
     create_attention_bias,
 )
-from onnx_genai_models.components._decoder import DecoderLayer
+from onnx_genai_models.components._decoder import DecoderLayer, PostNormDecoderLayer
 from onnx_genai_models.components._lora import LoRALinear
 from onnx_genai_models.components._mlp import MLP
 from onnx_genai_models.components._moe import MoELayer, SparseMixerGate, TopKGate

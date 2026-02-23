@@ -151,6 +151,7 @@ class ArchitectureConfig(BaseModelConfig):
     original_max_position_embeddings: int | None = None
 
     attn_qk_norm: bool = False
+    attn_qk_norm_full: bool = False
     mlp_bias: bool = False
 
     # MoE config
@@ -245,9 +246,10 @@ class ArchitectureConfig(BaseModelConfig):
             ),
             attn_o_bias=(getattr(config, "attention_bias", False)),
             attn_qk_norm=(
-                model_type in ("gemma3_text", "qwen3", "qwen3_vl", "qwen3_vl_text")
+                model_type in ("gemma3_text", "olmo2", "olmo3", "qwen3", "qwen3_vl", "qwen3_vl_text")
                 or getattr(config, "use_qk_norm", False)
             ),
+            attn_qk_norm_full=(model_type in ("olmo2", "olmo3")),
             mlp_bias=(getattr(config, "use_mlp_bias", False)),
             rope_type=(
                 rope_scaling.get("rope_type", None)

@@ -16,6 +16,7 @@ __all__ = [
     "InternLM2CausalLMModel",
     "MoECausalLMModel",
     "NemotronCausalLMModel",
+    "OLMo2CausalLMModel",
     "OLMoCausalLMModel",
     "Phi3CausalLMModel",
     "Phi3MoECausalLMModel",
@@ -44,7 +45,7 @@ from onnx_genai_models.models.granite import GraniteCausalLMModel
 from onnx_genai_models.models.internlm import InternLM2CausalLMModel
 from onnx_genai_models.models.moe import GPTOSSCausalLMModel, MoECausalLMModel, Phi3MoECausalLMModel
 from onnx_genai_models.models.nemotron import NemotronCausalLMModel
-from onnx_genai_models.models.olmo import OLMoCausalLMModel
+from onnx_genai_models.models.olmo import OLMo2CausalLMModel, OLMoCausalLMModel
 from onnx_genai_models.models.phi import (
     Phi3SmallCausalLMModel,
     Phi3VCausalLMModel,

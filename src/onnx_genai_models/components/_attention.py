@@ -60,9 +60,19 @@ class Attention(nn.Module):
 
         if config.attn_qk_norm:
             rms_norm_class = RMSNorm if rms_norm_class is None else rms_norm_class
-            self.q_norm = rms_norm_class(self.head_dim, eps=config.rms_norm_eps)
-            self.k_norm = rms_norm_class(self.head_dim, eps=config.rms_norm_eps)
+            self._qk_norm_full = config.attn_qk_norm_full
+            if self._qk_norm_full:
+                self.q_norm = rms_norm_class(
+                    self.num_attention_heads * self.head_dim, eps=config.rms_norm_eps
+                )
+                self.k_norm = rms_norm_class(
+                    self.num_key_value_heads * self.head_dim, eps=config.rms_norm_eps
+                )
+            else:
+                self.q_norm = rms_norm_class(self.head_dim, eps=config.rms_norm_eps)
+                self.k_norm = rms_norm_class(self.head_dim, eps=config.rms_norm_eps)
         else:
+            self._qk_norm_full = False
             self.q_norm = None
             self.k_norm = None
 
@@ -79,13 +89,18 @@ class Attention(nn.Module):
         value_states = self.v_proj(op, hidden_states)
 
         if self.q_norm is not None and self.k_norm is not None:
-            # Reshape to (..., num_heads, head_dim) for normalization
-            query_states = op.Reshape(query_states, [0, 0, -1, self.head_dim])
-            key_states = op.Reshape(key_states, [0, 0, -1, self.head_dim])
-            query_states = self.q_norm(op, query_states)
-            key_states = self.k_norm(op, key_states)
-            query_states = op.Reshape(query_states, [0, 0, -1])
-            key_states = op.Reshape(key_states, [0, 0, -1])
+            if self._qk_norm_full:
+                # Apply norm on 3D tensor (across all heads)
+                query_states = self.q_norm(op, query_states)
+                key_states = self.k_norm(op, key_states)
+            else:
+                # Apply norm per-head on 4D tensor
+                query_states = op.Reshape(query_states, [0, 0, -1, self.head_dim])
+                key_states = op.Reshape(key_states, [0, 0, -1, self.head_dim])
+                query_states = self.q_norm(op, query_states)
+                key_states = self.k_norm(op, key_states)
+                query_states = op.Reshape(query_states, [0, 0, -1])
+                key_states = op.Reshape(key_states, [0, 0, -1])
 
         # Apply rotary position embeddings
         query_states = apply_rotary_pos_emb(
