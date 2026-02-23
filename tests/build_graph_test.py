@@ -975,3 +975,53 @@ class TestBuildVideoVAEGraph:
         assert len(init_names) > 0
         has_conv = any("conv" in n for n in init_names)
         assert has_conv, "Should have 3D conv initializers"
+
+
+class TestBuildSD3Graph:
+    """Verify SD3 (MMDiT) transformer denoiser graph construction."""
+
+    def test_sd3_graph_builds(self):
+        from onnx_genai_models.models.flux_sd3 import SD3Config, SD3Transformer2DModel
+        from onnx_genai_models.tasks import DenoisingTask
+
+        config = SD3Config(
+            in_channels=4, out_channels=4, patch_size=2,
+            hidden_size=64, num_layers=2, num_attention_heads=4,
+            joint_attention_dim=32, caption_projection_dim=32,
+            cross_attention_dim=32, sample_size=8,
+        )
+        module = SD3Transformer2DModel(config)
+        task = DenoisingTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "sample" in input_names
+        assert "timestep" in input_names
+        assert "encoder_hidden_states" in input_names
+        assert "noise_pred" in {out.name for out in model.graph.outputs}
+
+
+class TestBuildFluxGraph:
+    """Verify Flux transformer denoiser graph construction."""
+
+    def test_flux_graph_builds(self):
+        from onnx_genai_models.models.flux_sd3 import FluxConfig, FluxTransformer2DModel
+        from onnx_genai_models.tasks import DenoisingTask
+
+        config = FluxConfig(
+            in_channels=4, out_channels=4, patch_size=2,
+            hidden_size=64, num_layers=1, num_single_layers=2,
+            num_attention_heads=4, joint_attention_dim=32,
+            cross_attention_dim=32, sample_size=8,
+        )
+        module = FluxTransformer2DModel(config)
+        task = DenoisingTask()
+        model = task.build_graph(module, config, opset_version=23)
+
+        assert model.graph is not None
+        input_names = {inp.name for inp in model.graph.inputs}
+        assert "sample" in input_names
+        assert "timestep" in input_names
+        assert "encoder_hidden_states" in input_names
+        assert "noise_pred" in {out.name for out in model.graph.outputs}

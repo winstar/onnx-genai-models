@@ -15,6 +15,7 @@ __all__ = [
     "ChatGLMCausalLMModel",
     "ErnieCausalLMModel",
     "FalconCausalLMModel",
+    "FluxTransformer2DModel",
     "Gemma2CausalLMModel",
     "Gemma3CausalLMModel",
     "Gemma3MultiModalModel",
@@ -42,6 +43,7 @@ __all__ = [
     "Qwen3VLCausalLMModel",
     "Qwen3VLTextModel",
     "QwenCausalLMModel",
+    "SD3Transformer2DModel",
     "SmolLM3CausalLMModel",
     "T5ForConditionalGeneration",
     "UNet2DConditionModel",
@@ -62,6 +64,7 @@ from onnx_genai_models.models.dit import DiTTransformer2DModel
 from onnx_genai_models.models.distilbert import DistilBertModel
 from onnx_genai_models.models.ernie import ErnieCausalLMModel
 from onnx_genai_models.models.falcon import FalconCausalLMModel
+from onnx_genai_models.models.flux_sd3 import FluxTransformer2DModel, SD3Transformer2DModel
 from onnx_genai_models.models.gemma import Gemma2CausalLMModel, GemmaCausalLMModel
 from onnx_genai_models.models.gemma3 import Gemma3MultiModalModel
 from onnx_genai_models.models.gemma3_text import Gemma3CausalLMModel
