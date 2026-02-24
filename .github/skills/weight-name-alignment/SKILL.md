@@ -61,12 +61,10 @@ like PyTorch's `nn.Sequential`, AND chains `forward()` calls automatically.
 This gives both correct naming and clean call sites:
 
 ```python
-class _SiLU(nn.Module):
-    def forward(self, op, x):
-        return op.Mul(x, op.Sigmoid(x))
+from onnx_genai_models.components import Linear, SiLU
 
 # Produces "img_mod.1.weight" — matching HF
-self.img_mod = nn.Sequential([_SiLU(), _Linear(dim, 6 * dim)])
+self.img_mod = nn.Sequential([SiLU(), Linear(dim, 6 * dim)])
 
 # Forward: output chains through each child automatically
 result = self.img_mod(op, temb)
@@ -83,7 +81,7 @@ If `nn.Sequential` is not yet available, use `nn.ModuleList` with explicit
 `[i]` indexing:
 
 ```python
-self.img_mod = nn.ModuleList([_SiLU(), _Linear(dim, 6 * dim)])
+self.img_mod = nn.ModuleList([SiLU(), Linear(dim, 6 * dim)])
 
 # Forward: manual chaining
 result = self.img_mod[1](op, self.img_mod[0](op, temb))
@@ -292,11 +290,13 @@ gap modules have no natural implementation:
 # Weights at indices: 0, 2, 4, 6 (SiLU at 1, 3, 5 has no params)
 # But we process differently in forward, so ModuleList doesn't work
 
+from onnx_genai_models.components import Conv2d
+
 # Fallback: manual setattr
 class _SequentialConv2d(nn.Module):
     def __init__(self, in_channels, out_channels, **kwargs):
         super().__init__()
-        conv = _Conv2d(in_channels, out_channels, **kwargs)
+        conv = Conv2d(in_channels, out_channels, **kwargs)
         setattr(self, "1", conv)  # Matches HF Sequential index
 ```
 

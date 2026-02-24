@@ -24,11 +24,13 @@ ONNX nodes via the `OpBuilder`.
 
 ```
 components/
-├── _activations.py       # get_activation() → SiLU, GELU, etc.
+├── _activations.py       # get_activation(), SiLU module
 ├── _attention.py          # Multi-head / GQA attention with KV cache
 ├── _audio.py              # ConformerEncoder (NeMo subsampling, T5 bias, Conformer layers)
-├── _common.py             # Embedding, Linear, LayerNorm, create_attention_bias
+├── _common.py             # Embedding, Linear, LayerNorm, LayerNormNoAffine, GroupNorm, create_attention_bias
+├── _conv.py               # Conv2d (2D convolution with bias and groups)
 ├── _decoder.py            # DecoderLayer (pre-norm residual block)
+├── _encoder.py            # BertEmbeddings, EncoderAttention, EncoderLayer
 ├── _lora.py               # LoRALinear (base + per-adapter A/B/scale)
 ├── _mlp.py                # Gate-up-down MLP
 ├── _moe.py                # MoELayer, TopKGate, SparseMixerGate
@@ -36,12 +38,19 @@ components/
 ├── _qwen3_vl_vision.py    # Qwen3-VL block-diagonal vision encoder
 ├── _rms_norm.py           # RMSNorm (uses ONNX RMSNormalization op) + apply_rms_norm helper
 ├── _rotary_embedding.py   # RoPE variants (Default, Linear, Dynamic, Llama3, InterleavedMRope)
-└── _vision.py             # PatchEmbedding, VisionEncoder, VisionModel
+├── _vision.py             # PatchEmbedding, VisionEncoder, VisionModel
+└── _whisper.py            # Conv1d, WhisperAttention, WhisperDecoderLayer, WhisperEncoderLayer
 ```
 
-In addition, many models contain their own components inline (e.g. diffusion
-models define time embeddings, cross-attention blocks, and up/down sampling
-blocks directly in their model files).
+Model files import shared primitives from `components/` and alias them with
+an underscore prefix for local use:
+
+```python
+from onnx_genai_models.components import Conv2d as _Conv2d, SiLU as _SiLU
+```
+
+Model-specific compound blocks (e.g. `_TimestepEmbedding`, `_DiTBlock`,
+`_ResNetBlock2D`) remain in the model files they belong to.
 
 ## How to create a new component
 
@@ -234,34 +243,53 @@ config for the correct epsilon** — the default `1e-6` does not match all
 models.  For example, Whisper uses `1e-5`.  A wrong epsilon causes large
 numerical drift that amplifies through the network.
 
-#### Weight-free LayerNorm
-
-Some models (OLMo-1B) use LayerNorm **without learnable parameters** — the
-HuggingFace norm class has no `weight` or `bias` attributes.  The ONNX
-`LayerNormalization` op still requires a `Scale` input, so use constant
-ones/zeros via `nn.Parameter` with precomputed data:
+### LayerNormNoAffine
 
 ```python
-class _WeightFreeLayerNorm(nn.Module):
-    def __init__(self, hidden_size: int, eps: float = 1e-5):
-        super().__init__()
-        self.scale = nn.Parameter(
-            [hidden_size], data=ir.tensor(np.ones(hidden_size, dtype=np.float32))
-        )
-        self.bias = nn.Parameter(
-            [hidden_size], data=ir.tensor(np.zeros(hidden_size, dtype=np.float32))
-        )
-        self.eps = eps
-
-    def forward(self, op, hidden_states):
-        return op.LayerNormalization(
-            hidden_states, self.scale, self.bias, epsilon=self.eps, axis=-1
-        )
+LayerNormNoAffine(dim, eps=1e-5)
 ```
+
+Layer normalization **without learnable parameters** (`elementwise_affine=False`
+in PyTorch).  Used in AdaLayerNorm blocks where scale/shift come from a
+separate modulation projection.  Calls `op.LayerNormalization` with no
+`Scale` or `Bias` inputs.
+
+For weight-free LayerNorm that still needs frozen ones/zeros (e.g. OLMo-1B),
+create constant parameters with `data=ir.tensor(...)` instead.
 
 **Key:** RMSNorm vs LayerNorm is NOT interchangeable.  LayerNorm subtracts
 the mean; RMSNorm does not.  Using the wrong type causes max abs diff > 1.0
 that grows through layers.
+
+### GroupNorm
+
+```python
+GroupNorm(num_groups, num_channels, eps=1e-5)
+```
+
+Group normalization with learnable `weight` and `bias`.  Uses the ONNX
+`GroupNormalization` op.  Commonly used in diffusion models (UNet, VAE).
+
+### Conv2d
+
+```python
+Conv2d(in_channels, out_channels, kernel_size=3, stride=1, padding=0, groups=1)
+```
+
+2D convolution with bias, matching `torch.nn.Conv2d(bias=True)`.  Used in
+diffusion models (VAE, UNet, ControlNet) and vision patch embeddings.
+Parameters: `weight` (`[out, in/groups, kH, kW]`) and `bias` (`[out]`).
+
+### SiLU
+
+```python
+SiLU()
+# SiLU (Swish) activation as a module: x * sigmoid(x)
+```
+
+Useful in `nn.Sequential` containers where an activation needs to be a
+module with a `forward()` method.  For functional use, call
+`get_activation("silu")` instead.
 
 ### Linear
 
@@ -365,12 +393,10 @@ matching HF `nn.Sequential`), use `nn.Sequential`. It subclasses
 `nn.ModuleList` and adds automatic forward chaining:
 
 ```python
-class _SiLU(nn.Module):
-    def forward(self, op, x):
-        return op.Mul(x, op.Sigmoid(x))
+from onnx_genai_models.components import Linear, SiLU
 
 # nn.Sequential chains forward calls: SiLU → Linear
-self.img_mod = nn.Sequential([_SiLU(), _Linear(dim, 6 * dim)])
+self.img_mod = nn.Sequential([SiLU(), Linear(dim, 6 * dim)])
 
 # Clean call — output chains through each child
 result = self.img_mod(op, temb)  # equivalent to Linear(SiLU(temb))
@@ -402,7 +428,7 @@ class _NoOpModule(nn.Module):
 self.net = nn.Sequential([
     _GELUGate(dim, inner_dim * 2),  # index 0
     _NoOpModule(),                   # index 1 (Dropout placeholder)
-    _Linear(inner_dim, dim),         # index 2
+    Linear(inner_dim, dim),          # index 2
 ])
 result = self.net(op, x)  # chains: GELUGate → NoOp → Linear
 ```
@@ -411,7 +437,7 @@ If `nn.Sequential` is not available, fall back to `nn.ModuleList` with
 explicit indexing:
 
 ```python
-self.img_mod = nn.ModuleList([_SiLU(), _Linear(dim, 6 * dim)])
+self.img_mod = nn.ModuleList([SiLU(), Linear(dim, 6 * dim)])
 # Manual chaining:
 result = self.img_mod[1](op, self.img_mod[0](op, temb))
 ```

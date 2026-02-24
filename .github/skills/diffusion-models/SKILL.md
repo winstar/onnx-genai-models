@@ -162,14 +162,29 @@ Returns `ModelPackage` with two sub-models:
 
 ## Building blocks
 
-### Common across diffusion models
+### Shared components (from `components/`)
+
+Diffusion models import shared primitives from the component library:
+
+| Component | Import | Purpose |
+|-----------|--------|---------|
+| `Conv2d` | `components/_conv.py` | 2D convolution with bias |
+| `GroupNorm` | `components/_common.py` | Group normalization |
+| `LayerNormNoAffine` | `components/_common.py` | Norm without learnable params (AdaLN) |
+| `Linear` | `components/_common.py` | Linear projection |
+| `SiLU` | `components/_activations.py` | SiLU activation module |
+
+Model files import these with underscore-prefixed aliases:
+
+```python
+from onnx_genai_models.components import Conv2d as _Conv2d, GroupNorm as _GroupNorm, SiLU as _SiLU
+```
+
+### Common model-specific blocks
 
 | Block | Purpose | Used by |
 |-------|---------|---------|
 | `_TimestepEmbedding` | Sinusoidal → MLP time embedding | UNet, DiT, Flux, SD3, QwenImage |
-| `_Conv2d` | 2D convolution with bias | UNet, VAE, ControlNet |
-| `_GroupNorm` | Group normalization | UNet, VAE |
-| `_Linear` | Linear projection | All |
 | `nn.ModuleList` | Layer lists, skip connections | All |
 | `nn.Sequential` | Callable container that chains forward calls | Diffusion `to_out`, `img_mod`, `net` |
 
