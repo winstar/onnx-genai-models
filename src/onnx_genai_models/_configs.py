@@ -255,7 +255,7 @@ class BaseModelConfig:
     attn_qkv_bias: bool = False
     attn_o_bias: bool = False
 
-    # Model dtype (from HF config torch_dtype)
+    # Model dtype (from HF config dtype)
     dtype: ir.DataType = ir.DataType.FLOAT
 
 
@@ -644,8 +644,8 @@ class ArchitectureConfig(BaseModelConfig):
                 speech_lora=flat.get("lora"),
             )
 
-        # Model dtype from torch_dtype
-        torch_dtype = getattr(config, "torch_dtype", None)
+        # Model dtype
+        torch_dtype = getattr(config, "dtype", None)
         if torch_dtype is not None and torch_dtype != "auto":
             if isinstance(torch_dtype, str):
                 torch_dtype = getattr(torch, torch_dtype, None)
@@ -756,8 +756,8 @@ class WhisperConfig(BaseModelConfig):
             decoder_start_token_id=getattr(config, "decoder_start_token_id", None),
         )
 
-        # Model dtype from torch_dtype
-        torch_dtype = getattr(config, "torch_dtype", None)
+        # Model dtype
+        torch_dtype = getattr(config, "dtype", None)
         if torch_dtype is not None and torch_dtype != "auto":
             if isinstance(torch_dtype, str):
                 torch_dtype = getattr(torch, torch_dtype, None)
