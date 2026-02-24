@@ -99,10 +99,16 @@ def _write_genai_config(config, output_dir: str) -> None:
                 "outputs": {
                     "inputs_embeds": "inputs_embeds",
                 },
+                "session_options": {
+                    "log_id": "onnxruntime-genai",
+                    "provider_options": [],
+                },
             },
             "vision": {
                 "filename": "vision.onnx",
+                "config_filename": "processor_config.json",
                 "spatial_merge_size": 2,
+                "tokens_per_second": 2.0,
                 "inputs": {
                     "pixel_values": "pixel_values",
                     "image_grid_thw": "image_grid_thw",
@@ -110,10 +116,15 @@ def _write_genai_config(config, output_dir: str) -> None:
                 "outputs": {
                     "image_features": "image_features",
                 },
+                "session_options": {
+                    "log_id": "onnxruntime-genai",
+                    "provider_options": [],
+                },
             },
             "eos_token_id": [151645, 151643],
             "pad_token_id": 151643,
             "image_token_id": 151655,
+            "video_token_id": 151656,
             "vision_start_token_id": 151652,
             "type": "qwen2_5_vl",
             "vocab_size": config.vocab_size,

@@ -86,14 +86,22 @@ def _write_genai_config(config, output_dir: str, *, model_type: str = "qwen2_5_v
                 "outputs": {
                     "inputs_embeds": "inputs_embeds",
                 },
+                "session_options": {
+                    "log_id": "onnxruntime-genai",
+                    "provider_options": [],
+                },
             },
             # Required for 3D M-RoPE position_ids computation.
             # Without these, ORT GenAI falls back to 1D positions,
             # producing wrong output for image inputs.
             "image_token_id": 151655,
+            "video_token_id": 151656,
             "vision_start_token_id": 151652,
             "vision": {
                 "filename": "vision.onnx",
+                "config_filename": "processor_config.json",
+                "spatial_merge_size": getattr(config, "spatial_merge_size", 2),
+                "tokens_per_second": 2.0,
                 "inputs": {
                     "pixel_values": "pixel_values",
                     "image_grid_thw": "image_grid_thw",
@@ -101,9 +109,10 @@ def _write_genai_config(config, output_dir: str, *, model_type: str = "qwen2_5_v
                 "outputs": {
                     "image_features": "image_features",
                 },
-                # spatial_merge_size controls the grid dimension computation
-                # for image token positions: grid_h/merge x grid_w/merge
-                "spatial_merge_size": getattr(config, "spatial_merge_size", 2),
+                "session_options": {
+                    "log_id": "onnxruntime-genai",
+                    "provider_options": [],
+                },
             },
             "eos_token_id": [151645, 151643],
             "pad_token_id": 151643,

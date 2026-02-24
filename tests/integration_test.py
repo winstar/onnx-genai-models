@@ -979,6 +979,77 @@ class TestQwen25VL3Model:
             atol=2e-1,
         )
 
+    def test_vision_features_match_hf(self, model_id: str):
+        """ONNX vision encoder features match HuggingFace with cos > 0.999.
+
+        This is a targeted regression guard for:
+        - Rotary embedding dimension (must be head_dim//2, not head_dim)
+        - fullatt_block_indexes config extraction (windowed vs full attn)
+        Both bugs produce cos < 0.3 when broken.
+        """
+        pkg = _build_qwen25vl_3model(model_id)
+
+        # HF reference: run vision encoder on a real image
+        torch_model, _, _ = load_torch_multimodal_model(model_id)
+        processor = transformers.AutoProcessor.from_pretrained(model_id)
+
+        image = Image.open("testdata/pipeline-cat-chonk.jpeg")
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image", "image": image},
+                    {"type": "text", "text": "Describe"},
+                ],
+            }
+        ]
+        hf_inputs = processor.apply_chat_template(
+            messages,
+            tokenize=True,
+            add_generation_prompt=True,
+            return_dict=True,
+            return_tensors="pt",
+        )
+
+        # HF vision forward
+        with torch.no_grad():
+            hf_visual = torch_model.model.visual(
+                hf_inputs["pixel_values"],
+                grid_thw=hf_inputs["image_grid_thw"],
+            )
+        hf_features = hf_visual.cpu().numpy()
+
+        # ONNX vision forward
+        pixel_values = hf_inputs["pixel_values"].numpy().astype(np.float32)
+        grid_thw = hf_inputs["image_grid_thw"].numpy().astype(np.int64)
+
+        vision_session = OnnxModelSession(pkg["vision"])
+        vision_out = vision_session.run({"pixel_values": pixel_values, "grid_thw": grid_thw})
+        vision_session.close()
+        onnx_features = vision_out["image_features"]
+
+        # Shape must match
+        assert onnx_features.shape == hf_features.shape, (
+            f"Shape mismatch: ONNX {onnx_features.shape} vs HF {hf_features.shape}"
+        )
+
+        # Cosine similarity — must be nearly identical
+        dot = np.sum(onnx_features * hf_features)
+        norm_a = np.sqrt(np.sum(onnx_features**2))
+        norm_b = np.sqrt(np.sum(hf_features**2))
+        cos_sim = dot / (norm_a * norm_b + 1e-12)
+        max_diff = np.max(np.abs(onnx_features - hf_features))
+
+        print(f"\n[vision features] cos={cos_sim:.6f} max_diff={max_diff:.6f}")
+
+        # cos > 0.999 is tight; before fix it was 0.247
+        assert cos_sim > 0.999, (
+            f"Vision features diverged: cos={cos_sim:.6f} "
+            f"(expected > 0.999). Check rotary dim and "
+            f"fullatt_block_indexes config extraction."
+        )
+        assert max_diff < 0.01, f"Vision features max_diff={max_diff:.6f} (expected < 0.01)"
+
     def test_package_save_load(self, model_id: str, tmp_path):
         """Verify ModelPackage.save() creates correct directory structure."""
         pkg = _build_qwen25vl_3model(model_id)
