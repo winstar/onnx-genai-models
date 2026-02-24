@@ -496,45 +496,6 @@ class TestVLTextGeneration:
 # ---------------------------------------------------------------------------
 
 
-def _compute_vision_inputs(grid_thw: np.ndarray, spatial_merge_size: int = 2):
-    """Compute cu_seqlens and rotary_pos_ids from grid_thw.
-
-    Replicates the preprocessing done internally by HuggingFace's
-    Qwen3VLVisionModel to produce the explicit inputs needed by the ONNX model.
-
-    Args:
-        grid_thw: (num_images, 3) int64 array with [T, H, W] per image.
-        spatial_merge_size: Spatial merge factor (default 2).
-
-    Returns:
-        Tuple of (cu_seqlens, rotary_pos_ids) as numpy arrays.
-    """
-    cu_lens = []
-    pos_ids_list = []
-    total = 0
-    for t, h, w in grid_thw:
-        patch_count = h * w
-        for _ in range(t):
-            total += patch_count
-            cu_lens.append(total)
-
-        # Compute 2D rotary position IDs (row, col) for each patch
-        merged_h, merged_w = h // spatial_merge_size, w // spatial_merge_size
-        for _ in range(t):
-            for bh in range(merged_h):
-                for bw in range(merged_w):
-                    for ih in range(spatial_merge_size):
-                        for iw in range(spatial_merge_size):
-                            row = bh * spatial_merge_size + ih
-                            col = bw * spatial_merge_size + iw
-                            pos_ids_list.append([row, col])
-
-    cu_seqlens = np.array([0, *cu_lens], dtype=np.int64)
-    rotary_pos_ids = np.array(pos_ids_list, dtype=np.int64)
-
-    return cu_seqlens, rotary_pos_ids
-
-
 _VL_FULL_MODELS = [
     pytest.param(
         "Qwen/Qwen3-VL-2B-Instruct",
@@ -615,20 +576,13 @@ class TestVLFullForward:
             )
         position_ids = position_ids_3d.numpy().astype(np.int64)
 
-        # Compute vision inputs from grid_thw
-        spatial_merge_size = config.spatial_merge_size
-        cu_seqlens, rotary_pos_ids = _compute_vision_inputs(
-            grid_thw,
-            spatial_merge_size,
-        )
+        # Compute vision inputs from grid_thw (now computed inside ONNX)
 
         feeds = {
             "input_ids": input_ids,
             "attention_mask": attention_mask,
             "position_ids": position_ids,
             "pixel_values": pixel_values,
-            "cu_seqlens": cu_seqlens,
-            "rotary_pos_ids": rotary_pos_ids,
             "grid_thw": grid_thw,
         }
         for i in range(config.num_hidden_layers):
@@ -725,20 +679,12 @@ class TestVLFullForward:
             )
         position_ids = position_ids_3d.numpy().astype(np.int64)
 
-        spatial_merge_size = config.spatial_merge_size
-        cu_seqlens, rotary_pos_ids = _compute_vision_inputs(
-            grid_thw,
-            spatial_merge_size,
-        )
-
         # Step 1: VL prefill — process image + text, get logits + KV cache
         vl_feeds = {
             "input_ids": input_ids,
             "attention_mask": attention_mask,
             "position_ids": position_ids,
             "pixel_values": pixel_values,
-            "cu_seqlens": cu_seqlens,
-            "rotary_pos_ids": rotary_pos_ids,
             "grid_thw": grid_thw,
         }
         for i in range(config.num_hidden_layers):
