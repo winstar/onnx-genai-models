@@ -1054,11 +1054,13 @@ class Qwen35CausalLMModel(nn.Module):
         Handles:
         - Weight tying (``tie_word_embeddings``)
         - Dropping multi-token prediction keys (``mtp_*``)
+        - Renaming ``linear_attn.conv1d.weight`` → ``linear_attn.conv1d_weight``
         """
         cleaned: dict[str, torch.Tensor] = {}
         for key, value in state_dict.items():
             if key.startswith("mtp_"):
                 continue
+            key = key.replace("linear_attn.conv1d.weight", "linear_attn.conv1d_weight")
             cleaned[key] = value
 
         if self.config.tie_word_embeddings:
@@ -1066,6 +1068,8 @@ class Qwen35CausalLMModel(nn.Module):
                 cleaned["model.embed_tokens.weight"] = cleaned["lm_head.weight"]
             elif "model.embed_tokens.weight" in cleaned:
                 cleaned["lm_head.weight"] = cleaned["model.embed_tokens.weight"]
+
+        return cleaned
 
 
 class Qwen35MoEBlock(nn.Module):
@@ -1092,18 +1096,14 @@ class Qwen35MoEBlock(nn.Module):
         expert_config = dataclasses.replace(
             config, intermediate_size=config.moe_intermediate_size
         )
-        self.experts = nn.ModuleList(
-            [MLP(expert_config) for _ in range(num_experts)]
-        )
+        self.experts = nn.ModuleList([MLP(expert_config) for _ in range(num_experts)])
 
         shared_config = dataclasses.replace(
             config,
             intermediate_size=config.shared_expert_intermediate_size,
         )
         self.shared_expert = MLP(shared_config)
-        self.shared_expert_gate = Linear(
-            config.hidden_size, 1, bias=False
-        )
+        self.shared_expert_gate = Linear(config.hidden_size, 1, bias=False)
 
     def forward(self, op: builder.OpBuilder, hidden_states):
         routing_weights, selected_experts = self.gate(op, hidden_states)
@@ -1146,9 +1146,7 @@ class Qwen35MoEDecoderLayer(nn.Module):
         super().__init__()
         layer_types = config.layer_types or []
         self.layer_type: str = (
-            layer_types[layer_idx]
-            if layer_idx < len(layer_types)
-            else "full_attention"
+            layer_types[layer_idx] if layer_idx < len(layer_types) else "full_attention"
         )
 
         if self.layer_type == "linear_attention":
@@ -1157,9 +1155,7 @@ class Qwen35MoEDecoderLayer(nn.Module):
             self.self_attn = Qwen35Attention(config)
 
         self.mlp = Qwen35MoEBlock(config)
-        self.input_layernorm = OffsetRMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
+        self.input_layernorm = OffsetRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.post_attention_layernorm = OffsetRMSNorm(
             config.hidden_size, eps=config.rms_norm_eps
         )
@@ -1247,9 +1243,7 @@ class Qwen35MoETextModel(nn.Module):
                 for i in range(config.num_hidden_layers)
             ]
         )
-        self.norm = OffsetRMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
+        self.norm = OffsetRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
 
     def forward(
@@ -1301,9 +1295,7 @@ class Qwen35MoECausalLMModel(nn.Module):
         super().__init__()
         self.config = config
         self.model = Qwen35MoETextModel(config)
-        self.lm_head = Linear(
-            config.hidden_size, config.vocab_size, bias=False
-        )
+        self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=False)
 
     def forward(
         self,
@@ -1331,24 +1323,39 @@ class Qwen35MoECausalLMModel(nn.Module):
         Handles:
         - Dropping multi-token prediction keys (``mtp_*``)
         - Weight tying (``tie_word_embeddings``)
+        - Renaming ``linear_attn.conv1d.weight`` → ``linear_attn.conv1d_weight``
+        - Unpacking fused expert weights (``experts.gate_up_proj``,
+          ``experts.down_proj``) into per-expert tensors
         """
         cleaned: dict[str, torch.Tensor] = {}
         for key, value in state_dict.items():
             if key.startswith("mtp_"):
                 continue
+            key = key.replace("linear_attn.conv1d.weight", "linear_attn.conv1d_weight")
+
+            # Unpack fused expert weights into per-expert tensors
+            if key.endswith(".mlp.experts.gate_up_proj"):
+                prefix = key[: -len("experts.gate_up_proj")]
+                num_experts = value.shape[0]
+                half = value.shape[1] // 2
+                for i in range(num_experts):
+                    cleaned[f"{prefix}experts.{i}.gate_proj.weight"] = value[i, :half]
+                    cleaned[f"{prefix}experts.{i}.up_proj.weight"] = value[i, half:]
+                continue
+            if key.endswith(".mlp.experts.down_proj"):
+                prefix = key[: -len("experts.down_proj")]
+                num_experts = value.shape[0]
+                for i in range(num_experts):
+                    cleaned[f"{prefix}experts.{i}.down_proj.weight"] = value[i]
+                continue
+
             cleaned[key] = value
 
         if self.config.tie_word_embeddings:
             if "lm_head.weight" in cleaned:
-                cleaned["model.embed_tokens.weight"] = cleaned[
-                    "lm_head.weight"
-                ]
+                cleaned["model.embed_tokens.weight"] = cleaned["lm_head.weight"]
             elif "model.embed_tokens.weight" in cleaned:
-                cleaned["lm_head.weight"] = cleaned[
-                    "model.embed_tokens.weight"
-                ]
-
-        return cleaned
+                cleaned["lm_head.weight"] = cleaned["model.embed_tokens.weight"]
 
         return cleaned
 
@@ -1410,14 +1417,17 @@ class Qwen35VL3ModelCausalLMModel(nn.Module):
             if key.startswith("mtp_"):
                 continue
 
+            # Rename conv1d module weight to flat parameter
+            key = key.replace("linear_attn.conv1d.weight", "linear_attn.conv1d_weight")
+
             stripped = key
             if stripped.startswith("model."):
-                stripped = stripped[len("model."):]
+                stripped = stripped[len("model.") :]
 
             if stripped.startswith("visual."):
                 renamed[f"vision_encoder.{stripped}"] = value
             elif stripped.startswith("language_model.embed_tokens."):
-                suffix = stripped[len("language_model."):]
+                suffix = stripped[len("language_model.") :]
                 renamed[f"decoder.model.{suffix}"] = value
                 renamed[f"embedding.{suffix}"] = value
                 if (
@@ -1426,9 +1436,9 @@ class Qwen35VL3ModelCausalLMModel(nn.Module):
                 ):
                     renamed["decoder.lm_head.weight"] = value
             elif stripped.startswith("language_model.lm_head."):
-                renamed[f"decoder.{stripped[len('language_model.'):]}"] = value
+                renamed[f"decoder.{stripped[len('language_model.') :]}"] = value
             elif stripped.startswith("language_model."):
-                suffix = stripped[len("language_model."):]
+                suffix = stripped[len("language_model.") :]
                 renamed[f"decoder.model.{suffix}"] = value
         return renamed
 
@@ -1473,13 +1483,14 @@ class Qwen35VLDecoderModel(nn.Module):
         for key, value in state_dict.items():
             if key.startswith("mtp_"):
                 continue
+            key = key.replace("linear_attn.conv1d.weight", "linear_attn.conv1d_weight")
             stripped = key
             if stripped.startswith("model."):
-                stripped = stripped[len("model."):]
+                stripped = stripped[len("model.") :]
             if stripped.startswith("visual."):
                 continue
             if stripped.startswith("language_model."):
-                stripped = stripped[len("language_model."):]
+                stripped = stripped[len("language_model.") :]
             renamed[stripped] = value
 
         if self.config.tie_word_embeddings:

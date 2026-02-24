@@ -195,6 +195,10 @@ class GatedDeltaNet(nn.Module):
         query = _l2_normalize(op, query)
         key = _l2_normalize(op, key)
 
+        # Scale query by 1/sqrt(head_k_dim) to match the delta-rule convention
+        scale = 1.0 / (self.head_k_dim**0.5)
+        query = op.Mul(query, scale)
+
         # --- Step 6: Compute gating parameters ---
         # beta = sigmoid(b): forget gate, (batch, 1, num_v_heads)
         beta = op.Sigmoid(b)

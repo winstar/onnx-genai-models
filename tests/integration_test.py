@@ -1632,3 +1632,118 @@ class TestQwenImageVAEDecoder:
             onnx_out = sess.run(None, {"sample": x.numpy()})[0]
 
         np.testing.assert_allclose(onnx_out, hf_out, atol=1e-4, rtol=1e-4)
+
+
+# ---------------------------------------------------------------------------
+# Qwen3.5 hybrid (DeltaNet + full attention) — random-weight tests
+# ---------------------------------------------------------------------------
+
+
+def _build_and_compare_qwen35(hf_model, text_config, onnx_module_cls):
+    """Shared helper: build ONNX model, load HF weights, compare logits."""
+    import onnx_ir as ir
+
+    from onnx_genai_models import build_from_module
+    from onnx_genai_models._exporter import apply_weights
+
+    arch_config = ArchitectureConfig.from_transformers(text_config)
+    # Force float32 for numerical comparison (HF config may default to bf16)
+    arch_config.dtype = ir.DataType.FLOAT
+    onnx_module = onnx_module_cls(arch_config)
+    pkg = build_from_module(onnx_module, arch_config, task="text-generation")
+    onnx_model = pkg["model"]
+
+    # Preprocess and apply HF weights
+    state_dict = dict(hf_model.state_dict())
+    preprocessed = onnx_module.preprocess_weights(state_dict)
+    apply_weights(onnx_model, preprocessed)
+
+    # Build inputs (seq_len=1 because DeltaNet layers only support
+    # single-token decode in the ONNX implementation)
+    rng = np.random.default_rng(42)
+    seq_len = 1
+    input_ids = rng.integers(0, arch_config.vocab_size, size=(1, seq_len)).astype(np.int64)
+    attention_mask = np.ones((1, seq_len), dtype=np.int64)
+    position_ids = np.arange(seq_len, dtype=np.int64)[np.newaxis, :]
+
+    # HF forward
+    with torch.no_grad():
+        out = hf_model(
+            torch.from_numpy(input_ids),
+            attention_mask=torch.from_numpy(attention_mask),
+            position_ids=torch.from_numpy(position_ids),
+        )
+        hf_logits = out.logits.numpy()
+
+    # ONNX forward — build feeds from the model's actual inputs
+    feeds = {
+        "input_ids": input_ids,
+        "attention_mask": attention_mask,
+        "position_ids": position_ids,
+    }
+    # Create empty KV cache feeds for all graph inputs that look like
+    # KV cache tensors (past_key_values.*.key/value or present.*.key/value
+    # for passthrough linear-attention layers).
+    kv_shape = (1, arch_config.num_key_value_heads, 0, arch_config.head_dim)
+    for inp in onnx_model.graph.inputs:
+        name = inp.name
+        if name in feeds:
+            continue
+        if name.endswith((".key", ".value")):
+            feeds[name] = np.zeros(kv_shape, dtype=np.float32)
+
+    session = OnnxModelSession(onnx_model)
+    onnx_outputs = session.run(feeds)
+    session.close()
+
+    assert_logits_close(onnx_outputs["logits"], hf_logits, rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.integration
+def test_qwen35_prefill_logits_match():
+    """Qwen3.5 (hybrid DeltaNet + attention) prefill vs HuggingFace."""
+    from transformers.models.qwen3_5.modeling_qwen3_5 import (
+        Qwen3_5ForCausalLM,
+    )
+
+    c = transformers.AutoConfig.from_pretrained("Qwen/Qwen3.5-27B")
+    tc = c.text_config
+    tc.num_hidden_layers = 4
+    tc.layer_types = [
+        "linear_attention",
+        "linear_attention",
+        "linear_attention",
+        "full_attention",
+    ]
+
+    hf_model = Qwen3_5ForCausalLM._from_config(tc, dtype=torch.float32)
+    hf_model.eval()
+
+    _build_and_compare_qwen35(hf_model, tc, models.Qwen35CausalLMModel)
+
+
+@pytest.mark.integration
+def test_qwen35_moe_prefill_logits_match():
+    """Qwen3.5-MoE prefill vs HuggingFace."""
+    from transformers.models.qwen3_5_moe.modeling_qwen3_5_moe import (
+        Qwen3_5MoeForCausalLM,
+    )
+
+    c = transformers.AutoConfig.from_pretrained("Qwen/Qwen3.5-35B-A3B")
+    tc = c.text_config
+    tc.num_hidden_layers = 4
+    tc.layer_types = [
+        "linear_attention",
+        "linear_attention",
+        "linear_attention",
+        "full_attention",
+    ]
+    tc.num_experts = 4
+    tc.num_experts_per_tok = 2
+    # Use the registered model_type for ArchitectureConfig
+    tc.model_type = "qwen3_5_moe"
+
+    hf_model = Qwen3_5MoeForCausalLM._from_config(tc, dtype=torch.float32)
+    hf_model.eval()
+
+    _build_and_compare_qwen35(hf_model, tc, models.Qwen35MoECausalLMModel)

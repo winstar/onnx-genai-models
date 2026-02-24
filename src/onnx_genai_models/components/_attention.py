@@ -196,15 +196,20 @@ class Qwen35Attention(nn.Module):
         position_embeddings: tuple,
         past_key_value: tuple | None = None,
     ):
-        # Q projection (doubled) → split into Q and gate
+        # Q projection (doubled) → split into Q and gate per head
         q_gate = self.q_proj(op, hidden_states)
+        # Reshape to per-head view so split separates Q/gate within each head
+        q_gate = op.Reshape(
+            q_gate,
+            [0, 0, self.num_attention_heads, self.head_dim * 2],
+        )
         query_states, gate = op.Split(q_gate, num_outputs=2, axis=-1, _outputs=2)
+        gate = op.Reshape(gate, [0, 0, -1])
 
         key_states = self.k_proj(op, hidden_states)
         value_states = self.v_proj(op, hidden_states)
 
-        # Per-head RMSNorm on 4D tensors
-        query_states = op.Reshape(query_states, [0, 0, -1, self.head_dim])
+        # Per-head RMSNorm on 4D tensors (query_states already 4D)
         key_states = op.Reshape(key_states, [0, 0, -1, self.head_dim])
         query_states = self.q_norm(op, query_states)
         key_states = self.k_norm(op, key_states)
