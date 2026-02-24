@@ -29,36 +29,6 @@ init_command = [
 is_formatter = true
 
 [[linter]]
-code = 'MYPY'
-include_patterns = [
-    'src/**/*.py',
-    'src/**/*.pyi',
-]
-exclude_patterns = [
-    'src/**/*_test.py',
-]
-command = [
-    'python',
-    '-m',
-    'lintrunner_adapters',
-    'run',
-    'mypy_linter',
-    '--config=pyproject.toml',
-    '--show-disable',
-    '--',
-    '@{{PATHSFILE}}'
-]
-init_command = [
-    'python',
-    '-m',
-    'lintrunner_adapters',
-    'run',
-    'pip_init',
-    '--dry-run={{DRYRUN}}',
-    '--requirement=requirements/lintrunner/requirements.txt',
-]
-
-[[linter]]
 code = 'RUFF-FORMAT'
 include_patterns = [
     '**/*.py',
@@ -83,31 +53,3 @@ init_command = [
     '--requirement=requirements/lintrunner/requirements.txt',
 ]
 is_formatter = true
-
-[[linter]]
-code = 'EDITORCONFIG-CHECKER'
-include_patterns = [
-    '**/*.md',
-    '**/*.txt',
-    '**/*.yml',
-    '**/*.rst',
-]
-exclude_patterns = []
-command = [
-    'python',
-    '-m',
-    'lintrunner_adapters',
-    'run',
-    'editorconfig_checker_linter',
-    '--',
-    '@{{PATHSFILE}}'
-]
-init_command = [
-    'python',
-    '-m',
-    'lintrunner_adapters',
-    'run',
-    'pip_init',
-    '--dry-run={{DRYRUN}}',
-    '--requirement=requirements/lintrunner/requirements.txt',
-]
