@@ -42,6 +42,7 @@ __all__ = [
     "resolve_dtype",
 ]
 
+import concurrent.futures
 import dataclasses
 import json
 import logging
@@ -995,8 +996,6 @@ def _parallel_download(
     Returns:
         List of local file paths in the same order as *filenames*.
     """
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-
     from huggingface_hub import hf_hub_download
 
     if len(filenames) <= 1:
@@ -1005,13 +1004,13 @@ def _parallel_download(
 
     print(f"Downloading {len(filenames)} {desc} files (parallel)...")
     path_map: dict[str, str] = {}
-    with ThreadPoolExecutor(max_workers=8) as executor:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
         futures = {
             executor.submit(hf_hub_download, repo_id=model_id, filename=f): f
             for f in filenames
         }
         for future in tqdm.tqdm(
-            as_completed(futures),
+            concurrent.futures.as_completed(futures),
             total=len(futures),
             desc=f"Downloading {desc}",
         ):

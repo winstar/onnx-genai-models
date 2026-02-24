@@ -208,8 +208,8 @@ class GatedDeltaNet(nn.Module):
         a_plus_dt = op.Add(a, self.dt_bias)
         # softplus(x) = log(1 + exp(x))
         softplus_val = op.Log(op.Add(op.Exp(a_plus_dt), 1.0))
-        neg_A = op.Neg(op.Exp(op.Cast(self.A_log, to=1)))  # float32
-        g = op.Mul(neg_A, softplus_val)
+        neg_a = op.Neg(op.Exp(op.Cast(self.A_log, to=1)))  # float32
+        g = op.Mul(neg_a, softplus_val)
 
         # --- Step 7: Expand K heads to match V heads (if GQA) ---
         kv_groups = self.num_v_heads // self.num_k_heads
@@ -239,7 +239,7 @@ class GatedDeltaNet(nn.Module):
         # Retrieve from state: state · k → (batch, num_v_heads, v_dim)
         # k_t: (batch, num_v_heads, k_dim) → (batch, num_v_heads, k_dim, 1)
         k_t_col = op.Unsqueeze(k_t, [-1])
-        # state · k: (batch, heads, k_dim, v_dim) × (batch, heads, k_dim, 1)
+        # state · k: (batch, heads, k_dim, v_dim) x (batch, heads, k_dim, 1)
         # → sum over k_dim → (batch, heads, 1, v_dim) → squeeze
         kv_retrieval = op.Squeeze(
             op.MatMul(
@@ -256,7 +256,7 @@ class GatedDeltaNet(nn.Module):
         delta = op.Mul(delta, beta_expanded)
 
         # Update state: state + k ⊗ delta
-        # outer product: (batch, heads, k_dim, 1) × (batch, heads, 1, v_dim)
+        # outer product: (batch, heads, k_dim, 1) x (batch, heads, 1, v_dim)
         delta_row = op.Unsqueeze(delta, [-2])  # (batch, heads, 1, v_dim)
         outer = op.MatMul(k_t_col, delta_row)  # (batch, heads, k_dim, v_dim)
         new_recurrent_state = op.Add(decayed_state, outer)
