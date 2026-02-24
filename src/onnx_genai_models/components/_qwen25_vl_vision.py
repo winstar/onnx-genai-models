@@ -30,6 +30,11 @@ from onnxscript._internal import builder
 
 from onnx_genai_models.components._common import Linear
 from onnx_genai_models.components._rms_norm import RMSNorm
+from onnx_genai_models.components._scan_utils import (
+    compact_scan_output,
+    create_body_graph,
+    rename_subgraph_values,
+)
 
 
 class Qwen25VLPatchEmbed(nn.Module):
@@ -385,6 +390,149 @@ class Qwen25VLPatchMerger(nn.Module):
         return renamed
 
 
+def _rotary_pos_ids_one_image(op, T, H, W, ms):  # noqa: N803
+    """Compute 2D rotary position IDs for a single image.
+
+    Creates ``[h_pos, w_pos]`` per patch with spatial-merge permutation:
+    ``(H, W) → (H//ms, ms, W//ms, ms) → transpose(0,2,1,3) → flatten``.
+
+    Works with any OpBuilder (main graph or Scan body graph).
+
+    Args:
+        op: OpBuilder instance.
+        T: Scalar INT64 — temporal frames.
+        H: Scalar INT64 — height in patches.
+        W: Scalar INT64 — width in patches.
+        ms: Python int — spatial merge size.
+
+    Returns:
+        ``(T*H*W, 2)`` INT64 position IDs.
+    """
+    H_m = op.Div(H, op.Constant(value_int=ms))  # noqa: N806
+    W_m = op.Div(W, op.Constant(value_int=ms))  # noqa: N806
+
+    # h positions: arange(H) expanded to (H, W) via outer add with zeros
+    h_range = op.Range(op.Constant(value_int=0), H, op.Constant(value_int=1))
+    w_range = op.Range(op.Constant(value_int=0), W, op.Constant(value_int=1))
+    h_2d = op.Unsqueeze(h_range, [1])  # (H, 1)
+    w_2d = op.Unsqueeze(w_range, [0])  # (1, W)
+    h_grid = op.Add(h_2d, op.Mul(w_2d, op.Constant(value_int=0)))  # (H, W)
+    w_grid = op.Add(op.Mul(h_2d, op.Constant(value_int=0)), w_2d)  # (H, W)
+
+    # Spatial-merge permutation: (H, W) → (H_m, ms, W_m, ms)
+    # → transpose(0, 2, 1, 3) → flatten to (H*W,)
+    shape_4d = op.Concat(
+        op.Reshape(H_m, [1]),
+        op.Constant(value_ints=[ms]),
+        op.Reshape(W_m, [1]),
+        op.Constant(value_ints=[ms]),
+        axis=0,
+    )
+    h_grid = op.Reshape(
+        op.Transpose(op.Reshape(h_grid, shape_4d), perm=[0, 2, 1, 3]),
+        [-1],
+    )
+    w_grid = op.Reshape(
+        op.Transpose(op.Reshape(w_grid, shape_4d), perm=[0, 2, 1, 3]),
+        [-1],
+    )
+
+    # Stack to (H*W, 2) and tile T times
+    pos_ids = op.Concat(
+        op.Unsqueeze(h_grid, [1]),
+        op.Unsqueeze(w_grid, [1]),
+        axis=1,
+    )
+    tile_t = op.Concat(op.Reshape(T, [1]), op.Constant(value_ints=[1]), axis=0)
+    return op.Tile(pos_ids, tile_t)  # (T*H*W, 2)
+
+
+def _window_index_one_image(op, T, H, W, ms, ws, smu):  # noqa: N803
+    """Compute window reordering index and cu_window_seqlens for one image.
+
+    Works with any OpBuilder (main graph or Scan body graph).
+
+    Args:
+        op: OpBuilder.
+        T, H, W: Scalar INT64 values.
+        ms: spatial_merge_size (Python int).
+        ws: vit_merger_window_size (Python int).
+        smu: spatial_merge_unit = ms² (Python int).
+
+    Returns:
+        ``(window_index, cu_window, total_merged, num_windows)`` where:
+        - window_index: ``(total_merged,)`` INT64 permutation.
+        - cu_window: ``(num_windows,)`` INT64 cumulative per-window
+          patch counts (WITHOUT leading 0).
+        - total_merged: scalar INT64.
+        - num_windows: scalar INT64.
+    """
+    llm_h = op.Div(H, op.Constant(value_int=ms))
+    llm_w = op.Div(W, op.Constant(value_int=ms))
+    total_merged = op.Mul(T, op.Mul(llm_h, llm_w))
+
+    # Index array: Range(0, total_merged) → (T, llm_h, llm_w)
+    indices = op.Range(
+        op.Constant(value_int=0),
+        total_merged,
+        op.Constant(value_int=1),
+    )
+    shape_3d = op.Concat(
+        op.Reshape(T, [1]),
+        op.Reshape(llm_h, [1]),
+        op.Reshape(llm_w, [1]),
+        axis=0,
+    )
+    indices = op.Reshape(indices, shape_3d)
+
+    # Pad to make llm_h/llm_w divisible by ws
+    ws_c = op.Constant(value_int=ws)
+    pad_h = op.Sub(ws_c, op.Mod(llm_h, ws_c))
+    pad_w = op.Sub(ws_c, op.Mod(llm_w, ws_c))
+    pads = op.Concat(
+        op.Constant(value_ints=[0, 0, 0, 0]),
+        op.Reshape(pad_h, [1]),
+        op.Reshape(pad_w, [1]),
+        axis=0,
+    )
+    padded = op.Pad(indices, pads, op.Constant(value_int=-100))
+
+    # Reshape into windows: (T, num_wh, ws, num_ww, ws)
+    num_wh = op.Div(op.Add(llm_h, pad_h), ws_c)
+    num_ww = op.Div(op.Add(llm_w, pad_w), ws_c)
+    shape_5d = op.Concat(
+        op.Reshape(T, [1]),
+        op.Reshape(num_wh, [1]),
+        op.Constant(value_ints=[ws]),
+        op.Reshape(num_ww, [1]),
+        op.Constant(value_ints=[ws]),
+        axis=0,
+    )
+    padded = op.Transpose(op.Reshape(padded, shape_5d), perm=[0, 1, 3, 2, 4])
+
+    # Flatten to (num_windows, ws²)
+    num_windows = op.Mul(T, op.Mul(num_wh, num_ww))
+    shape_2d = op.Concat(
+        op.Reshape(num_windows, [1]),
+        op.Constant(value_ints=[ws * ws]),
+        axis=0,
+    )
+    padded = op.Reshape(padded, shape_2d)
+
+    # Valid mask and per-window token counts
+    valid = op.Not(op.Equal(padded, op.Constant(value_int=-100)))
+    seqlens = op.ReduceSum(op.Cast(valid, to=7), [1], keepdims=False)
+
+    # Extract valid indices
+    window_index = op.Compress(op.Reshape(padded, [-1]), op.Reshape(valid, [-1]))
+
+    # cu_window: cumsum of per-window actual patch counts (no leading 0)
+    seqlens_actual = op.Mul(seqlens, op.Constant(value_int=smu))
+    cu_window = op.CumSum(seqlens_actual, op.Constant(value_int=0))
+
+    return window_index, cu_window, total_merged, num_windows
+
+
 class Qwen25VLVisionModel(nn.Module):
     """Qwen2.5-VL vision encoder.
 
@@ -458,169 +606,307 @@ class Qwen25VLVisionModel(nn.Module):
             spatial_merge_size=spatial_merge_size,
         )
 
-    def _compute_rotary_pos_ids(self, op, T, H, W):  # noqa: N803
-        """Compute 2D rotary position IDs with spatial-merge permutation.
+    def _compute_rotary_pos_ids(self, op, image_grid_thw):
+        """Compute 2D rotary position IDs for all images via ONNX Scan.
 
-        Returns ``(T*H*W, 2)`` INT64 with ``[h_pos, w_pos]`` per patch,
-        ordered by spatial-merge groups.
+        Iterates over ``image_grid_thw`` rows, computing per-image spatial-
+        merge-permuted position IDs and concatenating.  Matches the HF
+        ``Qwen2_5_VisionTransformerPretrainedModel.rot_pos_emb()`` loop.
+
+        Args:
+            op: Main graph OpBuilder.
+            image_grid_thw: ``(num_images, 3)`` INT64.
+
+        Returns:
+            ``(total_patches, 2)`` INT64 with ``[h_pos, w_pos]`` per patch.
         """
         ms = self._spatial_merge_size
 
-        # H_m = H // ms, W_m = W // ms (merged grid dimensions)
-        H_m = op.Div(H, op.Constant(value_int=ms))  # noqa: N806
-        W_m = op.Div(W, op.Constant(value_int=ms))  # noqa: N806
+        # Per-image patch counts for padding/compaction
+        T_col = op.Squeeze(op.Slice(image_grid_thw, [0], [1], [1], [1]), [1])  # noqa: N806
+        H_col = op.Squeeze(op.Slice(image_grid_thw, [1], [2], [1], [1]), [1])  # noqa: N806
+        W_col = op.Squeeze(op.Slice(image_grid_thw, [2], [3], [1], [1]), [1])  # noqa: N806
+        patches_per_image = op.Mul(T_col, op.Mul(H_col, W_col))
+        max_patches = op.ReduceMax(patches_per_image, keepdims=False)
 
-        # h positions: arange(H) expanded to (H, W)
-        h_range = op.Range(op.Constant(value_int=0), op.Squeeze(H), op.Constant(value_int=1))
-        w_range = op.Range(op.Constant(value_int=0), op.Squeeze(W), op.Constant(value_int=1))
-
-        # Outer expand: (H, 1) x (1, W) -> (H, W) via Add with zeros
-        h_2d = op.Unsqueeze(h_range, [1])  # (H, 1)
-        w_2d = op.Unsqueeze(w_range, [0])  # (1, W)
-        zero_w = op.Mul(w_2d, op.Constant(value_int=0))
-        zero_h = op.Mul(h_2d, op.Constant(value_int=0))
-        h_grid = op.Add(h_2d, zero_w)  # (H, W)
-        w_grid = op.Add(zero_h, w_2d)  # (H, W)
-
-        # Spatial-merge permutation: (H, W) -> (H_m, ms, W_m, ms)
-        # -> transpose to (H_m, W_m, ms, ms) -> flatten to (H*W,)
-        shape_4d = op.Concat(
-            op.Reshape(H_m, [1]),
-            op.Constant(value_ints=[ms]),
-            op.Reshape(W_m, [1]),
-            op.Constant(value_ints=[ms]),
-            axis=0,
+        # --- Scan body: compute pos_ids for one image, pad to max_patches ---
+        body_thw = ir.Value(
+            name="body_thw",
+            shape=ir.Shape([3]),
+            type=ir.TensorType(ir.DataType.INT64),
         )
-        h_grid = op.Reshape(h_grid, shape_4d)
-        h_grid = op.Transpose(h_grid, perm=[0, 2, 1, 3])
-        h_grid = op.Reshape(h_grid, [-1])
+        body_graph, body_builder = create_body_graph([], [body_thw])
+        body_op = body_builder.op
 
-        w_grid = op.Reshape(w_grid, shape_4d)
-        w_grid = op.Transpose(w_grid, perm=[0, 2, 1, 3])
-        w_grid = op.Reshape(w_grid, [-1])
+        bT = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=0)))
+        bH = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=1)))
+        bW = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=2)))
 
-        # Stack to (H*W, 2) and repeat T times
-        h_col = op.Unsqueeze(h_grid, [1])  # (H*W, 1)
-        w_col = op.Unsqueeze(w_grid, [1])  # (H*W, 1)
-        pos_ids = op.Concat(h_col, w_col, axis=1)  # (H*W, 2)
-        tile_t = op.Concat(T, op.Constant(value_ints=[1]), axis=0)
-        pos_ids = op.Tile(pos_ids, tile_t)  # (T*H*W, 2)
+        # Compute pos_ids using the same spatial-merge logic
+        pos_ids = _rotary_pos_ids_one_image(body_op, bT, bH, bW, ms)
 
-        return pos_ids
+        # Pad to (max_patches, 2) — implicit input from main graph
+        num_p = body_op.Mul(bT, body_op.Mul(bH, bW))
+        pad_len = body_op.Reshape(body_op.Sub(max_patches, num_p), [1])
+        pads = body_op.Concat(
+            body_op.Constant(value_ints=[0, 0]),
+            pad_len,
+            body_op.Constant(value_ints=[0]),
+            axis=0,
+        )  # [0, 0, pad_len, 0] for 2D tensor
+        padded = body_op.Pad(pos_ids, pads, body_op.Constant(value_int=-1))
+        padded.name = "padded_pos_ids"
+        body_graph.outputs.append(padded)
 
-    def _compute_window_index(self, op, T, H, W):  # noqa: N803
-        """Compute window reordering index and windowed cu_seqlens.
+        rename_subgraph_values(body_graph, "rotary_body_")
+
+        # Scan over all images (no carry state, 1 scan input)
+        scan_result = op.Scan(
+            image_grid_thw,
+            body=body_graph,
+            num_scan_inputs=1,
+            _outputs=1,
+        )  # (num_images, max_patches, 2)
+
+        return compact_scan_output(op, scan_result, patches_per_image)
+
+    def _compute_window_index(self, op, image_grid_thw):
+        """Compute window reordering index and cu_window_seqlens for all images.
+
+        Uses ONNX Scan to iterate over ``image_grid_thw``, computing
+        per-image window indices with accumulating offsets.  Matches the
+        HF ``get_window_index()`` loop.
+
+        Args:
+            op: Main graph OpBuilder.
+            image_grid_thw: ``(num_images, 3)`` INT64.
 
         Returns:
-            window_index: ``(total_merged,)`` INT64 permutation.
-            cu_window_seqlens: ``(num_segments + 1,)`` INT64 cumulative
-                per-window patch counts.
+            ``(window_index, cu_window_seqlens)`` where:
+
+            - window_index: ``(total_merged,)`` INT64 global permutation.
+            - cu_window_seqlens: ``(num_segments + 1,)`` INT64.
         """
         ms = self._spatial_merge_size
         smu = self._spatial_merge_unit
         ws = self._vit_merger_window_size
 
-        # Merged grid dimensions
-        llm_h = op.Div(H, op.Constant(value_int=ms))
-        llm_w = op.Div(W, op.Constant(value_int=ms))
+        # Compute per-image merged token counts and window counts
+        T_col = op.Squeeze(op.Slice(image_grid_thw, [0], [1], [1], [1]), [1])  # noqa: N806
+        H_col = op.Squeeze(op.Slice(image_grid_thw, [1], [2], [1], [1]), [1])  # noqa: N806
+        W_col = op.Squeeze(op.Slice(image_grid_thw, [2], [3], [1], [1]), [1])  # noqa: N806
+        llm_h_col = op.Div(H_col, op.Constant(value_int=ms))
+        llm_w_col = op.Div(W_col, op.Constant(value_int=ms))
+        merged_per_image = op.Mul(T_col, op.Mul(llm_h_col, llm_w_col))
+        max_merged = op.ReduceMax(merged_per_image, keepdims=False)
 
-        # Total merged tokens
-        total_merged = op.Mul(op.Mul(T, llm_h), llm_w)
+        # Max windows per image: T * (llm_h/ws + 1) * (llm_w/ws + 1)
+        nwh = op.Add(op.Div(llm_h_col, op.Constant(value_int=ws)), op.Constant(value_int=1))
+        nww = op.Add(op.Div(llm_w_col, op.Constant(value_int=ws)), op.Constant(value_int=1))
+        windows_per_image = op.Mul(T_col, op.Mul(nwh, nww))
+        max_windows = op.ReduceMax(windows_per_image, keepdims=False)
 
-        # Create index array: Range(0, total_merged)
-        indices = op.Range(
-            op.Constant(value_int=0),
-            op.Squeeze(total_merged),
-            op.Constant(value_int=1),
+        # --- Scan body ---
+        # Carry states: merged_offset, cu_offset (both INT64 scalars)
+        body_m_off = ir.Value(
+            name="merged_offset",
+            shape=ir.Shape([]),
+            type=ir.TensorType(ir.DataType.INT64),
         )
-        # Reshape to (T, llm_h, llm_w)
-        shape_3d = op.Concat(T, op.Reshape(llm_h, [1]), op.Reshape(llm_w, [1]), axis=0)
-        indices = op.Reshape(indices, shape_3d)
+        body_cu_off = ir.Value(
+            name="cu_offset",
+            shape=ir.Shape([]),
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+        body_thw = ir.Value(
+            name="body_thw",
+            shape=ir.Shape([3]),
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+        body_graph, body_builder = create_body_graph(
+            [body_m_off, body_cu_off],
+            [body_thw],
+            name="window_body",
+        )
+        body_op = body_builder.op
 
-        # Compute padding to make llm_h/llm_w divisible by window_size
-        ws_c = op.Constant(value_int=ws)
-        pad_h = op.Sub(ws_c, op.Mod(llm_h, ws_c))
-        pad_w = op.Sub(ws_c, op.Mod(llm_w, ws_c))
+        bT = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=0)))
+        bH = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=1)))
+        bW = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=2)))
 
-        # Pad: [0,0,0, 0,pad_h,pad_w] — pad at end of dim1 and dim2
-        # ONNX Pad pads format: [d0_begin, d1_begin, d2_begin, d0_end, d1_end, d2_end]
-        pads = op.Concat(
-            op.Constant(value_ints=[0, 0, 0, 0]),
-            op.Reshape(pad_h, [1]),
-            op.Reshape(pad_w, [1]),
+        # Per-image window index and cu_window (no offset yet)
+        win_idx, cu_win, total_m, num_w = _window_index_one_image(
+            body_op,
+            bT,
+            bH,
+            bW,
+            ms,
+            ws,
+            smu,
+        )
+
+        # Add offsets
+        win_idx = body_op.Add(win_idx, body_m_off)
+        cu_win = body_op.Add(cu_win, body_cu_off)
+
+        # Updated carry states
+        new_m_off = body_op.Add(body_m_off, total_m)
+        last_cu = body_op.Gather(
+            cu_win,
+            body_op.Sub(num_w, body_op.Constant(value_int=1)),
+        )
+        new_cu_off = body_op.Squeeze(last_cu)
+
+        # Pad outputs to max sizes
+        # window_index → (max_merged,)
+        idx_pad = body_op.Reshape(
+            body_op.Sub(max_merged, total_m),
+            [1],
+        )
+        idx_pads = body_op.Concat(
+            body_op.Constant(value_ints=[0]),
+            idx_pad,
             axis=0,
         )
-        padded = op.Pad(
-            indices,
-            pads,
-            op.Constant(value_int=-100),
+        padded_idx = body_op.Pad(
+            win_idx,
+            idx_pads,
+            body_op.Constant(value_int=-1),
         )
-        # padded shape: (T, llm_h + pad_h, llm_w + pad_w)
 
-        # Number of windows per dimension
-        padded_h = op.Add(llm_h, pad_h)
-        padded_w = op.Add(llm_w, pad_w)
-        num_wh = op.Div(padded_h, ws_c)
-        num_ww = op.Div(padded_w, ws_c)
-
-        # Reshape into windows: (T, num_wh, ws, num_ww, ws)
-        shape_5d = op.Concat(
-            T,
-            op.Reshape(num_wh, [1]),
-            op.Constant(value_ints=[ws]),
-            op.Reshape(num_ww, [1]),
-            op.Constant(value_ints=[ws]),
+        # cu_window → (max_windows,)
+        cu_pad = body_op.Reshape(
+            body_op.Sub(max_windows, num_w),
+            [1],
+        )
+        cu_pads = body_op.Concat(
+            body_op.Constant(value_ints=[0]),
+            cu_pad,
             axis=0,
         )
-        padded = op.Reshape(padded, shape_5d)
+        padded_cu = body_op.Pad(
+            cu_win,
+            cu_pads,
+            body_op.Constant(value_int=-1),
+        )
 
-        # Transpose to group windows: (T, num_wh, num_ww, ws, ws)
-        padded = op.Transpose(padded, perm=[0, 1, 3, 2, 4])
+        # Body outputs: 2 carry states + 2 scan outputs
+        new_m_off.name = "new_merged_offset"
+        new_cu_off.name = "new_cu_offset"
+        padded_idx.name = "padded_window_index"
+        padded_cu.name = "padded_cu_window"
+        body_graph.outputs.extend(
+            [
+                new_m_off,
+                new_cu_off,
+                padded_idx,
+                padded_cu,
+            ]
+        )
 
-        # Reshape to (T * num_wh * num_ww, ws * ws) for per-window processing
-        num_windows = op.Mul(op.Mul(T, num_wh), num_ww)
-        ws_sq = op.Constant(value_ints=[ws * ws])
-        shape_2d = op.Concat(op.Reshape(num_windows, [1]), ws_sq, axis=0)
-        padded = op.Reshape(padded, shape_2d)
+        rename_subgraph_values(body_graph, "win_body_")
 
-        # Valid mask: not equal to -100
-        valid = op.Not(op.Equal(padded, op.Constant(value_int=-100)))
+        # Run Scan
+        init_m_off = op.Constant(value_int=0)
+        init_cu_off = op.Constant(value_int=0)
+        _final_m, _final_cu, scan_idx, scan_cu = op.Scan(
+            init_m_off,
+            init_cu_off,
+            image_grid_thw,
+            body=body_graph,
+            num_scan_inputs=1,
+            _outputs=4,
+        )
+        # scan_idx: (N, max_merged), scan_cu: (N, max_windows)
 
-        # Per-window token counts
-        valid_int = op.Cast(valid, to=7)  # INT64
-        seqlens = op.ReduceSum(valid_int, [1], keepdims=False)
+        # Compact both outputs
+        window_index = compact_scan_output(
+            op,
+            scan_idx,
+            merged_per_image,
+        )
+        cu_window_entries = compact_scan_output(
+            op,
+            scan_cu,
+            windows_per_image,
+        )
 
-        # Extract valid indices (filter out -100)
-        flat_padded = op.Reshape(padded, [-1])
-        flat_valid = op.Reshape(valid, [-1])
-        window_index = op.Compress(flat_padded, flat_valid)
-
-        # cu_window_seqlens (in actual patch count)
-        seqlens_actual = op.Mul(seqlens, op.Constant(value_int=smu))
-        cu_window = op.CumSum(seqlens_actual, op.Constant(value_int=0))
-        # Prepend 0: Pad with [1, 0]
-        cu_window = op.Pad(
-            cu_window,
+        # Prepend 0 to cu_window_seqlens
+        cu_window_seqlens = op.Pad(
+            cu_window_entries,
             op.Constant(value_ints=[1, 0]),
             op.Constant(value_int=0),
         )
 
-        return window_index, cu_window
+        return window_index, cu_window_seqlens
 
-    def _compute_cu_seqlens(self, op, T, H, W):  # noqa: N803
-        """Compute full-attention cu_seqlens (per temporal frame).
+    def _compute_cu_seqlens(self, op, image_grid_thw):
+        """Compute full-attention cu_seqlens for all images.
 
-        Returns ``(T + 1,)`` INT64: ``[0, H*W, 2*H*W, ..., T*H*W]``.
+        Produces per-frame boundaries: ``[0, hw₀, 2*hw₀, ..., T₀*hw₀,
+        T₀*hw₀ + hw₁, ...]``.  Uses ONNX Scan to handle per-image
+        ``repeat_interleave(hw, T)`` followed by CumSum.
+
+        Args:
+            op: Main graph OpBuilder.
+            image_grid_thw: ``(num_images, 3)`` INT64.
+
+        Returns:
+            ``(total_frames + 1,)`` INT64 cumulative seq lengths.
         """
-        hw = op.Mul(H, W)
-        T_plus_1 = op.Add(T, op.Constant(value_ints=[1]))  # noqa: N806
-        frame_range = op.Range(
-            op.Constant(value_int=0),
-            op.Squeeze(T_plus_1),
-            op.Constant(value_int=1),
+        T_col = op.Squeeze(op.Slice(image_grid_thw, [0], [1], [1], [1]), [1])  # noqa: N806
+        max_T = op.ReduceMax(T_col, keepdims=False)  # noqa: N806
+
+        # Scan body: for each image, output T copies of hw, padded to max_T
+        body_thw = ir.Value(
+            name="body_thw",
+            shape=ir.Shape([3]),
+            type=ir.TensorType(ir.DataType.INT64),
         )
-        cu_seqlens = op.Mul(frame_range, op.Squeeze(hw))
-        return cu_seqlens
+        body_graph, body_builder = create_body_graph([], [body_thw])
+        body_op = body_builder.op
+
+        bT = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=0)))
+        bH = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=1)))
+        bW = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=2)))
+
+        # Expand hw to T copies: [hw, hw, ..., hw] (T times)
+        hw = body_op.Mul(bH, bW)
+        ones = body_op.Expand(
+            body_op.Constant(value_int=1),
+            body_op.Reshape(bT, [1]),
+        )
+        hw_repeated = body_op.Mul(ones, hw)  # (T,)
+
+        # Pad to max_T
+        pad_len = body_op.Reshape(body_op.Sub(max_T, bT), [1])
+        pads = body_op.Concat(
+            body_op.Constant(value_ints=[0]),
+            pad_len,
+            axis=0,
+        )
+        padded = body_op.Pad(
+            hw_repeated,
+            pads,
+            body_op.Constant(value_int=0),
+        )
+        padded.name = "padded_hw"
+        body_graph.outputs.append(padded)
+
+        rename_subgraph_values(body_graph, "cu_body_")
+
+        # Scan → (N, max_T)
+        scan_hw = op.Scan(
+            image_grid_thw,
+            body=body_graph,
+            num_scan_inputs=1,
+            _outputs=1,
+        )
+
+        # Compact to remove padding, then CumSum + prepend 0
+        hw_flat = compact_scan_output(op, scan_hw, T_col)  # (total_frames,)
+        cu = op.CumSum(hw_flat, op.Constant(value_int=0))
+        return op.Pad(cu, op.Constant(value_ints=[1, 0]), op.Constant(value_int=0))
 
     def forward(
         self,
@@ -630,32 +916,31 @@ class Qwen25VLVisionModel(nn.Module):
     ):
         """Forward pass of the vision encoder.
 
+        Supports multiple images: ``pixel_values`` contains all images'
+        patches concatenated, ``image_grid_thw`` has one ``[T, H, W]``
+        row per image.  All per-image derived values (rotary position IDs,
+        window indices, cu_seqlens) are computed via ONNX Scan.
+
         Args:
             pixel_values: Flattened patches ``(total_patches, C * T_p * P * P)``.
             image_grid_thw: ``(num_images, 3)`` INT64 with ``[T, H, W]``
-                per image.  Only the first image is used (single-image mode).
+                per image.
 
         Returns:
             image_features: ``(num_merged_patches, out_hidden_size)``.
         """
         smu = self._spatial_merge_unit
 
-        # Extract T, H, W for first image
-        thw = op.Gather(image_grid_thw, [0], axis=0)  # (1, 3)
-        thw = op.Squeeze(thw, [0])  # (3,)
-        T = op.Gather(thw, [0])  # (1,)  # noqa: N806
-        H = op.Gather(thw, [1])  # noqa: N806
-        W = op.Gather(thw, [2])  # noqa: N806
-
-        # 1. Patch embedding
+        # 1. Patch embedding (operates on all patches at once)
         hidden_states = self.patch_embed(op, pixel_values)
 
-        # 2. Compute rotary position IDs and embeddings
-        rotary_pos_ids = self._compute_rotary_pos_ids(op, T, H, W)
-
-        # 3. Compute window index and cu_seqlens
-        window_index, cu_window_seqlens = self._compute_window_index(op, T, H, W)
-        cu_seqlens = self._compute_cu_seqlens(op, T, H, W)
+        # 2. Compute per-image derived values via Scan
+        rotary_pos_ids = self._compute_rotary_pos_ids(op, image_grid_thw)
+        window_index, cu_window_seqlens = self._compute_window_index(
+            op,
+            image_grid_thw,
+        )
+        cu_seqlens = self._compute_cu_seqlens(op, image_grid_thw)
 
         # 4. Reorder hidden_states by window_index at merge-unit level
         seq_len = op.Shape(hidden_states, start=0, end=1)

@@ -28,6 +28,11 @@ from onnxscript import nn
 from onnxscript._internal import builder
 
 from onnx_genai_models.components._common import LayerNorm, Linear
+from onnx_genai_models.components._scan_utils import (
+    compact_scan_output,
+    create_body_graph,
+    rename_subgraph_values,
+)
 
 
 class Qwen3VLPatchEmbed(nn.Module):
@@ -321,6 +326,69 @@ class Qwen3VLPatchMerger(nn.Module):
         return self.linear_fc2(op, x)
 
 
+def _qwen3_rotary_pos_ids_one_image(op, T, H, W, ms):  # noqa: N803
+    """Compute 2D rotary position IDs for one image (Qwen3-VL style).
+
+    Uses block_rows * ms + intra indexing for spatial-merge groups.
+    Works with any OpBuilder (main graph or Scan body graph).
+
+    Args:
+        op: OpBuilder instance.
+        T, H, W: Scalar INT64 values.
+        ms: Python int — spatial merge size.
+
+    Returns:
+        ``(T*H*W, 2)`` INT64 position IDs.
+    """
+    H_m = op.Div(H, op.Constant(value_int=ms))  # noqa: N806
+    W_m = op.Div(W, op.Constant(value_int=ms))  # noqa: N806
+
+    # Block row/col indices and intra-merge indices
+    block_rows = op.Range(
+        op.Constant(value_int=0),
+        H_m,
+        op.Constant(value_int=1),
+    )
+    block_cols = op.Range(
+        op.Constant(value_int=0),
+        W_m,
+        op.Constant(value_int=1),
+    )
+    intra = op.Range(
+        op.Constant(value_int=0),
+        op.Constant(value_int=ms),
+        op.Constant(value_int=1),
+    )
+
+    # row_idx = block_rows[:,None,None,None] * ms + intra[None,None,:,None]
+    br = op.Mul(op.Unsqueeze(block_rows, [1, 2, 3]), op.Constant(value_int=ms))
+    ir_row = op.Unsqueeze(intra, [0, 1, 3])
+    row_idx = op.Add(br, ir_row)
+
+    bc = op.Mul(op.Unsqueeze(block_cols, [0, 2, 3]), op.Constant(value_int=ms))
+    ir_col = op.Unsqueeze(intra, [0, 1, 2])
+    col_idx = op.Add(bc, ir_col)
+
+    # Expand to (H_m, W_m, ms, ms) and flatten
+    row_shape = op.Concat(
+        op.Reshape(H_m, [1]),
+        op.Reshape(W_m, [1]),
+        op.Constant(value_ints=[ms, ms]),
+        axis=0,
+    )
+    row_flat = op.Reshape(op.Expand(row_idx, row_shape), [-1])
+    col_flat = op.Reshape(op.Expand(col_idx, row_shape), [-1])
+
+    # Stack to (H*W, 2) and tile T times
+    pos_ids = op.Concat(
+        op.Unsqueeze(row_flat, [1]),
+        op.Unsqueeze(col_flat, [1]),
+        axis=1,
+    )
+    tile_t = op.Concat(op.Reshape(T, [1]), op.Constant(value_ints=[1]), axis=0)
+    return op.Tile(pos_ids, tile_t)  # (T*H*W, 2)
+
+
 class Qwen3VLVisionModel(nn.Module):
     """Full Qwen3-VL vision encoder with DeepStack outputs.
 
@@ -414,11 +482,11 @@ class Qwen3VLVisionModel(nn.Module):
         )
 
     def _interpolate_pos_embed(self, op, grid_thw):
-        """Bilinear interpolation of learned position embeddings.
+        """Bilinear interpolation of learned position embeddings for all images.
 
-        Maps the input spatial grid ``(H, W)`` to the learned
-        ``(num_grid_per_side, num_grid_per_side)`` position grid using
-        bilinear interpolation, then permutes for spatial merge.
+        Iterates over ``grid_thw`` via ONNX Scan, computing per-image
+        bilinear interpolation from the learned position grid and
+        concatenating results.
 
         Matches HuggingFace ``Qwen3VLVisionModel.fast_pos_embed_interpolate``.
 
@@ -431,205 +499,272 @@ class Qwen3VLVisionModel(nn.Module):
         """
         n = self.num_grid_per_side
         ms = self.spatial_merge_size
-        n_f32 = float(n)  # noqa: F841
+        hidden_size = self.hidden_size
         n_minus_1 = float(n - 1)
 
-        # Extract T, H, W for a single image (index 0)
-        t = op.Gather(grid_thw, [0], axis=0)  # (1, 3)
-        t = op.Squeeze(t, [0])  # (3,)
-        T_val = op.Gather(t, [0])  # noqa: N806
-        H_val = op.Gather(t, [1])  # (1,) — height in patches  # noqa: N806
-        W_val = op.Gather(t, [2])  # (1,) — width in patches  # noqa: N806
+        # Per-image patch counts
+        T_col = op.Squeeze(op.Slice(grid_thw, [0], [1], [1], [1]), [1])  # noqa: N806
+        H_col = op.Squeeze(op.Slice(grid_thw, [1], [2], [1], [1]), [1])  # noqa: N806
+        W_col = op.Squeeze(op.Slice(grid_thw, [2], [3], [1], [1]), [1])  # noqa: N806
+        patches_per_image = op.Mul(T_col, op.Mul(H_col, W_col))
+        max_patches = op.ReduceMax(patches_per_image, keepdims=False)
 
-        T_scalar = op.Squeeze(T_val)  # noqa: N806
-        H_scalar = op.Squeeze(H_val)  # noqa: N806
-        W_scalar = op.Squeeze(W_val)  # noqa: N806
+        # --- Scan body: interpolate pos embeddings for one image ---
+        body_thw = ir.Value(
+            name="body_thw",
+            shape=ir.Shape([3]),
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+        body_graph, body_builder = create_body_graph([], [body_thw])
+        body_op = body_builder.op
 
-        # linspace(0, n-1, H): h_idxs = arange(H) * (n-1) / (H-1)
-        H_f = op.Cast(H_scalar, to=1)  # FLOAT  # noqa: N806
-        W_f = op.Cast(W_scalar, to=1)  # noqa: N806
-        h_range = op.Cast(
-            op.Range(op.Constant(value_int=0), H_scalar, op.Constant(value_int=1)),
+        bT = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=0)))
+        bH = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=1)))
+        bW = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=2)))
+
+        # linspace(0, n-1, H) and linspace(0, n-1, W)
+        H_f = body_op.Cast(bH, to=1)  # noqa: N806
+        W_f = body_op.Cast(bW, to=1)  # noqa: N806
+        h_range = body_op.Cast(
+            body_op.Range(
+                body_op.Constant(value_int=0),
+                bH,
+                body_op.Constant(value_int=1),
+            ),
             to=1,
-        )  # (H,) float
-        w_range = op.Cast(
-            op.Range(op.Constant(value_int=0), W_scalar, op.Constant(value_int=1)),
+        )
+        w_range = body_op.Cast(
+            body_op.Range(
+                body_op.Constant(value_int=0),
+                bW,
+                body_op.Constant(value_int=1),
+            ),
             to=1,
-        )  # (W,) float
+        )
 
-        h_idxs = op.Div(
-            op.Mul(h_range, op.Constant(value_float=n_minus_1)),
-            op.Sub(H_f, op.Constant(value_float=1.0)),
-        )  # (H,)
-        w_idxs = op.Div(
-            op.Mul(w_range, op.Constant(value_float=n_minus_1)),
-            op.Sub(W_f, op.Constant(value_float=1.0)),
-        )  # (W,)
+        h_idxs = body_op.Div(
+            body_op.Mul(h_range, body_op.Constant(value_float=n_minus_1)),
+            body_op.Sub(H_f, body_op.Constant(value_float=1.0)),
+        )
+        w_idxs = body_op.Div(
+            body_op.Mul(w_range, body_op.Constant(value_float=n_minus_1)),
+            body_op.Sub(W_f, body_op.Constant(value_float=1.0)),
+        )
 
-        # Floor and ceil indices
-        h_floor = op.Cast(op.Floor(h_idxs), to=7)  # INT64
-        w_floor = op.Cast(op.Floor(w_idxs), to=7)
-        clip_max = op.Constant(value_int=n - 1)
-        h_ceil = op.Min(op.Add(h_floor, op.Constant(value_int=1)), clip_max)
-        w_ceil = op.Min(op.Add(w_floor, op.Constant(value_int=1)), clip_max)
+        # Floor/ceil indices
+        h_floor = body_op.Cast(body_op.Floor(h_idxs), to=7)
+        w_floor = body_op.Cast(body_op.Floor(w_idxs), to=7)
+        clip_max = body_op.Constant(value_int=n - 1)
+        h_ceil = body_op.Min(
+            body_op.Add(h_floor, body_op.Constant(value_int=1)),
+            clip_max,
+        )
+        w_ceil = body_op.Min(
+            body_op.Add(w_floor, body_op.Constant(value_int=1)),
+            clip_max,
+        )
 
-        # Fractional weights
-        dh = op.Sub(h_idxs, op.Cast(h_floor, to=1))  # (H,)
-        dw = op.Sub(w_idxs, op.Cast(w_floor, to=1))  # (W,)
+        # Bilinear weights
+        dh = body_op.Sub(h_idxs, body_op.Cast(h_floor, to=1))
+        dw = body_op.Sub(w_idxs, body_op.Cast(w_floor, to=1))
 
-        # Compute 2D → 1D indices: base_h = h_floor * n, shape (H,)
-        n_const = op.Constant(value_int=n)
-        base_h_floor = op.Mul(h_floor, n_const)  # (H,)
-        base_h_ceil = op.Mul(h_ceil, n_const)  # (H,)
+        n_const = body_op.Constant(value_int=n)
+        base_h_floor = body_op.Mul(h_floor, n_const)
+        base_h_ceil = body_op.Mul(h_ceil, n_const)
 
-        # Outer product → flatten: (H,1) + (1,W) → (H,W) → (H*W,)
-        bh_floor_2d = op.Unsqueeze(base_h_floor, [1])  # (H, 1)
-        bh_ceil_2d = op.Unsqueeze(base_h_ceil, [1])
-        w_floor_2d = op.Unsqueeze(w_floor, [0])  # (1, W)
-        w_ceil_2d = op.Unsqueeze(w_ceil, [0])
+        bh_f2 = body_op.Unsqueeze(base_h_floor, [1])
+        bh_c2 = body_op.Unsqueeze(base_h_ceil, [1])
+        wf2 = body_op.Unsqueeze(w_floor, [0])
+        wc2 = body_op.Unsqueeze(w_ceil, [0])
 
-        idx_00 = op.Reshape(op.Add(bh_floor_2d, w_floor_2d), [-1])  # (H*W,)
-        idx_01 = op.Reshape(op.Add(bh_floor_2d, w_ceil_2d), [-1])
-        idx_10 = op.Reshape(op.Add(bh_ceil_2d, w_floor_2d), [-1])
-        idx_11 = op.Reshape(op.Add(bh_ceil_2d, w_ceil_2d), [-1])
+        idx_00 = body_op.Reshape(body_op.Add(bh_f2, wf2), [-1])
+        idx_01 = body_op.Reshape(body_op.Add(bh_f2, wc2), [-1])
+        idx_10 = body_op.Reshape(body_op.Add(bh_c2, wf2), [-1])
+        idx_11 = body_op.Reshape(body_op.Add(bh_c2, wc2), [-1])
 
-        # Bilinear weights: outer products of (1-dh,dh) x (1-dw,dw)
-        one_minus_dh = op.Sub(op.Constant(value_float=1.0), dh)  # (H,)
-        one_minus_dw = op.Sub(op.Constant(value_float=1.0), dw)  # (W,)
+        one_minus_dh = body_op.Sub(body_op.Constant(value_float=1.0), dh)
+        one_minus_dw = body_op.Sub(body_op.Constant(value_float=1.0), dw)
+        dh2 = body_op.Unsqueeze(dh, [1])
+        omdh2 = body_op.Unsqueeze(one_minus_dh, [1])
+        dw2 = body_op.Unsqueeze(dw, [0])
+        omdw2 = body_op.Unsqueeze(one_minus_dw, [0])
 
-        dh_2d = op.Unsqueeze(dh, [1])  # (H, 1)
-        one_minus_dh_2d = op.Unsqueeze(one_minus_dh, [1])
-        dw_2d = op.Unsqueeze(dw, [0])  # (1, W)
-        one_minus_dw_2d = op.Unsqueeze(one_minus_dw, [0])
+        w_00 = body_op.Reshape(body_op.Mul(omdh2, omdw2), [-1, 1])
+        w_01 = body_op.Reshape(body_op.Mul(omdh2, dw2), [-1, 1])
+        w_10 = body_op.Reshape(body_op.Mul(dh2, omdw2), [-1, 1])
+        w_11 = body_op.Reshape(body_op.Mul(dh2, dw2), [-1, 1])
 
-        w_00 = op.Reshape(op.Mul(one_minus_dh_2d, one_minus_dw_2d), [-1, 1])
-        w_01 = op.Reshape(op.Mul(one_minus_dh_2d, dw_2d), [-1, 1])
-        w_10 = op.Reshape(op.Mul(dh_2d, one_minus_dw_2d), [-1, 1])
-        w_11 = op.Reshape(op.Mul(dh_2d, dw_2d), [-1, 1])
+        # Gather from learned pos_embed (implicit input from parent graph)
+        e_00 = body_op.Mul(body_op.Gather(self.pos_embed, idx_00), w_00)
+        e_01 = body_op.Mul(body_op.Gather(self.pos_embed, idx_01), w_01)
+        e_10 = body_op.Mul(body_op.Gather(self.pos_embed, idx_10), w_10)
+        e_11 = body_op.Mul(body_op.Gather(self.pos_embed, idx_11), w_11)
+        pos_embeds = body_op.Add(
+            body_op.Add(e_00, e_01),
+            body_op.Add(e_10, e_11),
+        )
 
-        # Gather embeddings and compute weighted sum
-        e_00 = op.Mul(op.Gather(self.pos_embed, idx_00), w_00)  # (H*W, D)
-        e_01 = op.Mul(op.Gather(self.pos_embed, idx_01), w_01)
-        e_10 = op.Mul(op.Gather(self.pos_embed, idx_10), w_10)
-        e_11 = op.Mul(op.Gather(self.pos_embed, idx_11), w_11)
-        pos_embeds = op.Add(op.Add(e_00, e_01), op.Add(e_10, e_11))  # (H*W, D)
-
-        # Repeat across temporal frames: (H*W, D) → (T*H*W, D)
-        # Tile with [T, 1]
-        T_tile = op.Concat(T_val, op.Constant(value_ints=[1]), axis=0)  # noqa: N806
-        pos_embeds = op.Tile(pos_embeds, T_tile)
-
-        # Spatial merge permutation:
-        # (T, H//ms, ms, W//ms, ms, D) → (T, H//ms, W//ms, ms, ms, D) → flat
-        H_merged = op.Div(H_scalar, op.Constant(value_int=ms))  # noqa: N806
-        W_merged = op.Div(W_scalar, op.Constant(value_int=ms))  # noqa: N806
-        ms_c = op.Constant(value_int=ms)
-        D_c = op.Constant(value_int=self.hidden_size)  # noqa: N806
-
-        shape_6d = op.Concat(
-            op.Reshape(T_scalar, [1]),
-            op.Reshape(H_merged, [1]),
-            op.Reshape(ms_c, [1]),
-            op.Reshape(W_merged, [1]),
-            op.Reshape(ms_c, [1]),
-            op.Reshape(D_c, [1]),
+        # Tile T times: (H*W, D) → (T*H*W, D)
+        T_tile = body_op.Concat(  # noqa: N806
+            body_op.Reshape(bT, [1]),
+            body_op.Constant(value_ints=[1]),
             axis=0,
         )
-        pos_embeds = op.Reshape(pos_embeds, shape_6d)
-        pos_embeds = op.Transpose(pos_embeds, perm=[0, 1, 3, 2, 4, 5])
-        pos_embeds = op.Reshape(pos_embeds, [-1, self.hidden_size])
+        pos_embeds = body_op.Tile(pos_embeds, T_tile)
 
-        return pos_embeds
+        # Spatial merge permutation:
+        # (T, H//ms, ms, W//ms, ms, D) → (T, H//ms, W//ms, ms, ms, D)
+        H_m = body_op.Div(bH, body_op.Constant(value_int=ms))  # noqa: N806
+        W_m = body_op.Div(bW, body_op.Constant(value_int=ms))  # noqa: N806
+        shape_6d = body_op.Concat(
+            body_op.Reshape(bT, [1]),
+            body_op.Reshape(H_m, [1]),
+            body_op.Constant(value_ints=[ms]),
+            body_op.Reshape(W_m, [1]),
+            body_op.Constant(value_ints=[ms]),
+            body_op.Constant(value_ints=[hidden_size]),
+            axis=0,
+        )
+        pos_embeds = body_op.Reshape(pos_embeds, shape_6d)
+        pos_embeds = body_op.Transpose(pos_embeds, perm=[0, 1, 3, 2, 4, 5])
+        pos_embeds = body_op.Reshape(pos_embeds, [-1, hidden_size])
+
+        # Pad to (max_patches, hidden_size) — implicit input from main graph
+        num_p = body_op.Mul(bT, body_op.Mul(bH, bW))
+        pad_len = body_op.Reshape(body_op.Sub(max_patches, num_p), [1])
+        pads = body_op.Concat(
+            body_op.Constant(value_ints=[0, 0]),
+            pad_len,
+            body_op.Constant(value_ints=[0]),
+            axis=0,
+        )
+        padded = body_op.Pad(pos_embeds, pads, body_op.Constant(value_float=0.0))
+        padded.name = "padded_pos_embed"
+        body_graph.outputs.append(padded)
+
+        rename_subgraph_values(body_graph, "posemb_body_")
+
+        scan_result = op.Scan(
+            grid_thw,
+            body=body_graph,
+            num_scan_inputs=1,
+            _outputs=1,
+        )  # (num_images, max_patches, hidden_size)
+
+        return compact_scan_output(op, scan_result, patches_per_image)
 
     def _compute_rotary_pos_ids(self, op, grid_thw):
-        """Compute 2D rotary position IDs with spatial-merge permutation.
+        """Compute 2D rotary position IDs for all images via ONNX Scan.
 
         Matches HF ``Qwen3VLVisionModel.rot_pos_emb()`` position indexing.
-        Single-image: extracts ``grid_thw[0]``.
+        Iterates over ``grid_thw`` rows, computing per-image spatial-merge-
+        permuted position IDs and concatenating.
 
-        Returns ``(T*H*W, 2)`` INT64 with ``[h_pos, w_pos]`` per patch.
+        Returns ``(total_patches, 2)`` INT64 with ``[h_pos, w_pos]`` per patch.
         """
         ms = self.spatial_merge_size
 
-        # Extract T, H, W for first image
-        thw = op.Gather(grid_thw, [0], axis=0)  # (1, 3)
-        thw = op.Squeeze(thw, [0])  # (3,)
-        T_val = op.Gather(thw, [0])  # noqa: N806
-        H_val = op.Gather(thw, [1])  # noqa: N806
-        W_val = op.Gather(thw, [2])  # noqa: N806
+        # Per-image patch counts for padding/compaction
+        T_col = op.Squeeze(op.Slice(grid_thw, [0], [1], [1], [1]), [1])  # noqa: N806
+        H_col = op.Squeeze(op.Slice(grid_thw, [1], [2], [1], [1]), [1])  # noqa: N806
+        W_col = op.Squeeze(op.Slice(grid_thw, [2], [3], [1], [1]), [1])  # noqa: N806
+        patches_per_image = op.Mul(T_col, op.Mul(H_col, W_col))
+        max_patches = op.ReduceMax(patches_per_image, keepdims=False)
 
-        H_m = op.Div(H_val, op.Constant(value_int=ms))  # noqa: N806
-        W_m = op.Div(W_val, op.Constant(value_int=ms))  # noqa: N806
-
-        # Block row/col indices
-        block_rows = op.Range(
-            op.Constant(value_int=0), op.Squeeze(H_m), op.Constant(value_int=1)
+        # --- Scan body: compute pos_ids for one image, pad to max_patches ---
+        body_thw = ir.Value(
+            name="body_thw",
+            shape=ir.Shape([3]),
+            type=ir.TensorType(ir.DataType.INT64),
         )
-        block_cols = op.Range(
-            op.Constant(value_int=0), op.Squeeze(W_m), op.Constant(value_int=1)
-        )
-        intra = op.Range(
-            op.Constant(value_int=0),
-            op.Constant(value_int=ms),
-            op.Constant(value_int=1),
-        )
+        body_graph, body_builder = create_body_graph([], [body_thw])
+        body_op = body_builder.op
 
-        # row_idx = block_rows[:,None,None,None] * ms + intra[None,None,:,None]
-        # Shape: (H_m, W_m, ms, ms)
-        br = op.Unsqueeze(block_rows, [1, 2, 3])  # (H_m,1,1,1)
-        br = op.Mul(br, op.Constant(value_int=ms))
-        ir_row = op.Unsqueeze(intra, [0, 1, 3])  # (1,1,ms,1)
-        row_idx = op.Add(br, ir_row)  # (H_m,1,ms,1)
+        bT = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=0)))
+        bH = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=1)))
+        bW = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=2)))
 
-        bc = op.Unsqueeze(block_cols, [0, 2, 3])  # (1,W_m,1,1)
-        bc = op.Mul(bc, op.Constant(value_int=ms))
-        ir_col = op.Unsqueeze(intra, [0, 1, 2])  # (1,1,1,ms)
-        col_idx = op.Add(bc, ir_col)  # (1,W_m,1,ms)
+        pos_ids = _qwen3_rotary_pos_ids_one_image(body_op, bT, bH, bW, ms)
 
-        # Expand to (H_m, W_m, ms, ms) via broadcast
-        row_shape = op.Concat(
-            op.Reshape(H_m, [1]),
-            op.Reshape(W_m, [1]),
-            op.Constant(value_ints=[ms, ms]),
+        # Pad to (max_patches, 2) — implicit input from main graph
+        num_p = body_op.Mul(bT, body_op.Mul(bH, bW))
+        pad_len = body_op.Reshape(body_op.Sub(max_patches, num_p), [1])
+        pads = body_op.Concat(
+            body_op.Constant(value_ints=[0, 0]),
+            pad_len,
+            body_op.Constant(value_ints=[0]),
             axis=0,
         )
-        row_full = op.Expand(row_idx, row_shape)  # (H_m,W_m,ms,ms)
-        col_full = op.Expand(col_idx, row_shape)
+        padded = body_op.Pad(pos_ids, pads, body_op.Constant(value_int=-1))
+        padded.name = "padded_pos_ids"
+        body_graph.outputs.append(padded)
 
-        # Flatten to (H*W,) and stack to (H*W, 2)
-        row_flat = op.Reshape(row_full, [-1])
-        col_flat = op.Reshape(col_full, [-1])
-        pos_ids = op.Concat(
-            op.Unsqueeze(row_flat, [1]),
-            op.Unsqueeze(col_flat, [1]),
-            axis=1,
+        rename_subgraph_values(body_graph, "q3_rotary_body_")
+
+        scan_result = op.Scan(
+            grid_thw,
+            body=body_graph,
+            num_scan_inputs=1,
+            _outputs=1,
         )
-
-        # Repeat across T frames
-        tile_t = op.Concat(T_val, op.Constant(value_ints=[1]), axis=0)
-        pos_ids = op.Tile(pos_ids, tile_t)  # (T*H*W, 2)
-
-        return pos_ids
+        return compact_scan_output(op, scan_result, patches_per_image)
 
     def _compute_cu_seqlens(self, op, grid_thw):
-        """Compute cu_seqlens from grid_thw (single image).
+        """Compute full-attention cu_seqlens for all images.
 
-        Returns ``(T + 1,)`` INT64: ``[0, H*W, 2*H*W, ..., T*H*W]``.
+        Produces per-frame boundaries across all images using ONNX Scan
+        to handle per-image ``repeat_interleave(hw, T)`` + CumSum.
+
+        Returns ``(total_frames + 1,)`` INT64.
         """
-        thw = op.Gather(grid_thw, [0], axis=0)
-        thw = op.Squeeze(thw, [0])
-        T_val = op.Gather(thw, [0])  # noqa: N806
-        H_val = op.Gather(thw, [1])  # noqa: N806
-        W_val = op.Gather(thw, [2])  # noqa: N806
+        T_col = op.Squeeze(op.Slice(grid_thw, [0], [1], [1], [1]), [1])  # noqa: N806
+        max_T = op.ReduceMax(T_col, keepdims=False)  # noqa: N806
 
-        hw = op.Mul(H_val, W_val)
-        T_plus_1 = op.Add(T_val, op.Constant(value_ints=[1]))  # noqa: N806
-        frame_range = op.Range(
-            op.Constant(value_int=0),
-            op.Squeeze(T_plus_1),
-            op.Constant(value_int=1),
+        # Scan body: for each image, output T copies of hw, padded to max_T
+        body_thw = ir.Value(
+            name="body_thw",
+            shape=ir.Shape([3]),
+            type=ir.TensorType(ir.DataType.INT64),
         )
-        return op.Mul(frame_range, op.Squeeze(hw))
+        body_graph, body_builder = create_body_graph([], [body_thw])
+        body_op = body_builder.op
+
+        bT = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=0)))
+        bH = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=1)))
+        bW = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=2)))
+
+        hw = body_op.Mul(bH, bW)
+        ones = body_op.Expand(
+            body_op.Constant(value_int=1),
+            body_op.Reshape(bT, [1]),
+        )
+        hw_repeated = body_op.Mul(ones, hw)
+
+        pad_len = body_op.Reshape(body_op.Sub(max_T, bT), [1])
+        pads = body_op.Concat(
+            body_op.Constant(value_ints=[0]),
+            pad_len,
+            axis=0,
+        )
+        padded = body_op.Pad(
+            hw_repeated,
+            pads,
+            body_op.Constant(value_int=0),
+        )
+        padded.name = "padded_hw"
+        body_graph.outputs.append(padded)
+
+        rename_subgraph_values(body_graph, "q3_cu_body_")
+
+        scan_hw = op.Scan(
+            grid_thw,
+            body=body_graph,
+            num_scan_inputs=1,
+            _outputs=1,
+        )
+        hw_flat = compact_scan_output(op, scan_hw, T_col)
+        cu = op.CumSum(hw_flat, op.Constant(value_int=0))
+        return op.Pad(cu, op.Constant(value_ints=[1, 0]), op.Constant(value_int=0))
 
     def forward(
         self,
