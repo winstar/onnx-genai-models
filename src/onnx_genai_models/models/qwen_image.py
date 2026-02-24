@@ -15,7 +15,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-import onnx_ir as ir
 import torch
 from onnxscript import nn
 
@@ -51,7 +50,14 @@ class _LayerNorm(nn.Module):
         return op.LayerNormalization(x, self.weight, self.bias, axis=-1, epsilon=self._eps)
 
 
-class _TimestepEmbedding(nn.Module):
+class _SiLU(nn.Module):
+    """SiLU activation as a module (for use in nn.ModuleList)."""
+
+    def forward(self, op, x):
+        return op.Mul(x, op.Sigmoid(x))
+
+
+class _TimestepMLP(nn.Module):
     """Projects timestep embedding to hidden dim: Linear -> SiLU -> Linear."""
 
     def __init__(self, in_channels: int, time_embed_dim: int):
@@ -64,6 +70,20 @@ class _TimestepEmbedding(nn.Module):
         sample = op.Mul(sample, op.Sigmoid(sample))  # SiLU
         sample = self.linear_2(op, sample)
         return sample
+
+
+class _TimestepEmbedding(nn.Module):
+    """Wraps _TimestepMLP with ``timestep_embedder`` nesting to match HF naming.
+
+    HF: ``time_text_embed.timestep_embedder.linear_1.weight``
+    """
+
+    def __init__(self, in_channels: int, time_embed_dim: int):
+        super().__init__()
+        self.timestep_embedder = _TimestepMLP(in_channels, time_embed_dim)
+
+    def forward(self, op, sample):
+        return self.timestep_embedder(op, sample)
 
 
 class _AdaLayerNormOutput(nn.Module):
@@ -97,25 +117,60 @@ class _RMSNormQK(nn.Module):
         return op.RMSNormalization(x, axis=-1, epsilon=self._eps, stash_type=1)
 
 
+class _RMSNorm(nn.Module):
+    """RMS normalization with learnable weight (matches HF ``txt_norm.weight``)."""
+
+    def __init__(self, dim: int, eps: float = 1e-6):
+        super().__init__()
+        self.weight = nn.Parameter((dim,))
+        self._eps = eps
+
+    def forward(self, op, x):
+        return op.RMSNormalization(x, self.weight, axis=-1, epsilon=self._eps, stash_type=1)
+
+
+class _GELUGate(nn.Module):
+    """Matches HF GEGLU wrapper: Linear stored as ``.proj`` sub-attribute."""
+
+    def __init__(self, in_features: int, out_features: int):
+        super().__init__()
+        self.proj = _Linear(in_features, out_features)
+
+    def forward(self, op, x):
+        return op.Gelu(self.proj(op, x), approximate="tanh")
+
+
+class _NoOpModule(nn.Module):
+    """Placeholder for HF nn.Dropout (no parameters, identity at inference)."""
+
+    def forward(self, op, x):
+        return x
+
+
 class _GeluApproxFFN(nn.Module):
     """Feed-forward network with GELU approximate activation.
 
-    Matches diffusers FeedForward(activation_fn="gelu-approximate"):
-      Linear(dim, dim*4) -> GELU(approx) -> Linear(dim*4, dim)
+    Matches diffusers ``FeedForward(activation_fn="gelu-approximate")``
+    naming: ``net.0.proj.weight``, ``net.2.weight``.
+
+    HF structure: ``nn.ModuleList([GEGLU(Linear), Dropout, Linear])``.
     """
 
     def __init__(self, dim: int, dim_out: int | None = None):
         super().__init__()
         dim_out = dim_out or dim
         inner_dim = dim * 4
-        self.net_0_proj = _Linear(dim, inner_dim)
-        self.net_2 = _Linear(inner_dim, dim_out)
+        self.net = nn.ModuleList(
+            [
+                _GELUGate(dim, inner_dim),
+                _NoOpModule(),
+                _Linear(inner_dim, dim_out),
+            ]
+        )
 
     def forward(self, op, x):
-        x = self.net_0_proj(op, x)
-        # GELU approximate (tanh)
-        x = op.Gelu(x, approximate="tanh")
-        return self.net_2(op, x)
+        x = self.net[0](op, x)
+        return self.net[2](op, x)
 
 
 class _QwenImageJointAttention(nn.Module):
@@ -245,15 +300,16 @@ class _QwenImageTransformerBlock(nn.Module):
 
     def __init__(self, dim: int, num_heads: int, head_dim: int, eps: float = 1e-6):
         super().__init__()
-        # Image stream modulation: SiLU → Linear(dim, 6*dim) → chunk into 6
-        self.img_mod_0 = _Linear(dim, 6 * dim)
+        # Image stream modulation: nn.ModuleList([SiLU, Linear(dim, 6*dim)])
+        # Matches HF nn.Sequential(nn.SiLU(), nn.Linear(...)) → img_mod.1.weight
+        self.img_mod = nn.ModuleList([_SiLU(), _Linear(dim, 6 * dim)])
         self.img_norm1 = _LayerNorm(dim, eps=eps)
         self.attn = _QwenImageJointAttention(dim, num_heads, head_dim, eps=eps)
         self.img_norm2 = _LayerNorm(dim, eps=eps)
         self.img_mlp = _GeluApproxFFN(dim)
 
         # Text stream modulation
-        self.txt_mod_0 = _Linear(dim, 6 * dim)
+        self.txt_mod = nn.ModuleList([_SiLU(), _Linear(dim, 6 * dim)])
         self.txt_norm1 = _LayerNorm(dim, eps=eps)
         self.txt_norm2 = _LayerNorm(dim, eps=eps)
         self.txt_mlp = _GeluApproxFFN(dim)
@@ -262,8 +318,7 @@ class _QwenImageTransformerBlock(nn.Module):
         one = op.Constant(value_float=1.0)
 
         # Modulation parameters (SiLU → Linear → chunk)
-        img_mod = op.Gelu(temb, approximate="tanh")  # SiLU approximated
-        img_mod = self.img_mod_0(op, op.Mul(temb, op.Sigmoid(temb)))  # SiLU
+        img_mod = self.img_mod[1](op, self.img_mod[0](op, temb))
         img_mod1, img_mod2 = op.Split(img_mod, num_outputs=2, axis=-1, _outputs=2)
         img_shift1, img_scale1, img_gate1 = op.Split(
             img_mod1, num_outputs=3, axis=-1, _outputs=3
@@ -272,7 +327,7 @@ class _QwenImageTransformerBlock(nn.Module):
             img_mod2, num_outputs=3, axis=-1, _outputs=3
         )
 
-        txt_mod = self.txt_mod_0(op, op.Mul(temb, op.Sigmoid(temb)))  # SiLU
+        txt_mod = self.txt_mod[1](op, self.txt_mod[0](op, temb))
         txt_mod1, txt_mod2 = op.Split(txt_mod, num_outputs=2, axis=-1, _outputs=2)
         txt_shift1, txt_scale1, txt_gate1 = op.Split(
             txt_mod1, num_outputs=3, axis=-1, _outputs=3
@@ -345,10 +400,7 @@ class QwenImageTransformer2DModel(nn.Module):
         hidden_size = config.num_attention_heads * config.attention_head_dim
 
         self.img_in = _Linear(config.in_channels, hidden_size)
-        self.txt_norm = nn.Parameter(
-            shape=[config.joint_attention_dim],
-            dtype=ir.DataType.FLOAT,
-        )
+        self.txt_norm = _RMSNorm(config.joint_attention_dim, eps=config.norm_eps)
         self.txt_in = _Linear(config.joint_attention_dim, hidden_size)
         self.time_text_embed = _TimestepEmbedding(hidden_size, hidden_size)
 
@@ -377,13 +429,7 @@ class QwenImageTransformer2DModel(nn.Module):
         hidden_states = self.img_in(op, sample)
 
         # Text: RMSNorm → Linear
-        txt = op.RMSNormalization(
-            encoder_hidden_states,
-            self.txt_norm,
-            axis=-1,
-            epsilon=config.norm_eps,
-            stash_type=1,
-        )
+        txt = self.txt_norm(op, encoder_hidden_states)
         txt = self.txt_in(op, txt)
 
         # Timestep embedding
@@ -415,28 +461,5 @@ class QwenImageTransformer2DModel(nn.Module):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Map diffusers weight names to onnx-genai-models names."""
-        new_state_dict: dict[str, torch.Tensor] = {}
-        for key, value in state_dict.items():
-            new_key = key
-            # Map img_mod Sequential(SiLU, Linear) to our direct Linear
-            new_key = new_key.replace(".img_mod.1.", ".img_mod_0.")
-            new_key = new_key.replace(".txt_mod.1.", ".txt_mod_0.")
-            # Map FeedForward net to our naming
-            new_key = new_key.replace(".img_mlp.net.0.proj.", ".img_mlp.net_0_proj.")
-            new_key = new_key.replace(".img_mlp.net.2.", ".img_mlp.net_2.")
-            new_key = new_key.replace(".txt_mlp.net.0.proj.", ".txt_mlp.net_0_proj.")
-            new_key = new_key.replace(".txt_mlp.net.2.", ".txt_mlp.net_2.")
-            # Map txt_norm (RMSNorm weight)
-            new_key = new_key.replace("txt_norm.weight", "txt_norm")
-            # Timestep embedding
-            new_key = new_key.replace(
-                "time_text_embed.timestep_embedder.linear_1.",
-                "time_text_embed.linear_1.",
-            )
-            new_key = new_key.replace(
-                "time_text_embed.timestep_embedder.linear_2.",
-                "time_text_embed.linear_2.",
-            )
-            new_state_dict[new_key] = value
-        return new_state_dict
+        """No renaming needed — parameter names match diffusers directly."""
+        return state_dict
