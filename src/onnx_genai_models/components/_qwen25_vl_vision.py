@@ -591,7 +591,11 @@ class Qwen25VLVisionModel(nn.Module):
         )
 
         head_dim = hidden_size // num_heads
-        self.rotary_pos_emb = Qwen25VLVisionRotaryEmbedding(head_dim)
+        # HF passes head_dim // 2 as the rotary dim because position
+        # embeddings are 2-D (height, width).  Each half covers one
+        # spatial dimension, so the per-dimension frequency count is
+        # half_dim = (head_dim // 2) // 2 = head_dim // 4.
+        self.rotary_pos_emb = Qwen25VLVisionRotaryEmbedding(head_dim // 2)
 
         self.blocks = nn.ModuleList(
             [

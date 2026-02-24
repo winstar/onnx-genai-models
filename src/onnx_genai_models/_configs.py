@@ -203,6 +203,8 @@ class VisionConfig:
     temporal_patch_size: int = 2
     num_position_embeddings: int | None = None
     deepstack_visual_indexes: list[int] | None = None
+    fullatt_block_indexes: list[int] | None = None
+    window_size: int | None = None
     # MRoPE section (for multimodal position encoding)
     mrope_section: list[int] | None = None
     # Phi4MM image embedding
@@ -511,6 +513,8 @@ class ArchitectureConfig(BaseModelConfig):
                 temporal_patch_size=getattr(vc, "temporal_patch_size", 2),
                 num_position_embeddings=getattr(vc, "num_position_embeddings", None),
                 deepstack_visual_indexes=getattr(vc, "deepstack_visual_indexes", None),
+                fullatt_block_indexes=getattr(vc, "fullatt_block_indexes", None),
+                window_size=getattr(vc, "window_size", None),
             )
         vision_fields["mm_tokens_per_image"] = getattr(
             vision_source, "mm_tokens_per_image", None
