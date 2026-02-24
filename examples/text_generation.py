@@ -145,7 +145,7 @@ def main():
 
     # Build the model
     print(f"Building model {args.model!r} ...")
-    pkg = build(args.model)
+    pkg = build(args.model, dtype="f32")
     config = pkg.config
 
     if args.save_to:
