@@ -369,3 +369,38 @@ References
 - HuggingFace model: https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct
 - onnx-genai-models package: https://github.com/microsoft/onnx-genai-models
 - Export code: src/onnx_genai_models/models/qwen.py (Qwen3VL3ModelCausalLMModel)
+
+
+## Prefill vs Decode Model Separation
+
+What it means
+
+Instead of one model.onnx handling both phases with dynamic sequence length, you'd have:
+
+- prefill.onnx — processes full input sequence (seq_len = N), populates KV cache
+- decode.onnx — generates one token at a time (seq_len = 1), reads/appends KV cache
+
+Pros
+
+1. Better kernel selection — Prefill is compute-bound (large MatMuls over full sequence); decode is memory-bandwidth-bound (single token, large KV cache reads).
+ONNX Runtime can select different kernels/fusions for each.
+2. Simpler decode graph — The decode model doesn't need multimodal logic (image token scattering, DeepStack injection, embedding lookups). It's just: embed one
+token → N transformer layers → logits.
+3. Flash/paged attention — Prefill benefits from flash attention (large Q×K); decode benefits from paged KV cache. Separate graphs make it easier to use
+different attention implementations.
+4. Reduced branching — No if seq_len == 1 dynamic shapes; each model has more predictable shapes, enabling better static optimization.
+5. Speculative decoding — Draft model generates candidates; verification uses the prefill model to score them in parallel. Natural fit.
+
+Cons
+
+1. Weight duplication — Both models share ~99% of weights. Either duplicate on disk (2× storage, e.g. 6GB→12GB for a 3B model) or need weight-sharing at runtime
+(adds runtime complexity).
+2. Pipeline complexity — ORT GenAI currently assumes one decoder model. Splitting requires changes to GeneratorState to switch models after prefill, transfer KV
+cache, and handle the prompt/generation boundary.
+3. KV cache handoff — The prefill model's KV cache output format must exactly match the decode model's KV cache input format. Any mismatch (layout, padding,
+paged vs contiguous) causes correctness issues.
+4. Continuous batching friction — In serving scenarios where prefill and decode requests are batched together, separate models make this harder (vLLM/TRT-LLM
+handle this with unified models + different CUDA kernels).
+5. Maintenance burden — Two model graphs to export, validate, and keep in sync. Any architectural change (e.g., adding LoRA) must be applied to both.
+6. Marginal gain with good runtime — ONNX Runtime already handles dynamic shapes well. The performance gap between split and unified models is smaller than in
+frameworks without good dynamic shape support.
