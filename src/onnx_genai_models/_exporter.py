@@ -307,7 +307,6 @@ def _create_default_registry() -> ModelRegistry:
         "nanochat",
         "openelm",
         "persimmon",
-        "qwen3_5_text",
         "qwen3_next",
         "solar_open",
         "stablelm",
@@ -338,7 +337,7 @@ def _create_default_registry() -> ModelRegistry:
         "phi3small": Phi3SmallCausalLMModel,
         "qwen": QwenCausalLMModel,
         "qwen3": Qwen3CausalLMModel,
-        "qwen3_5": Qwen35CausalLMModel,
+        "qwen3_5_text": Qwen35CausalLMModel,
         "smollm3": SmolLM3CausalLMModel,
     }.items():
         reg.register(name, cls)
@@ -387,6 +386,7 @@ def _create_default_registry() -> ModelRegistry:
     reg.register("qwen3_vl", Qwen3VL3ModelCausalLMModel, task="qwen3-vl")
     reg.register("qwen3_vl_single", Qwen3VLCausalLMModel, task="qwen3-vl-vision-language")
     reg.register("qwen3_vl_text", Qwen3VLTextModel)
+    reg.register("qwen3_5", Qwen35VL3ModelCausalLMModel, task="qwen35-vl")
     reg.register("qwen3_5_vl", Qwen35VL3ModelCausalLMModel, task="qwen35-vl")
     reg.register("qwen3_5_vl_text", Qwen35VLTextModel)
 

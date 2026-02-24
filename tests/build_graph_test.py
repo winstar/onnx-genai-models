@@ -158,7 +158,7 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
     ),
     ("qwen3", {"attn_qk_norm": True}),
     (
-        "qwen3_5",
+        "qwen3_5_text",
         {
             "partial_rotary_factor": 0.5,
             "layer_types": ["linear_attention", "full_attention"],
