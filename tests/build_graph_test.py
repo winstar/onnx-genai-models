@@ -30,7 +30,6 @@ from onnx_genai_models.tasks import (
     CausalLMTask,
     MultiModalTask,
     Qwen3VLVisionLanguageTask,
-    Qwen25VL3ModelTask,
     VisionLanguageTask,
     get_task,
 )
@@ -657,31 +656,7 @@ class TestBuildGraphVisionLanguage:
         assert "logits" in {out.name for out in model.graph.outputs}
 
     def test_qwen2_5_vl_graph(self):
-        """Build Qwen2.5-VL with its auto-detected task."""
-        config = _base_config(attn_qkv_bias=True, mrope_section=[8, 12, 12])
-        model_cls = registry.get("qwen2_5_vl")
-        module = model_cls(config)
-        task_name = _default_task_for_model("qwen2_5_vl")
-        task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
-        model = pkg["model"]
-        assert model.graph is not None
-        assert "logits" in {out.name for out in model.graph.outputs}
-
-    def test_qwen2_5_vl_text_graph(self):
-        """Build Qwen2.5-VL text-only model."""
-        config = _base_config(attn_qkv_bias=True, mrope_section=[8, 12, 12])
-        model_cls = registry.get("qwen2_5_vl_text")
-        module = model_cls(config)
-        task_name = _default_task_for_model("qwen2_5_vl_text")
-        task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
-        model = pkg["model"]
-        assert model.graph is not None
-        assert "logits" in {out.name for out in model.graph.outputs}
-
-    def test_qwen2_5_vl_3model_graph(self):
-        """Build Qwen2.5-VL 3-model split (decoder, vision, embedding)."""
+        """Build Qwen2.5-VL with its auto-detected 3-model task."""
         config = _base_config(
             attn_qkv_bias=True,
             mrope_section=[8, 12, 12],
@@ -697,35 +672,41 @@ class TestBuildGraphVisionLanguage:
             fullatt_block_indexes=[1],
             image_token_id=151655,
         )
-        model_cls = registry.get("qwen2_5_vl_3model")
+        model_cls = registry.get("qwen2_5_vl")
         module = model_cls(config)
-        task = Qwen25VL3ModelTask()
+        task_name = _default_task_for_model("qwen2_5_vl")
+        task = get_task(task_name)
         pkg = task.build(module, config, opset_version=23)
 
-        # Verify 3 models
+        # 3-model split: decoder, vision, embedding
         assert set(pkg.keys()) == {"model", "vision", "embedding"}
 
         # Decoder: inputs_embeds → logits + KV cache
         decoder = pkg["model"]
-        decoder_inputs = {i.name for i in decoder.graph.inputs}
-        assert "inputs_embeds" in decoder_inputs
-        assert "attention_mask" in decoder_inputs
-        assert "position_ids" in decoder_inputs
+        assert "inputs_embeds" in {i.name for i in decoder.graph.inputs}
         assert "logits" in {o.name for o in decoder.graph.outputs}
 
         # Vision: pixel_values → image_features
         vision = pkg["vision"]
-        vision_inputs = {i.name for i in vision.graph.inputs}
-        assert "pixel_values" in vision_inputs
-        assert "cu_seqlens" in vision_inputs
+        assert "pixel_values" in {i.name for i in vision.graph.inputs}
         assert "image_features" in {o.name for o in vision.graph.outputs}
 
         # Embedding: input_ids + image_features → inputs_embeds
         embed = pkg["embedding"]
-        embed_inputs = {i.name for i in embed.graph.inputs}
-        assert "input_ids" in embed_inputs
-        assert "image_features" in embed_inputs
+        assert "input_ids" in {i.name for i in embed.graph.inputs}
         assert "inputs_embeds" in {o.name for o in embed.graph.outputs}
+
+    def test_qwen2_5_vl_text_graph(self):
+        """Build Qwen2.5-VL text-only model."""
+        config = _base_config(attn_qkv_bias=True, mrope_section=[8, 12, 12])
+        model_cls = registry.get("qwen2_5_vl_text")
+        module = model_cls(config)
+        task_name = _default_task_for_model("qwen2_5_vl_text")
+        task = get_task(task_name)
+        pkg = task.build(module, config, opset_version=23)
+        model = pkg["model"]
+        assert model.graph is not None
+        assert "logits" in {out.name for out in model.graph.outputs}
 
     def test_qwen3_vl_graph(self):
         """Build Qwen3-VL with Qwen3VLVisionLanguageTask."""

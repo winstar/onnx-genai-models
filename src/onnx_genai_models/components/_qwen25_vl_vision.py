@@ -5,7 +5,7 @@
 
 Provides modules for the Qwen2.5-VL vision backbone:
 
-- ``Qwen25VLPatchEmbed``: Conv3d patch tokenisation (14×14×2, no bias).
+- ``Qwen25VLPatchEmbed``: Conv3d patch tokenisation (14x14x2, no bias).
 - ``Qwen25VLVisionRotaryEmbedding``: 2D rotary embeddings from grid positions.
 - ``Qwen25VLVisionAttention``: Packed MHA with cu_seqlens boundaries.
 - ``Qwen25VLVisionMLP``: Gate-up-down MLP with SiLU activation.

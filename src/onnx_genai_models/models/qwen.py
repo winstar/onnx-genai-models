@@ -76,18 +76,41 @@ class Qwen3VLTextModel(_QwenVLTextMixin, CausalLMModel):
 # Full VL models — multimodal (text + vision).
 
 
-class Qwen25VLCausalLMModel(Qwen25VLTextModel):
-    """Qwen2.5-VL vision-language model.
+class Qwen25VLCausalLMModel(nn.Module):
+    """Qwen2.5-VL vision-language model (3-model split).
 
-    Currently exports the text decoder component only.
+    Builds three separate ONNX models for onnxruntime-genai:
+
+    - ``decoder``: text decoder taking ``inputs_embeds`` (MRoPE position_ids)
+    - ``vision_encoder``: vision ViT with windowed/full attention
+    - ``embedding``: token embedding + image feature fusion
+
+    The :class:`~onnx_genai_models.tasks.Qwen25VL3ModelTask` calls each
+    sub-module separately to produce 3 ONNX graphs.
     """
 
+    default_task: str = "qwen25-vl-3model"
     category: str = "Multimodal"
+    config_class: type = ArchitectureConfig
 
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        self.config = config
+        self.decoder = Qwen25VLDecoderModel(config)
+        self.vision_encoder = Qwen25VLVisionEncoderModel(config)
+        self.embedding = Qwen25VLEmbeddingModel(config)
 
-# ---------------------------------------------------------------------------
-# Qwen2.5-VL 3-model split for onnxruntime-genai
-# ---------------------------------------------------------------------------
+    def forward(self, op, **kwargs):
+        raise NotImplementedError(
+            "Qwen25VLCausalLMModel uses Qwen25VL3ModelTask which calls "
+            "each sub-module (decoder, vision_encoder, embedding) separately."
+        )
+
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
+        """Pass through — weight routing is handled by the task."""
+        return state_dict
 
 
 class Qwen25VLDecoderModel(nn.Module):
@@ -291,38 +314,6 @@ class Qwen25VLEmbeddingModel(nn.Module):
             if "embed_tokens" in new_key:
                 renamed[new_key] = value
         return renamed
-
-
-class Qwen25VL3ModelComposite(nn.Module):
-    """Composite module holding all 3 sub-models for Qwen2.5-VL.
-
-    Used by :class:`~onnx_genai_models.tasks.Qwen25VL3ModelTask` which
-    calls ``module.decoder``, ``module.vision_encoder``, and
-    ``module.embedding`` to build 3 separate ONNX graphs.
-    """
-
-    default_task: str = "qwen25-vl-3model"
-    category: str = "Multimodal"
-    config_class: type = ArchitectureConfig
-
-    def __init__(self, config: ArchitectureConfig):
-        super().__init__()
-        self.config = config
-        self.decoder = Qwen25VLDecoderModel(config)
-        self.vision_encoder = Qwen25VLVisionEncoderModel(config)
-        self.embedding = Qwen25VLEmbeddingModel(config)
-
-    def forward(self, op, **kwargs):
-        raise NotImplementedError(
-            "Qwen25VL3ModelComposite does not have a single forward pass. "
-            "Use the Qwen25VL3ModelTask which calls each sub-module separately."
-        )
-
-    def preprocess_weights(
-        self, state_dict: dict[str, torch.Tensor]
-    ) -> dict[str, torch.Tensor]:
-        """Route weights to sub-modules based on prefix."""
-        return state_dict
 
 
 class _Qwen3VLTextModel(nn.Module):
