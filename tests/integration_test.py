@@ -98,7 +98,7 @@ _TEXT_MODELS = [
 _VL_TEXT_MODELS = [
     # (model_id, module_class_name, trust_remote_code)
     pytest.param(
-        "Qwen/Qwen2.5-VL-3B-Instruct", "Qwen25VLCausalLMModel", False, id="qwen2.5-vl-3b-text"
+        "Qwen/Qwen2.5-VL-3B-Instruct", "Qwen25VLTextModel", False, id="qwen2.5-vl-3b-text"
     ),
     pytest.param(
         "Qwen/Qwen3-VL-2B-Instruct", "Qwen3VLTextModel", False, id="qwen3-vl-2b-text"
@@ -801,6 +801,126 @@ class TestVLFullForward:
         print(f"[{model_id} VL] HF:   {hf_text!r}")
 
         assert_generation_match(generated_tokens, hf_new_tokens)
+
+
+# ---------------------------------------------------------------------------
+# Qwen2.5-VL 3-model split integration tests
+# ---------------------------------------------------------------------------
+
+_VL_3MODEL_MODELS = [
+    pytest.param(
+        "Qwen/Qwen2.5-VL-3B-Instruct",
+        id="qwen2.5-vl-3b-3model",
+    ),
+]
+
+
+def _build_qwen25vl_3model(model_id: str):
+    """Build Qwen2.5-VL 3-model package with real weights."""
+    pkg = build(model_id, dtype="f32", load_weights=True)
+    return pkg
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("model_id", _VL_3MODEL_MODELS)
+class TestQwen25VL3Model:
+    """Integration tests for Qwen2.5-VL 3-model split (decoder, vision, embedding).
+
+    Verifies:
+    - All 3 models build with correct weights
+    - Decoder produces correct logits compared to HF text-only forward
+    - Embedding model correctly fuses text + image features
+    """
+
+    def test_all_weights_assigned(self, model_id: str):
+        """Verify every ONNX initializer has weights (no missing weights)."""
+        pkg = _build_qwen25vl_3model(model_id)
+
+        assert "model" in pkg, "Package should contain 'model' (decoder)"
+        assert "vision" in pkg, "Package should contain 'vision'"
+        assert "embedding" in pkg, "Package should contain 'embedding'"
+
+        for name, model in pkg.items():
+            for init_name, init in model.graph.initializers.items():
+                if init_name.startswith("const_"):
+                    continue
+                assert init.const_value is not None, (
+                    f"[{name}] Initializer '{init_name}' has no weights"
+                )
+
+    def test_decoder_prefill_logits_match(self, model_id: str):
+        """Decoder produces logits matching HF text-only forward.
+
+        Runs the embedding model to get inputs_embeds, then the decoder.
+        Compares combined result vs HF text-only forward.
+        """
+        pkg = _build_qwen25vl_3model(model_id)
+        config = _get_config(model_id)
+
+        torch_model, _, _ = load_torch_multimodal_model(model_id)
+
+        tokenizer = transformers.AutoTokenizer.from_pretrained(model_id)
+        prompt = "The capital of France is"
+        tokens = tokenizer(prompt, return_tensors="np")
+        input_ids = tokens["input_ids"].astype(np.int64)
+        attention_mask = tokens["attention_mask"].astype(np.int64)
+        seq_len = input_ids.shape[1]
+        # For text-only, all 3 MRoPE dims are equal
+        pos_1d = np.arange(seq_len, dtype=np.int64)[np.newaxis, :]
+        position_ids_3d = np.stack([pos_1d, pos_1d, pos_1d], axis=0)  # (3, 1, seq)
+
+        # HF reference (text-only forward, no image)
+        torch_logits, _ = _vl_text_forward(
+            torch_model,
+            input_ids,
+            attention_mask,
+            pos_1d,
+        )
+
+        # ONNX: embedding → dummy image features (no images in text-only)
+        # Pass at least 1 dummy row since Gather runs eagerly
+        embedding_session = OnnxModelSession(pkg["embedding"])
+        embed_feeds = {
+            "input_ids": input_ids,
+            "image_features": np.zeros((1, config.hidden_size), dtype=np.float32),
+        }
+        embed_out = embedding_session.run(embed_feeds)
+        embedding_session.close()
+        inputs_embeds = embed_out["inputs_embeds"]
+
+        # ONNX: decoder
+        decoder_session = OnnxModelSession(pkg["model"])
+        decoder_feeds: dict[str, np.ndarray] = {
+            "inputs_embeds": inputs_embeds,
+            "attention_mask": attention_mask,
+            "position_ids": position_ids_3d,
+        }
+        for i in range(config.num_hidden_layers):
+            kv_shape = (1, config.num_key_value_heads, 0, config.head_dim)
+            decoder_feeds[f"past_key_values.{i}.key"] = np.zeros(kv_shape, dtype=np.float32)
+            decoder_feeds[f"past_key_values.{i}.value"] = np.zeros(kv_shape, dtype=np.float32)
+
+        decoder_out = decoder_session.run(decoder_feeds)
+        decoder_session.close()
+
+        assert_logits_close(
+            decoder_out["logits"],
+            torch_logits,
+            rtol=1e-3,
+            atol=1e-3,
+        )
+
+    def test_package_save_load(self, model_id: str, tmp_path):
+        """Verify ModelPackage.save() creates correct directory structure."""
+        pkg = _build_qwen25vl_3model(model_id)
+        import os
+
+        pkg.save(str(tmp_path))
+
+        # 3-model package saves each component in its own subdirectory
+        assert os.path.isfile(tmp_path / "model" / "model.onnx")
+        assert os.path.isfile(tmp_path / "vision" / "model.onnx")
+        assert os.path.isfile(tmp_path / "embedding" / "model.onnx")
 
 
 # ---------------------------------------------------------------------------

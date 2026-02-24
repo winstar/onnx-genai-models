@@ -109,8 +109,33 @@ class Qwen25VLCausalLMModel(nn.Module):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Pass through — weight routing is handled by the task."""
-        return state_dict
+        """Route HF weights to the correct sub-model ONNX initializer names.
+
+        ONNX initializer names include the composite module's attribute
+        prefixes (``decoder.``, ``vision_encoder.``, ``embedding.``) because
+        onnxscript qualifies parameter names via the parent-child hierarchy.
+        """
+        renamed: dict[str, torch.Tensor] = {}
+        for key, value in state_dict.items():
+            if key.startswith("visual."):
+                new_key = f"vision_encoder.{key}"
+                # Merger uses mlp_0/mlp_2 attributes; HF uses mlp.0/mlp.2
+                new_key = new_key.replace(".merger.mlp.0.", ".merger.mlp_0.")
+                new_key = new_key.replace(".merger.mlp.2.", ".merger.mlp_2.")
+                renamed[new_key] = value
+            elif key.startswith("model.embed_tokens."):
+                # Shared embedding → both decoder (TextModel) and embedding model
+                renamed[f"decoder.{key}"] = value
+                stripped = key[len("model.") :]
+                renamed[f"embedding.{stripped}"] = value
+                # Weight tying: also use as lm_head
+                if self.config.tie_word_embeddings and key == "model.embed_tokens.weight":
+                    renamed["decoder.lm_head.weight"] = value
+            elif key.startswith("model."):
+                renamed[f"decoder.{key}"] = value
+            elif key.startswith("lm_head."):
+                renamed[f"decoder.{key}"] = value
+        return renamed
 
 
 class Qwen25VLDecoderModel(nn.Module):
@@ -151,26 +176,23 @@ class Qwen25VLDecoderModel(nn.Module):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Route language_model weights, dropping visual and embedding weights."""
+        """Route language_model weights for standalone decoder build.
+
+        When built standalone (not via composite), the decoder ONNX
+        initializers are ``model.layers.*``, ``model.norm.*``,
+        ``model.embed_tokens.*``, ``lm_head.*``.  HF keys already match.
+        """
         renamed: dict[str, torch.Tensor] = {}
         for key, value in state_dict.items():
-            new_key = key
-            # Strip outer ``model.`` prefix from HF keys
-            if new_key.startswith("model."):
-                new_key = new_key[len("model.") :]
-            # Keep only language model weights
-            if new_key.startswith("visual."):
+            # Drop vision weights
+            if key.startswith("visual."):
                 continue
-            if new_key.startswith("language_model."):
-                new_key = new_key[len("language_model.") :]
-            renamed[new_key] = value
+            renamed[key] = value
 
         # Handle weight tying
         if self.config.tie_word_embeddings:
             if "lm_head.weight" not in renamed and "model.embed_tokens.weight" in renamed:
                 renamed["lm_head.weight"] = renamed["model.embed_tokens.weight"]
-            elif "model.embed_tokens.weight" not in renamed and "lm_head.weight" in renamed:
-                renamed["model.embed_tokens.weight"] = renamed["lm_head.weight"]
         return renamed
 
 
@@ -229,13 +251,15 @@ class Qwen25VLVisionEncoderModel(nn.Module):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Keep only visual.* weights, stripping the ``model.`` prefix."""
+        """Keep only visual.* weights for standalone vision encoder build.
+
+        Also maps merger ``mlp.0``/``mlp.2`` → ``mlp_0``/``mlp_2``.
+        """
         renamed: dict[str, torch.Tensor] = {}
         for key, value in state_dict.items():
-            new_key = key
-            if new_key.startswith("model."):
-                new_key = new_key[len("model.") :]
-            if new_key.startswith("visual."):
+            if key.startswith("visual."):
+                new_key = key.replace(".merger.mlp.0.", ".merger.mlp_0.")
+                new_key = new_key.replace(".merger.mlp.2.", ".merger.mlp_2.")
                 renamed[new_key] = value
         return renamed
 
@@ -298,16 +322,16 @@ class Qwen25VLEmbeddingModel(nn.Module):
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Keep only embed_tokens weights from language_model."""
+        """Keep only embed_tokens weights for standalone embedding build.
+
+        HF key ``model.embed_tokens.weight`` → ``embed_tokens.weight``.
+        """
         renamed: dict[str, torch.Tensor] = {}
         for key, value in state_dict.items():
-            new_key = key
-            if new_key.startswith("model."):
-                new_key = new_key[len("model.") :]
-            if new_key.startswith("language_model."):
-                new_key = new_key[len("language_model.") :]
-            # Only keep embedding weights
-            if "embed_tokens" in new_key:
+            if "embed_tokens" in key:
+                new_key = key
+                if new_key.startswith("model."):
+                    new_key = new_key[len("model.") :]
                 renamed[new_key] = value
         return renamed
 

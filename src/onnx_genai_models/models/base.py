@@ -49,7 +49,7 @@ class TextModel(nn.Module):
 
         attention_bias = create_attention_bias(
             op,
-            input_ids=input_ids,
+            input_ids=hidden_states if input_ids is None else input_ids,
             attention_mask=attention_mask,
         )
 
