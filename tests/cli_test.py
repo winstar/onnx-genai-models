@@ -65,9 +65,8 @@ class TestCLIBuild:
     def test_build_encoder_decoder_produces_separate_files(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             main(["build", "--model", "facebook/bart-base", tmpdir, "--no-weights"])
-            assert os.path.isfile(os.path.join(tmpdir, "encoder.onnx"))
-            assert os.path.isfile(os.path.join(tmpdir, "decoder.onnx"))
-            assert not os.path.isfile(os.path.join(tmpdir, "model.onnx"))
+            assert os.path.isfile(os.path.join(tmpdir, "encoder", "model.onnx"))
+            assert os.path.isfile(os.path.join(tmpdir, "decoder", "model.onnx"))
 
     def test_build_missing_model_errors(self):
         with tempfile.TemporaryDirectory() as tmpdir, pytest.raises(SystemExit):

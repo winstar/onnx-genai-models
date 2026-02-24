@@ -83,8 +83,8 @@ class TestModelPackageSaveLoad:
             }
         )
         pkg.save(str(tmp_path))
-        assert (tmp_path / "text_decoder.onnx").exists()
-        assert (tmp_path / "vision_encoder.onnx").exists()
+        assert (tmp_path / "text_decoder" / "model.onnx").exists()
+        assert (tmp_path / "vision_encoder" / "model.onnx").exists()
 
     def test_roundtrip(self, tmp_path):
         config = make_config()
@@ -113,7 +113,7 @@ class TestModelPackageSaveLoad:
         outdir = tmp_path / "nested" / "dir"
         pkg = ModelPackage({"m": _make_simple_model()})
         pkg.save(str(outdir))
-        assert (outdir / "m.onnx").exists()
+        assert (outdir / "model.onnx").exists()
 
 
 class TestModelPackageApplyWeights:

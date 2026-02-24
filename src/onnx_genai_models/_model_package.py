@@ -66,12 +66,14 @@ class ModelPackage(UserDict[str, ir.Model]):
     ) -> None:
         """Save all component models to a directory.
 
-        Each model is saved as ``{name}.onnx`` in the directory.
+        When the package contains a single model, it is saved directly as
+        ``model.onnx`` in *directory*.  When multiple models are present,
+        each is saved in its own subfolder as ``{name}/model.onnx``.
 
         Args:
             directory: Path to the output directory (created if needed).
             external_data: External data format. ``"onnx"`` (default) saves
-                weights to ``{name}.onnx.data``. ``"safetensors"`` saves
+                weights to ``model.onnx.data``. ``"safetensors"`` saves
                 weights in safetensors format.
             max_shard_size_bytes: Maximum shard size in bytes for safetensors
                 format.  Only used when *external_data* is ``"safetensors"``.
@@ -98,10 +100,21 @@ class ModelPackage(UserDict[str, ir.Model]):
             )
         os.makedirs(directory, exist_ok=True)
         callback = _make_progress_callback() if progress_bar else None
-        for name, model in self.data.items():
-            if components is not None and not components(name):
-                continue
-            path = os.path.join(directory, f"{name}.onnx")
+
+        selected = {
+            name: model
+            for name, model in self.data.items()
+            if components is None or components(name)
+        }
+        use_subfolders = len(selected) > 1
+
+        for name, model in selected.items():
+            if use_subfolders:
+                model_dir = os.path.join(directory, name)
+                os.makedirs(model_dir, exist_ok=True)
+            else:
+                model_dir = directory
+            path = os.path.join(model_dir, "model.onnx")
             if external_data == "safetensors":
                 ir.save_safetensors(
                     model,
@@ -110,21 +123,35 @@ class ModelPackage(UserDict[str, ir.Model]):
                     callback=callback,
                 )
             else:
-                data_name = f"{name}.onnx.data"
-                ir.save(model, path, external_data=data_name, callback=callback)
+                ir.save(model, path, external_data="model.onnx.data", callback=callback)
 
     @classmethod
     def load(cls, directory: str) -> ModelPackage:
         """Load all ``.onnx`` files from a directory into a package.
 
+        Supports two layouts:
+
+        - **Flat**: ``model.onnx`` directly in *directory* → single-component
+          package keyed ``"model"``.
+        - **Subfolder**: each subdirectory contains ``model.onnx`` → multi-
+          component package keyed by subfolder name.
+
         Args:
-            directory: Path to the directory containing ``.onnx`` files.
+            directory: Path to the directory containing models.
 
         Returns:
-            A new ``ModelPackage`` with one entry per ``.onnx`` file,
-            keyed by filename without extension.
+            A new ``ModelPackage`` with one entry per model found.
         """
         models: dict[str, ir.Model] = {}
+        # Check for subfolder layout first
+        for entry in sorted(os.listdir(directory)):
+            subdir = os.path.join(directory, entry)
+            model_path = os.path.join(subdir, "model.onnx")
+            if os.path.isdir(subdir) and os.path.isfile(model_path):
+                models[entry] = ir.load(model_path)
+        if models:
+            return cls(models)
+        # Fall back to flat layout
         for filename in sorted(os.listdir(directory)):
             if filename.endswith(".onnx"):
                 name = filename.removesuffix(".onnx")

@@ -72,7 +72,7 @@ onnx-genai-models build --model meta-llama/Llama-3.2-1B output_dir/ --no-weights
 # Build a diffusers pipeline (all components)
 onnx-genai-models build --model Qwen/Qwen-Image-2512 output_dir/
 
-# Build encoder-decoder model (produces encoder.onnx + decoder.onnx)
+# Build encoder-decoder model (produces encoder/model.onnx + decoder/model.onnx)
 onnx-genai-models build --model openai/whisper-tiny output_dir/
 
 # Specify dtype
