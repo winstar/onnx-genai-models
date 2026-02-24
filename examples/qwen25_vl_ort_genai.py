@@ -2,11 +2,11 @@
 # Copyright (c) ONNX Project Contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Qwen2.5-VL text generation with onnxruntime-genai.
+"""Qwen2.5-VL generation with onnxruntime-genai.
 
 Builds the 3-model ONNX package (decoder, vision encoder, embedding),
 saves it in the flat layout expected by onnxruntime-genai, and runs
-text-only generation.
+text generation — with or without an image.
 
 Requirements::
 
@@ -14,7 +14,11 @@ Requirements::
 
 Usage::
 
+    # Text-only generation:
     python examples/qwen25_vl_ort_genai.py
+
+    # With an image:
+    python examples/qwen25_vl_ort_genai.py --image testdata/pipeline-cat-chonk.jpeg
 
     # Use a pre-built model directory:
     python examples/qwen25_vl_ort_genai.py --model-dir output/qwen25vl/
@@ -157,8 +161,8 @@ def build_and_export(model_id: str, output_dir: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def generate(model_dir: str, prompt: str, max_new_tokens: int) -> str:
-    """Run text generation with onnxruntime-genai."""
+def generate_text(model_dir: str, prompt: str, max_new_tokens: int) -> str:
+    """Run text-only generation with onnxruntime-genai."""
     print(f"Loading model from {model_dir} ...")
     model = og.Model(model_dir)
     tokenizer = og.Tokenizer(model)
@@ -191,6 +195,58 @@ def generate(model_dir: str, prompt: str, max_new_tokens: int) -> str:
     return output
 
 
+def generate_with_image(
+    model_dir: str, prompt: str, image_path: str, max_new_tokens: int
+) -> str:
+    """Run multimodal generation (text + image) with onnxruntime-genai."""
+    print(f"Loading model from {model_dir} ...")
+    model = og.Model(model_dir)
+    processor = model.create_multimodal_processor()
+    tokenizer = og.Tokenizer(model)
+
+    # Load the image
+    print(f"Loading image: {image_path}")
+    images = og.Images.open(image_path)
+
+    # Build chat-template prompt with image placeholder
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "image"},
+                {"type": "text", "text": prompt},
+            ],
+        }
+    ]
+    full_prompt = tokenizer.apply_chat_template(
+        json.dumps(messages), add_generation_prompt=True
+    )
+
+    # Process text + image into model inputs
+    inputs = processor(full_prompt, images=images)
+
+    params = og.GeneratorParams(model)
+    params.set_search_options(max_length=max_new_tokens)
+
+    generator = og.Generator(model, params)
+    generator.set_inputs(inputs)
+
+    print(f"\nPrompt: {prompt}")
+    print(f"Image:  {image_path}")
+    print("-" * 40)
+
+    tokenizer_stream = processor.create_stream()
+    while not generator.is_done():
+        generator.generate_next_token()
+        token = generator.get_next_tokens()[0]
+        print(tokenizer_stream.decode(token), end="", flush=True)
+
+    print()
+    print("-" * 40)
+
+    del generator
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -198,7 +254,7 @@ def generate(model_dir: str, prompt: str, max_new_tokens: int) -> str:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Qwen2.5-VL text generation with onnxruntime-genai.",
+        description="Qwen2.5-VL generation with onnxruntime-genai.",
     )
     parser.add_argument(
         "--model-id",
@@ -217,9 +273,14 @@ def main():
         help="Export the model to DIR and exit (no inference).",
     )
     parser.add_argument(
+        "--image",
+        default=None,
+        help="Path to an image file for multimodal generation.",
+    )
+    parser.add_argument(
         "--prompt",
-        default=DEFAULT_PROMPT,
-        help="Text prompt (default: %(default)r).",
+        default=None,
+        help="Text prompt. Defaults depend on whether --image is provided.",
     )
     parser.add_argument(
         "--max-new-tokens",
@@ -240,7 +301,12 @@ def main():
         if not os.path.isfile(os.path.join(model_dir, "genai_config.json")):
             build_and_export(args.model_id, model_dir)
 
-    generate(model_dir, args.prompt, args.max_new_tokens)
+    if args.image:
+        prompt = args.prompt or "Describe this image in detail."
+        generate_with_image(model_dir, prompt, args.image, args.max_new_tokens)
+    else:
+        prompt = args.prompt or DEFAULT_PROMPT
+        generate_text(model_dir, prompt, args.max_new_tokens)
 
 
 if __name__ == "__main__":
