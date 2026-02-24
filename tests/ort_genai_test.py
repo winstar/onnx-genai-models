@@ -121,8 +121,10 @@ def _write_genai_config(config, output_dir: str) -> None:
 
 
 def _copy_tokenizer(output_dir: str) -> None:
-    """Copy tokenizer files from the local mymodels/qwen directory."""
-    src_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "mymodels", "qwen")
+    """Copy tokenizer files from the local testdata directory."""
+    src_dir = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)), "testdata", "qwen2_5_genai_config"
+    )
     for fname in (
         "tokenizer.json",
         "tokenizer_config.json",
