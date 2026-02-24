@@ -342,7 +342,7 @@ Since `Shape(start, end)` returns a 1-D tensor, it can be passed directly
 to ops expecting 1-D shape inputs (e.g. `Slice` starts/ends, `Reshape`,
 `Concat` for shape building) without intermediate `Reshape` calls.
 
-### Module lists
+### Module lists and sequential containers
 
 Use `nn.ModuleList` to register a list of child modules. It automatically
 registers children with numeric keys (`"0"`, `"1"`, ...) and supports
@@ -360,23 +360,60 @@ for i, layer in enumerate(self.layers):
     setattr(self, f"layers.{i}", layer)
 ```
 
-For non-consecutive indices (e.g. matching HF `nn.Sequential` with
-activation/dropout layers at skipped positions), use `nn.ModuleList`
-with parameter-free placeholder modules to fill the gaps. This is
-preferred over `setattr` because it keeps the standard `ModuleList`
-semantics:
+For sequential containers where children should be called in order (e.g.
+matching HF `nn.Sequential`), use `nn.Sequential`. It subclasses
+`nn.ModuleList` and adds automatic forward chaining:
 
 ```python
 class _SiLU(nn.Module):
-    """Placeholder matching HF SiLU at index 0 (no parameters)."""
     def forward(self, op, x):
         return op.Mul(x, op.Sigmoid(x))
 
-# GOOD — nn.ModuleList with placeholder produces "img_mod.1.weight"
-self.img_mod = nn.ModuleList([_SiLU(), Linear(dim, 6 * dim)])
+# nn.Sequential chains forward calls: SiLU → Linear
+self.img_mod = nn.Sequential([_SiLU(), _Linear(dim, 6 * dim)])
 
-# Usage: apply SiLU then Linear
-img_mod = self.img_mod[1](op, self.img_mod[0](op, temb))
+# Clean call — output chains through each child
+result = self.img_mod(op, temb)  # equivalent to Linear(SiLU(temb))
+```
+
+`nn.Sequential` produces the same parameter names as `nn.ModuleList`
+(`img_mod.0.weight`, `img_mod.1.weight`). The key implementation detail:
+it overrides `_set_name` to keep children with simple "0", "1" names
+(not fully-qualified), because `__call__` already pushes the parent name
+onto the scope stack.
+
+**When to use which:**
+- `nn.Sequential` — children are called in a fixed chain (e.g. `to_out`,
+  modulation layers, FFN with activation gaps)
+- `nn.ModuleList` — children need custom iteration logic (e.g. decoder
+  layers with residual connections, down/up blocks with skip connections)
+
+For non-consecutive indices (e.g. matching HF `nn.Sequential` with
+activation/dropout layers at skipped positions), include parameter-free
+placeholder modules to fill the gaps:
+
+```python
+class _NoOpModule(nn.Module):
+    """Placeholder for HF Dropout (no params, identity at inference)."""
+    def forward(self, op, x):
+        return x
+
+# Matches HF net.0.proj.weight, net.2.weight (Dropout at index 1)
+self.net = nn.Sequential([
+    _GELUGate(dim, inner_dim * 2),  # index 0
+    _NoOpModule(),                   # index 1 (Dropout placeholder)
+    _Linear(inner_dim, dim),         # index 2
+])
+result = self.net(op, x)  # chains: GELUGate → NoOp → Linear
+```
+
+If `nn.Sequential` is not available, fall back to `nn.ModuleList` with
+explicit indexing:
+
+```python
+self.img_mod = nn.ModuleList([_SiLU(), _Linear(dim, 6 * dim)])
+# Manual chaining:
+result = self.img_mod[1](op, self.img_mod[0](op, temb))
 ```
 
 ### Conditional operations
