@@ -120,11 +120,85 @@ def _write_genai_config(config, output_dir: str, *, model_type: str = "qwen2_5_v
 
 
 def _copy_tokenizer(model_id: str, output_dir: str) -> None:
-    """Copy tokenizer files from the HuggingFace cache."""
-    from transformers import AutoTokenizer
+    """Copy tokenizer files and processor config from the HuggingFace cache."""
+    from transformers import AutoProcessor
 
-    tokenizer = AutoTokenizer.from_pretrained(model_id)
-    tokenizer.save_pretrained(output_dir)
+    processor = AutoProcessor.from_pretrained(model_id)
+    processor.save_pretrained(output_dir)
+
+    # ORT GenAI expects ort-extensions processor_config.json format
+    _write_processor_config(processor, output_dir)
+
+
+def _write_processor_config(processor, output_dir: str) -> None:
+    """Write processor_config.json in the ort-extensions format."""
+    ip = processor.image_processor
+    processor_config = {
+        "processor": {
+            "name": "qwen2_5_image_processor",
+            "transforms": [
+                {
+                    "operation": {
+                        "name": "decode_image",
+                        "type": "DecodeImage",
+                        "attrs": {"color_space": "RGB"},
+                    }
+                },
+                {
+                    "operation": {
+                        "name": "convert_to_rgb",
+                        "type": "ConvertRGB",
+                    }
+                },
+                {
+                    "operation": {
+                        "name": "resize",
+                        "type": "Resize",
+                        "attrs": {
+                            "width": 540,
+                            "height": 360,
+                            "smart_resize": 1,
+                            "min_pixels": ip.size.get("shortest_edge", 3136),
+                            "max_pixels": ip.size.get("longest_edge", 12845056),
+                            "patch_size": ip.patch_size,
+                            "merge_size": ip.merge_size,
+                        },
+                    }
+                },
+                {
+                    "operation": {
+                        "name": "rescale",
+                        "type": "Rescale",
+                        "attrs": {"rescale_factor": ip.rescale_factor},
+                    }
+                },
+                {
+                    "operation": {
+                        "name": "normalize",
+                        "type": "Normalize",
+                        "attrs": {
+                            "mean": list(ip.image_mean),
+                            "std": list(ip.image_std),
+                            "qwen2_5_vl": 1,
+                        },
+                    }
+                },
+                {
+                    "operation": {
+                        "name": "patch_image",
+                        "type": "PatchImage",
+                        "attrs": {
+                            "patch_size": ip.patch_size,
+                            "temporal_patch_size": ip.temporal_patch_size,
+                            "merge_size": ip.merge_size,
+                        },
+                    }
+                },
+            ],
+        }
+    }
+    with open(os.path.join(output_dir, "processor_config.json"), "w") as f:
+        json.dump(processor_config, f, indent=2)
 
 
 # ---------------------------------------------------------------------------
