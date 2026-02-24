@@ -174,7 +174,7 @@ class _BasicAttention(nn.Module):
         self.to_q = _Linear(query_dim, query_dim)
         self.to_k = _Linear(context_dim, query_dim)
         self.to_v = _Linear(context_dim, query_dim)
-        self.to_out = nn.ModuleList([_Linear(query_dim, query_dim)])
+        self.to_out = nn.Sequential([_Linear(query_dim, query_dim)])
         self._num_heads = num_heads
         self._head_dim = query_dim // num_heads
 
@@ -192,7 +192,7 @@ class _BasicAttention(nn.Module):
             is_causal=0,
             scale=float(self._head_dim**-0.5),
         )
-        return self.to_out[0](op, attn_out)
+        return self.to_out(op, attn_out)
 
 
 class _LayerNorm1D(nn.Module):

@@ -51,7 +51,7 @@ class _LayerNorm(nn.Module):
 
 
 class _SiLU(nn.Module):
-    """SiLU activation as a module (for use in nn.ModuleList)."""
+    """SiLU activation as a module (for use in nn.Sequential)."""
 
     def forward(self, op, x):
         return op.Mul(x, op.Sigmoid(x))
@@ -153,14 +153,14 @@ class _GeluApproxFFN(nn.Module):
     Matches diffusers ``FeedForward(activation_fn="gelu-approximate")``
     naming: ``net.0.proj.weight``, ``net.2.weight``.
 
-    HF structure: ``nn.ModuleList([GEGLU(Linear), Dropout, Linear])``.
+    HF structure: ``nn.Sequential([GEGLU(Linear), Dropout, Linear])``.
     """
 
     def __init__(self, dim: int, dim_out: int | None = None):
         super().__init__()
         dim_out = dim_out or dim
         inner_dim = dim * 4
-        self.net = nn.ModuleList(
+        self.net = nn.Sequential(
             [
                 _GELUGate(dim, inner_dim),
                 _NoOpModule(),
@@ -169,8 +169,8 @@ class _GeluApproxFFN(nn.Module):
         )
 
     def forward(self, op, x):
-        x = self.net[0](op, x)
-        return self.net[2](op, x)
+        # Sequential chains: GELUGate → NoOp → Linear
+        return self.net(op, x)
 
 
 class _QwenImageJointAttention(nn.Module):
@@ -190,7 +190,7 @@ class _QwenImageJointAttention(nn.Module):
         self.to_q = _Linear(dim, inner_dim)
         self.to_k = _Linear(dim, inner_dim)
         self.to_v = _Linear(dim, inner_dim)
-        self.to_out = nn.ModuleList([_Linear(inner_dim, dim)])
+        self.to_out = nn.Sequential([_Linear(inner_dim, dim)])
 
         # Text stream projections (added_kv)
         self.add_q_proj = _Linear(dim, inner_dim)
@@ -284,7 +284,7 @@ class _QwenImageJointAttention(nn.Module):
             op.Constant(value_ints=[self.num_heads * self.head_dim]),
             axis=0,
         )
-        img_out = self.to_out[0](op, op.Reshape(img_attn, out_shape))
+        img_out = self.to_out(op, op.Reshape(img_attn, out_shape))
         txt_out = self.to_add_out(op, op.Reshape(txt_attn, out_shape))
 
         return img_out, txt_out
@@ -300,16 +300,16 @@ class _QwenImageTransformerBlock(nn.Module):
 
     def __init__(self, dim: int, num_heads: int, head_dim: int, eps: float = 1e-6):
         super().__init__()
-        # Image stream modulation: nn.ModuleList([SiLU, Linear(dim, 6*dim)])
+        # Image stream modulation: nn.Sequential([SiLU, Linear(dim, 6*dim)])
         # Matches HF nn.Sequential(nn.SiLU(), nn.Linear(...)) → img_mod.1.weight
-        self.img_mod = nn.ModuleList([_SiLU(), _Linear(dim, 6 * dim)])
+        self.img_mod = nn.Sequential([_SiLU(), _Linear(dim, 6 * dim)])
         self.img_norm1 = _LayerNorm(dim, eps=eps)
         self.attn = _QwenImageJointAttention(dim, num_heads, head_dim, eps=eps)
         self.img_norm2 = _LayerNorm(dim, eps=eps)
         self.img_mlp = _GeluApproxFFN(dim)
 
         # Text stream modulation
-        self.txt_mod = nn.ModuleList([_SiLU(), _Linear(dim, 6 * dim)])
+        self.txt_mod = nn.Sequential([_SiLU(), _Linear(dim, 6 * dim)])
         self.txt_norm1 = _LayerNorm(dim, eps=eps)
         self.txt_norm2 = _LayerNorm(dim, eps=eps)
         self.txt_mlp = _GeluApproxFFN(dim)
@@ -318,7 +318,7 @@ class _QwenImageTransformerBlock(nn.Module):
         one = op.Constant(value_float=1.0)
 
         # Modulation parameters (SiLU → Linear → chunk)
-        img_mod = self.img_mod[1](op, self.img_mod[0](op, temb))
+        img_mod = self.img_mod(op, temb)
         img_mod1, img_mod2 = op.Split(img_mod, num_outputs=2, axis=-1, _outputs=2)
         img_shift1, img_scale1, img_gate1 = op.Split(
             img_mod1, num_outputs=3, axis=-1, _outputs=3
@@ -327,7 +327,7 @@ class _QwenImageTransformerBlock(nn.Module):
             img_mod2, num_outputs=3, axis=-1, _outputs=3
         )
 
-        txt_mod = self.txt_mod[1](op, self.txt_mod[0](op, temb))
+        txt_mod = self.txt_mod(op, temb)
         txt_mod1, txt_mod2 = op.Split(txt_mod, num_outputs=2, axis=-1, _outputs=2)
         txt_shift1, txt_scale1, txt_gate1 = op.Split(
             txt_mod1, num_outputs=3, axis=-1, _outputs=3
