@@ -191,12 +191,7 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
         "qwen3_5_moe",
         {
             "hidden_act": "silu",
-            "layer_types": [
-                "linear_attention",
-                "linear_attention",
-                "linear_attention",
-                "full_attention",
-            ],
+            "layer_types": ["linear_attention", "full_attention"],
             "partial_rotary_factor": 0.25,
             "mrope_interleaved": True,
             "num_local_experts": 4,
