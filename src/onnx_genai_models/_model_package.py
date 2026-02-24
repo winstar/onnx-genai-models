@@ -60,6 +60,7 @@ class ModelPackage(UserDict[str, ir.Model]):
         *,
         external_data: str = "onnx",
         max_shard_size_bytes: int | None = None,
+        components: list[str] | None = None,
         progress_bar: bool = True,
     ) -> None:
         """Save all component models to a directory.
@@ -73,6 +74,8 @@ class ModelPackage(UserDict[str, ir.Model]):
                 weights in safetensors format.
             max_shard_size_bytes: Maximum shard size in bytes for safetensors
                 format.  Only used when *external_data* is ``"safetensors"``.
+            components: Optional list of component names to save.  When
+                ``None`` (default), all components are saved.
             progress_bar: Whether to display a tqdm progress bar while
                 saving tensors.  Defaults to ``True``.
 
@@ -88,6 +91,8 @@ class ModelPackage(UserDict[str, ir.Model]):
         os.makedirs(directory, exist_ok=True)
         callback = _make_progress_callback() if progress_bar else None
         for name, model in self.data.items():
+            if components is not None and name not in components:
+                continue
             path = os.path.join(directory, f"{name}.onnx")
             if external_data == "safetensors":
                 ir.save_safetensors(
