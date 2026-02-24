@@ -20,6 +20,9 @@ Usage::
     # With an image:
     python examples/qwen25_vl_ort_genai.py --image testdata/pipeline-cat-chonk.jpeg
 
+    # Compare ORT GenAI output with HuggingFace transformers:
+    python examples/qwen25_vl_ort_genai.py --image testdata/pipeline-cat-chonk.jpeg --compare-hf
+
     # Use a pre-built model directory:
     python examples/qwen25_vl_ort_genai.py --model-dir output/qwen25vl/
 
@@ -333,8 +336,100 @@ def generate_with_image(
 
 
 # ---------------------------------------------------------------------------
-# CLI
+# HuggingFace transformers generation (for comparison)
 # ---------------------------------------------------------------------------
+
+
+def generate_text_hf(model_id: str, prompt: str, max_new_tokens: int) -> str:
+    """Run text-only generation with HuggingFace transformers."""
+    import torch
+    from transformers import AutoModelForImageTextToText, AutoProcessor
+
+    print(f"[HF] Loading {model_id} ...")
+    model = AutoModelForImageTextToText.from_pretrained(
+        model_id,
+        torch_dtype=torch.float32,
+        device_map="cpu",
+    )
+    processor = AutoProcessor.from_pretrained(model_id)
+
+    messages = [{"role": "user", "content": [{"type": "text", "text": prompt}]}]
+    text = processor.apply_chat_template(
+        messages,
+        tokenize=False,
+        add_generation_prompt=True,
+    )
+    inputs = processor(text=[text], return_tensors="pt").to("cpu")
+
+    print(f"\n[HF] Prompt: {prompt}")
+    print("-" * 40)
+    with torch.no_grad():
+        output_ids = model.generate(
+            **inputs,
+            max_new_tokens=max_new_tokens,
+            do_sample=False,
+        )
+    gen_ids = output_ids[:, inputs.input_ids.shape[1] :]
+    output = processor.batch_decode(gen_ids, skip_special_tokens=True)[0]
+    print(output)
+    print("-" * 40)
+    return output
+
+
+def generate_with_image_hf(
+    model_id: str,
+    prompt: str,
+    image_path: str,
+    max_new_tokens: int,
+) -> str:
+    """Run multimodal generation with HuggingFace transformers."""
+    import torch
+    from PIL import Image
+    from transformers import AutoModelForImageTextToText, AutoProcessor
+
+    print(f"[HF] Loading {model_id} ...")
+    model = AutoModelForImageTextToText.from_pretrained(
+        model_id,
+        torch_dtype=torch.float32,
+        device_map="cpu",
+    )
+    processor = AutoProcessor.from_pretrained(model_id)
+
+    image = Image.open(image_path).convert("RGB")
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "image", "image": image_path},
+                {"type": "text", "text": prompt},
+            ],
+        }
+    ]
+    text = processor.apply_chat_template(
+        messages,
+        tokenize=False,
+        add_generation_prompt=True,
+    )
+    inputs = processor(
+        text=[text],
+        images=[image],
+        return_tensors="pt",
+    ).to("cpu")
+
+    print(f"\n[HF] Prompt: {prompt}")
+    print(f"[HF] Image:  {image_path}")
+    print("-" * 40)
+    with torch.no_grad():
+        output_ids = model.generate(
+            **inputs,
+            max_new_tokens=max_new_tokens,
+            do_sample=False,
+        )
+    gen_ids = output_ids[:, inputs.input_ids.shape[1] :]
+    output = processor.batch_decode(gen_ids, skip_special_tokens=True)[0]
+    print(output)
+    print("-" * 40)
+    return output
 
 
 def main():
@@ -373,6 +468,11 @@ def main():
         default=MAX_NEW_TOKENS,
         help="Maximum tokens to generate (default: %(default)s).",
     )
+    parser.add_argument(
+        "--compare-hf",
+        action="store_true",
+        help="Also run with HuggingFace transformers and compare outputs.",
+    )
     args = parser.parse_args()
 
     if args.save_to:
@@ -388,10 +488,31 @@ def main():
 
     if args.image:
         prompt = args.prompt or "Describe this image in detail."
+        print("=" * 60)
+        print("ORT GenAI")
+        print("=" * 60)
         generate_with_image(model_dir, prompt, args.image, args.max_new_tokens)
+        if args.compare_hf:
+            print("\n" + "=" * 60)
+            print("HuggingFace Transformers")
+            print("=" * 60)
+            generate_with_image_hf(
+                args.model_id,
+                prompt,
+                args.image,
+                args.max_new_tokens,
+            )
     else:
         prompt = args.prompt or DEFAULT_PROMPT
+        print("=" * 60)
+        print("ORT GenAI")
+        print("=" * 60)
         generate_text(model_dir, prompt, args.max_new_tokens)
+        if args.compare_hf:
+            print("\n" + "=" * 60)
+            print("HuggingFace Transformers")
+            print("=" * 60)
+            generate_text_hf(args.model_id, prompt, args.max_new_tokens)
 
 
 if __name__ == "__main__":
