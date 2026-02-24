@@ -39,19 +39,6 @@ class PhiCausalLMModel(Phi3CausalLMModel):
     """
 
 
-class Phi3VCausalLMModel(Phi3CausalLMModel):
-    """Phi-3V vision-language model.
-
-    The text decoder is identical to Phi-3 with LongRoPE.
-    Vision encoder and projector would be separate components.
-
-    TODO: Implement 3-model split with vision encoder.
-    """
-
-    default_task: str = "vision-language-single"
-    category: str = "Multimodal"
-
-
 def _parse_lora_adapters(
     config: ArchitectureConfig,
 ) -> list[tuple[str, int, float]]:

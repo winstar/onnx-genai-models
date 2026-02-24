@@ -145,7 +145,6 @@ _BASE_CONFIG_MODELS = [
     "phi",
     "phi3",
     "phi3small",
-    "phi3v",
     "phi4mm",
     "qwen",
     "qwen3",

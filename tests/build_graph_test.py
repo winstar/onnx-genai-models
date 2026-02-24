@@ -32,7 +32,6 @@ from onnx_genai_models.tasks import (
     Qwen3VLVisionLanguageTask,
     get_task,
 )
-from onnx_genai_models.tasks._vision_language import _LegacyVisionLanguageTask
 
 # Minimal configs for each architecture. These are hand-crafted small configs
 # that exercise each model class without needing to download from HuggingFace.
@@ -562,10 +561,10 @@ class TestBuildGraphLoRA:
 
 
 class TestBuildGraphVisionLanguage:
-    """Verify Phi4MM builds with VisionLanguageTask."""
+    """Verify multimodal models build correctly."""
 
-    def test_phi4mm_vision_language_graph(self):
-        """Build Phi4MM with VisionLanguageTask and verify vision inputs/outputs."""
+    def test_phi4mm_multimodal_graph(self):
+        """Build Phi4MM with MultiModalTask and verify vision+audio inputs."""
         config = _base_config(
             partial_rotary_factor=0.5,
             rope_type="longrope",
@@ -595,13 +594,14 @@ class TestBuildGraphVisionLanguage:
         )
         model_cls = registry.get("phi4mm")
         module = model_cls(config)
-        task = _LegacyVisionLanguageTask()
+        task = MultiModalTask()
         pkg = task.build(module, config, opset_version=23)
         model = pkg["model"]
 
         input_names = {inp.name for inp in model.graph.inputs}
-        assert "pixel_values" in input_names, (
-            "VisionLanguageTask should add pixel_values input"
+        assert "pixel_values" in input_names, "MultiModalTask should add pixel_values input"
+        assert "audio_features" in input_names, (
+            "MultiModalTask should add audio_features input"
         )
         assert "input_ids" in input_names
         assert "logits" in {out.name for out in model.graph.outputs}
@@ -644,17 +644,6 @@ class TestBuildGraphVisionLanguage:
         embed = pkg["embedding"]
         assert "input_ids" in {i.name for i in embed.graph.inputs}
         assert "inputs_embeds" in {o.name for o in embed.graph.outputs}
-
-    def test_phi3v_vision_language_graph(self):
-        """Build Phi3V as text-only component (split VL pattern)."""
-        config = _base_config(partial_rotary_factor=0.5)
-        model_cls = registry.get("phi3v")
-        module = model_cls(config)
-        task = CausalLMTask()
-        pkg = task.build(module, config, opset_version=23)
-        model = pkg["model"]
-        assert model.graph is not None
-        assert "logits" in {out.name for out in model.graph.outputs}
 
     def test_qwen2_5_vl_graph(self):
         """Build Qwen2.5-VL with its auto-detected 3-model task."""

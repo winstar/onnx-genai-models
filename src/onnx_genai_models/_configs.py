@@ -103,7 +103,6 @@ SUPPORTED_ARCHITECTURES = {
     "phi",
     "phi3",
     "phi3small",
-    "phi3v",
     "phi4mm",
     "phimoe",
     "pixtral",

@@ -34,7 +34,6 @@ __all__ = [
     "Phi3CausalLMModel",
     "Phi3MoECausalLMModel",
     "Phi3SmallCausalLMModel",
-    "Phi3VCausalLMModel",
     "Phi4MMCausalLMModel",
     "Phi4MMMultiModalModel",
     "PhiCausalLMModel",
@@ -89,7 +88,6 @@ from onnx_genai_models.models.olmo import OLMo2CausalLMModel, OLMoCausalLMModel
 from onnx_genai_models.models.opt import OPTCausalLMModel
 from onnx_genai_models.models.phi import (
     Phi3SmallCausalLMModel,
-    Phi3VCausalLMModel,
     Phi4MMCausalLMModel,
     Phi4MMMultiModalModel,
     PhiCausalLMModel,
