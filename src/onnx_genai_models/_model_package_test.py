@@ -227,7 +227,7 @@ class TestMultiModalPackageIntegration:
         task = VisionLanguageTask()
         pkg = task.build(module, config)
         assert isinstance(pkg, ModelPackage)
-        assert "model" in pkg
+        assert set(pkg.keys()) == {"model", "vision", "embedding"}
         assert pkg["model"].graph.num_nodes() > 0
 
     def test_multimodal_package_save_load(self, tmp_path):
@@ -239,17 +239,24 @@ class TestMultiModalPackageIntegration:
         pkg.save(str(tmp_path), check_weights=False)
         loaded = ModelPackage.load(str(tmp_path))
         assert len(loaded) == len(pkg)
-        assert loaded["model"].graph.num_nodes() == pkg["model"].graph.num_nodes()
+        for name in pkg:
+            assert loaded[name].graph.num_nodes() == pkg[name].graph.num_nodes()
 
     def test_multimodal_model_has_vision_params(self):
         config = self._make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
         pkg = task.build(module, config)
-        model = pkg["model"]
-        init_names = list(model.graph.initializers.keys())
-        assert any("vision_tower" in n for n in init_names)
-        assert any("multi_modal_projector" in n for n in init_names)
-        # Language model params are at the top level (embed_tokens, layers, etc.)
-        assert any("embed_tokens" in n for n in init_names)
-        assert any("lm_head" in n for n in init_names)
+
+        # Vision model has vision_tower and projector params
+        vision_inits = list(pkg["vision"].graph.initializers.keys())
+        assert any("vision_tower" in n for n in vision_inits)
+        assert any("multi_modal_projector" in n for n in vision_inits)
+
+        # Decoder has language model params
+        decoder_inits = list(pkg["model"].graph.initializers.keys())
+        assert any("lm_head" in n for n in decoder_inits)
+
+        # Embedding has embed_tokens
+        embed_inits = list(pkg["embedding"].graph.initializers.keys())
+        assert any("embed_tokens" in n for n in embed_inits)

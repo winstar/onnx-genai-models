@@ -30,9 +30,9 @@ from onnx_genai_models.tasks import (
     CausalLMTask,
     MultiModalTask,
     Qwen3VLVisionLanguageTask,
-    VisionLanguageTask,
     get_task,
 )
+from onnx_genai_models.tasks._vision_language import _LegacyVisionLanguageTask
 
 # Minimal configs for each architecture. These are hand-crafted small configs
 # that exercise each model class without needing to download from HuggingFace.
@@ -595,7 +595,7 @@ class TestBuildGraphVisionLanguage:
         )
         model_cls = registry.get("phi4mm")
         module = model_cls(config)
-        task = VisionLanguageTask()
+        task = _LegacyVisionLanguageTask()
         pkg = task.build(module, config, opset_version=23)
         model = pkg["model"]
 
@@ -614,7 +614,7 @@ class TestBuildGraphVisionLanguage:
         assert has_img_projection, "Should have image projection initializers"
 
     def test_llava_vision_language_graph(self):
-        """Build LLaVA with VisionLanguageTask and verify vision inputs/outputs."""
+        """Build LLaVA with 3-model split and verify all components."""
         config = _base_config(
             vision_hidden_size=32,
             vision_intermediate_size=64,
@@ -627,22 +627,23 @@ class TestBuildGraphVisionLanguage:
         )
         model_cls = registry.get("llava")
         module = model_cls(config)
-        task = VisionLanguageTask()
+        task_name = _default_task_for_model("llava")
+        task = get_task(task_name)
         pkg = task.build(module, config, opset_version=23)
-        model = pkg["model"]
 
-        input_names = {inp.name for inp in model.graph.inputs}
-        assert "pixel_values" in input_names
-        assert "input_ids" in input_names
-        assert "logits" in {out.name for out in model.graph.outputs}
+        assert set(pkg.keys()) == {"model", "vision", "embedding"}
 
-        init_names = list(model.graph.initializers)
-        has_vision = any("vision_tower" in n for n in init_names)
-        has_projector = any("multi_modal_projector" in n for n in init_names)
-        has_language = any("language_model" in n for n in init_names)
-        assert has_vision, "Should have vision tower initializers"
-        assert has_projector, "Should have projector initializers"
-        assert has_language, "Should have language model initializers"
+        decoder = pkg["model"]
+        assert "inputs_embeds" in {i.name for i in decoder.graph.inputs}
+        assert "logits" in {o.name for o in decoder.graph.outputs}
+
+        vision = pkg["vision"]
+        assert "pixel_values" in {i.name for i in vision.graph.inputs}
+        assert "image_features" in {o.name for o in vision.graph.outputs}
+
+        embed = pkg["embedding"]
+        assert "input_ids" in {i.name for i in embed.graph.inputs}
+        assert "inputs_embeds" in {o.name for o in embed.graph.outputs}
 
     def test_phi3v_vision_language_graph(self):
         """Build Phi3V as text-only component (split VL pattern)."""
@@ -735,7 +736,7 @@ class TestBuildGraphVisionLanguage:
         assert "logits" in {out.name for out in model.graph.outputs}
 
     def test_gemma3_multimodal_graph(self):
-        """Build Gemma3 multimodal model."""
+        """Build Gemma3 multimodal model with 3-model split."""
         config = _base_config(
             attn_qk_norm=True,
             rope_local_base_freq=10_000.0,
@@ -752,12 +753,13 @@ class TestBuildGraphVisionLanguage:
         )
         model_cls = registry.get("gemma3_multimodal")
         module = model_cls(config)
-        task = VisionLanguageTask()
+        task_name = _default_task_for_model("gemma3_multimodal")
+        task = get_task(task_name)
         pkg = task.build(module, config, opset_version=23)
-        model = pkg["model"]
-        assert model.graph is not None
-        input_names = {inp.name for inp in model.graph.inputs}
-        assert "pixel_values" in input_names
+
+        assert set(pkg.keys()) == {"model", "vision", "embedding"}
+        assert "pixel_values" in {i.name for i in pkg["vision"].graph.inputs}
+        assert "logits" in {o.name for o in pkg["model"].graph.outputs}
 
     def test_llava_aliases_build(self):
         """LLaVA aliases (llava_next, llava_onevision, video_llava, etc.) all build."""
@@ -788,20 +790,19 @@ class TestBuildGraphVisionLanguage:
         ):
             model_cls = registry.get(model_type)
             module = model_cls(config)
-            task = VisionLanguageTask()
+            task_name = _default_task_for_model(model_type)
+            task = get_task(task_name)
             pkg = task.build(module, config, opset_version=23)
-            model = pkg["model"]
-            assert model.graph is not None, f"{model_type} graph should build"
 
-            input_names = {inp.name for inp in model.graph.inputs}
-            assert "input_ids" in input_names, f"{model_type} missing input_ids"
-            assert "pixel_values" in input_names, f"{model_type} missing pixel_values"
-
-            output_names = {out.name for out in model.graph.outputs}
-            assert "logits" in output_names, f"{model_type} missing logits"
-
-            init_names = list(model.graph.initializers)
-            assert len(init_names) > 0, f"{model_type} should have initializers"
+            assert set(pkg.keys()) == {"model", "vision", "embedding"}, (
+                f"{model_type} should produce 3 models"
+            )
+            assert "logits" in {o.name for o in pkg["model"].graph.outputs}, (
+                f"{model_type} decoder missing logits"
+            )
+            assert "pixel_values" in {i.name for i in pkg["vision"].graph.inputs}, (
+                f"{model_type} vision missing pixel_values"
+            )
 
 
 class TestBuildGraphDtype:

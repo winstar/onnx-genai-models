@@ -66,8 +66,8 @@ def _get_multimodal_config(model_id: str):
 def _build_multimodal_onnx(model_id: str):
     """Build a multimodal ONNX model with weights.
 
-    Uses ``build_from_module`` with ``VisionLanguageTask`` since the
-    standard ``build()`` does not auto-detect multimodal tasks.
+    Uses ``build_from_module`` with ``VisionLanguageTask`` to produce
+    a 3-model package (decoder, vision, embedding).
     """
     from onnx_genai_models import apply_weights, build_from_module
     from onnx_genai_models._exporter import _download_weights
@@ -76,15 +76,16 @@ def _build_multimodal_onnx(model_id: str):
 
     config = _get_multimodal_config(model_id)
     module = Gemma3MultiModalModel(config)
-    onnx_model = build_from_module(module, config, task=VisionLanguageTask())
-    onnx_model.graph.name = model_id
+    pkg = build_from_module(module, config, task=VisionLanguageTask())
 
     # Download and apply weights
     state_dict = _download_weights(model_id)
     state_dict = module.preprocess_weights(state_dict)
-    apply_weights(onnx_model, state_dict)
+    # Apply weights to each component
+    for model in pkg.values():
+        apply_weights(model, state_dict)
 
-    return onnx_model, config
+    return pkg, config
 
 
 def _create_dummy_pixel_values(config, batch_size: int = 1) -> np.ndarray:

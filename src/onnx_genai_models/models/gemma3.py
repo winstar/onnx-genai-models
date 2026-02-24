@@ -1,11 +1,13 @@
 # Copyright (c) ONNX Project Contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Gemma3 multimodal model (vision + text).
+"""Gemma3 multimodal model (vision + text) — 3-model split.
 
-Combines a SigLIP vision encoder with the Gemma3 text model via a
-multimodal projector and input mixer. Produces a ModelPackage with
-separate vision_encoder and text_decoder components.
+Splits the Gemma3 architecture into three ONNX models:
+
+- **decoder**: Gemma3 text decoder taking ``inputs_embeds``
+- **vision**: SigLIP vision encoder + Gemma3 multimodal projector
+- **embedding**: token embedding + image feature fusion
 """
 
 from __future__ import annotations
@@ -16,111 +18,65 @@ from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components import (
+    Embedding,
     Gemma3MultiModalProjector,
-    InputMixer,
+    Linear,
     VisionModel,
 )
 from onnx_genai_models.models.gemma3_text import (
-    Gemma3CausalLMModel,
     Gemma3RMSNorm,
     Gemma3TextModel,
 )
 
 
-class _Gemma3ForMultimodalLM(Gemma3CausalLMModel):
-    """Gemma3 causal LM extended with vision embedding mixing.
-
-    Accepts ``vision_embeddings`` in ``forward()``.  When provided, text
-    embeddings are computed first, then vision embeddings replace image-
-    placeholder tokens via :class:`InputMixer` before the decoder runs.
-    This keeps the mixing inside the ``__call__`` chain so that all
-    parameter names receive the correct hierarchical prefix.
-    """
-
-    def __init__(self, config: ArchitectureConfig):
-        super().__init__(config)
-        # Override model with the multimodal-aware text model
-        self.model = _Gemma3TextModelForMultimodal(config)
-
-    def forward(
-        self,
-        op: builder.OpBuilder,
-        input_ids,
-        attention_mask,
-        position_ids,
-        past_key_values: list | None = None,
-        inputs_embeds=None,
-        vision_embeddings=None,
-    ):
-        hidden_states, present_key_values = self.model(
-            op,
-            input_ids=input_ids,
-            attention_mask=attention_mask,
-            position_ids=position_ids,
-            past_key_values=past_key_values,
-            inputs_embeds=inputs_embeds,
-            vision_embeddings=vision_embeddings,
-        )
-        logits = self.lm_head(op, hidden_states)
-        return logits, present_key_values
-
-
-class _Gemma3TextModelForMultimodal(Gemma3TextModel):
-    """Gemma3 text model that mixes vision embeddings into text embeddings.
-
-    When ``vision_embeddings`` is passed to ``forward()``, text embeddings
-    are computed, then image-placeholder tokens are replaced with the
-    projected vision features before the decoder layers run.
-    """
-
-    def __init__(self, config: ArchitectureConfig):
-        super().__init__(config)
-        self.input_mixer = InputMixer(
-            image_token_id=config.image_token_id or 0,
-        )
-
-    def forward(
-        self,
-        op: builder.OpBuilder,
-        input_ids,
-        attention_mask,
-        position_ids,
-        past_key_values: list | None = None,
-        inputs_embeds=None,
-        vision_embeddings=None,
-    ):
-        if vision_embeddings is not None and inputs_embeds is None:
-            text_embeddings = self.embed_tokens(op, input_ids)
-            inputs_embeds = self.input_mixer(op, text_embeddings, vision_embeddings, input_ids)
-        return super().forward(
-            op,
-            input_ids=input_ids,
-            attention_mask=attention_mask,
-            position_ids=position_ids,
-            past_key_values=past_key_values,
-            inputs_embeds=inputs_embeds,
-        )
-
-
-class Gemma3MultiModalModel(nn.Module):
-    """Gemma 3 vision-language model with SigLIP vision tower, multimodal projector, and text decoder.
-
-    The vision tower (SigLIP) encodes images into patch embeddings.
-    The multimodal projector maps vision embeddings to text hidden dim.
-    The input mixer replaces image placeholder tokens with vision embeddings.
-    The text model then processes the combined sequence.
-
-    For ModelPackage export, this can be split into:
-    - vision_encoder: VisionModel + projector
-    - text_decoder: Gemma3CausalLMModel
-    """
-
-    default_task: str = "vision-language"
-    category: str = "Multimodal"
+class _Gemma3DecoderModel(nn.Module):
+    """Gemma3 text decoder taking inputs_embeds."""
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
         self.config = config
+        self.model = Gemma3TextModel(config)
+        self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=False)
+
+    def forward(
+        self,
+        op: builder.OpBuilder,
+        inputs_embeds,
+        attention_mask,
+        position_ids,
+        past_key_values: list | None = None,
+    ):
+        hidden_states, present_key_values = self.model(
+            op,
+            input_ids=None,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+            inputs_embeds=inputs_embeds,
+        )
+        logits = self.lm_head(op, hidden_states)
+        return logits, present_key_values
+
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
+        renamed: dict[str, torch.Tensor] = {}
+        for key, value in state_dict.items():
+            if key.startswith("language_model."):
+                renamed[key[len("language_model.") :]] = value
+        if self.config.tie_word_embeddings:
+            if "lm_head.weight" not in renamed and "model.embed_tokens.weight" in renamed:
+                renamed["lm_head.weight"] = renamed["model.embed_tokens.weight"]
+            elif "model.embed_tokens.weight" not in renamed and "lm_head.weight" in renamed:
+                renamed["model.embed_tokens.weight"] = renamed["lm_head.weight"]
+        return renamed
+
+
+class _Gemma3VisionEncoderModel(nn.Module):
+    """Gemma3 vision encoder: SigLIP + Gemma3MultiModalProjector."""
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
         self.vision_tower = VisionModel(config)
         patches_per_image = config.vision_image_size // config.vision_patch_size
         self.multi_modal_projector = Gemma3MultiModalProjector(
@@ -133,46 +89,93 @@ class Gemma3MultiModalModel(nn.Module):
                 eps=getattr(config, "vision_norm_eps", config.rms_norm_eps),
             ),
         )
-        # Store as language_model so weight names become
-        # language_model.model.* and language_model.lm_head.*
-        self.language_model = _Gemma3ForMultimodalLM(config)
 
-    def forward(
-        self,
-        op: builder.OpBuilder,
-        input_ids,
-        attention_mask,
-        position_ids,
-        pixel_values,
-        past_key_values: list | None = None,
-    ):
-        # Encode vision
+    def forward(self, op: builder.OpBuilder, pixel_values):
         vision_features = self.vision_tower(op, pixel_values)
-        vision_embeddings = self.multi_modal_projector(op, vision_features)
-
-        # Run the language model, passing vision embeddings for mixing.
-        # The language model's __call__ pushes the correct naming context
-        # so all parameters get their full hierarchical names.
-        logits, present_key_values = self.language_model(
-            op,
-            input_ids=input_ids,
-            attention_mask=attention_mask,
-            position_ids=position_ids,
-            past_key_values=past_key_values,
-            vision_embeddings=vision_embeddings,
-        )
-        return logits, present_key_values
+        return self.multi_modal_projector(op, vision_features)
 
     def preprocess_weights(
         self, state_dict: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Preprocess weights, handling weight tying.
+        renamed: dict[str, torch.Tensor] = {
+            key: value
+            for key, value in state_dict.items()
+            if key.startswith(("vision_tower.", "multi_modal_projector."))
+        }
+        return renamed
 
-        Parameter names in the module tree now match HuggingFace's naming
-        convention (``language_model.model.*``, ``vision_tower.vision_model.*``,
-        ``multi_modal_projector.mm_*``), so no renaming is needed.
-        """
-        # Handle weight tying
+
+class _Gemma3EmbeddingModel(nn.Module):
+    """Gemma3 embedding: token lookup + image feature fusion."""
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        self.config = config
+        self.embed_tokens = Embedding(
+            config.vocab_size, config.hidden_size, config.pad_token_id
+        )
+        self.image_token_id = config.image_token_id or 0
+
+    def forward(self, op: builder.OpBuilder, input_ids, image_features):
+        text_embeds = self.embed_tokens(op, input_ids)
+
+        image_mask = op.Equal(
+            input_ids,
+            op.Constant(value_int=self.image_token_id),
+        )
+        image_mask_3d = op.Unsqueeze(image_mask, [-1])
+
+        mask_int = op.Cast(image_mask, to=7)
+        cumsum = op.CumSum(mask_int, op.Constant(value_int=1))
+        indices = op.Sub(cumsum, op.Constant(value_int=1))
+        indices = op.Clip(indices, op.Constant(value_int=0))
+
+        gathered = op.Gather(image_features, indices, axis=0)
+        return op.Where(image_mask_3d, gathered, text_embeds)
+
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
+        renamed: dict[str, torch.Tensor] = {}
+        for key, value in state_dict.items():
+            if "embed_tokens" in key:
+                new_key = key
+                if new_key.startswith("language_model.model."):
+                    new_key = new_key[len("language_model.model.") :]
+                elif new_key.startswith("language_model."):
+                    new_key = new_key[len("language_model.") :]
+                renamed[new_key] = value
+        return renamed
+
+
+class Gemma3MultiModalModel(nn.Module):
+    """Gemma 3 vision-language model (3-model split).
+
+    Builds three separate ONNX models:
+    - decoder: Gemma3 text decoder taking inputs_embeds
+    - vision_encoder: SigLIP + Gemma3MultiModalProjector
+    - embedding: token embedding + image feature fusion
+    """
+
+    default_task: str = "vision-language"
+    category: str = "Multimodal"
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        self.config = config
+        self.decoder = _Gemma3DecoderModel(config)
+        self.vision_encoder = _Gemma3VisionEncoderModel(config)
+        self.embedding = _Gemma3EmbeddingModel(config)
+
+    def forward(self, op, **kwargs):
+        raise NotImplementedError(
+            "Gemma3MultiModalModel uses VisionLanguageTask which calls "
+            "each sub-module (decoder, vision_encoder, embedding) separately."
+        )
+
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
         if self.config.tie_word_embeddings:
             embed_key = "language_model.model.embed_tokens.weight"
             head_key = "language_model.lm_head.weight"

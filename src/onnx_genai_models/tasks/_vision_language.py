@@ -19,7 +19,7 @@ from onnx_genai_models.tasks._base import (
 )
 
 
-class VisionLanguageTask(ModelTask):
+class _LegacyVisionLanguageTask(ModelTask):
     """Vision-language model that processes images and text.
 
     Inputs:

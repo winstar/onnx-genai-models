@@ -44,9 +44,11 @@ class Phi3VCausalLMModel(Phi3CausalLMModel):
 
     The text decoder is identical to Phi-3 with LongRoPE.
     Vision encoder and projector would be separate components.
+
+    TODO: Implement 3-model split with vision encoder.
     """
 
-    default_task: str = "vision-language"
+    default_task: str = "vision-language-single"
     category: str = "Multimodal"
 
 

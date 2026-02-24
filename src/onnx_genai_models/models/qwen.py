@@ -89,7 +89,7 @@ class Qwen25VLCausalLMModel(nn.Module):
     sub-module separately to produce 3 ONNX graphs.
     """
 
-    default_task: str = "qwen25-vl-3model"
+    default_task: str = "qwen25-vl"
     category: str = "Multimodal"
     config_class: type = ArchitectureConfig
 
@@ -122,10 +122,6 @@ class Qwen25VLDecoderModel(nn.Module):
 
     Weight prefix: ``language_model.``
     """
-
-    default_task: str = "qwen25-vl-3model"
-    category: str = "Multimodal"
-    config_class: type = ArchitectureConfig
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()

@@ -17,7 +17,7 @@ from onnx_genai_models._exporter import (
 )
 from onnx_genai_models._testing import make_config
 from onnx_genai_models.models.base import CausalLMModel, TextModel
-from onnx_genai_models.tasks import CausalLMTask, VisionLanguageTask
+from onnx_genai_models.tasks import CausalLMTask
 
 
 class TestTextModel:
@@ -149,7 +149,6 @@ _BASE_CONFIG_MODELS = [
     "phi4mm",
     "qwen",
     "qwen3",
-    "qwen2_5_vl",
     "qwen2_5_vl_text",
     "qwen3_vl_text",
     "nemotron",
@@ -262,7 +261,9 @@ def test_build_moe_model_architecture(arch):
 
 
 def test_build_gemma3_multimodal_model():
-    """Test Gemma3 multimodal model with vision+text."""
+    """Test Gemma3 multimodal model with 3-model split."""
+    from onnx_genai_models.tasks import VisionLanguageTask
+
     config = make_config(
         sliding_window=8,
         layer_types=["full_attention", "sliding_attention"],
@@ -280,14 +281,10 @@ def test_build_gemma3_multimodal_model():
     module = registry.get("gemma3_multimodal")(config)
     task = VisionLanguageTask()
     pkg = task.build(module, config)
-    model = pkg["model"]
-    assert isinstance(model, ir.Model)
-    assert model.graph.num_nodes() > 0
-    output_names = [v.name for v in model.graph.outputs]
-    assert "logits" in output_names
-    input_names = [v.name for v in model.graph.inputs]
-    assert "pixel_values" in input_names
-    assert "input_ids" in input_names
+    assert set(pkg.keys()) == {"model", "vision", "embedding"}
+    assert "logits" in {v.name for v in pkg["model"].graph.outputs}
+    assert "pixel_values" in {v.name for v in pkg["vision"].graph.inputs}
+    assert "inputs_embeds" in {v.name for v in pkg["embedding"].graph.outputs}
 
 
 def test_build_qwen3_vl_model():
