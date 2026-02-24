@@ -22,7 +22,7 @@ __all__ = ["ModelPackage"]
 
 import logging
 import os
-from collections.abc import Iterator
+from collections import UserDict
 
 import onnx_ir as ir
 import torch
@@ -31,7 +31,7 @@ from onnx_ir import tensor_adapters
 logger = logging.getLogger(__name__)
 
 
-class ModelPackage:
+class ModelPackage(UserDict[str, ir.Model]):
     """A dict-like collection of named ``ir.Model`` objects.
 
     Attributes:
@@ -44,41 +44,12 @@ class ModelPackage:
         models: dict[str, ir.Model] | None = None,
         config: object | None = None,
     ) -> None:
-        self._models: dict[str, ir.Model] = dict(models) if models else {}
+        super().__init__(models or {})
         self.config = config
 
-    # -- Dict-like access --------------------------------------------------
-
-    def __getitem__(self, name: str) -> ir.Model:
-        return self._models[name]
-
-    def __setitem__(self, name: str, model: ir.Model) -> None:
-        self._models[name] = model
-
-    def __delitem__(self, name: str) -> None:
-        del self._models[name]
-
-    def __contains__(self, name: object) -> bool:
-        return name in self._models
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._models)
-
-    def __len__(self) -> int:
-        return len(self._models)
-
     def __repr__(self) -> str:
-        names = ", ".join(repr(k) for k in self._models)
+        names = ", ".join(repr(k) for k in self.data)
         return f"ModelPackage({{{names}}})"
-
-    def keys(self):
-        return self._models.keys()
-
-    def values(self):
-        return self._models.values()
-
-    def items(self):
-        return self._models.items()
 
     # -- Persistence -------------------------------------------------------
 
@@ -91,7 +62,7 @@ class ModelPackage:
             directory: Path to the output directory (created if needed).
         """
         os.makedirs(directory, exist_ok=True)
-        for name, model in self._models.items():
+        for name, model in self.data.items():
             path = os.path.join(directory, f"{name}.onnx")
             ir.save(model, path)
 
@@ -137,20 +108,20 @@ class ModelPackage:
                 named component (with the prefix stripped). Unmatched weights
                 are applied to all components.
         """
-        if len(self._models) == 1:
+        if len(self.data) == 1:
             # Single component — apply all weights directly
-            model = next(iter(self._models.values()))
+            model = next(iter(self.data.values()))
             _apply_weights_to_model(model, state_dict)
             return
 
         if prefix_map is None:
             # No routing info — try every weight against every model
-            for model in self._models.values():
+            for model in self.data.values():
                 _apply_weights_to_model(model, state_dict)
             return
 
         # Route by prefix
-        routed: dict[str, dict[str, torch.Tensor]] = {name: {} for name in self._models}
+        routed: dict[str, dict[str, torch.Tensor]] = {name: {} for name in self.data}
         unmatched: dict[str, torch.Tensor] = {}
 
         for weight_name, tensor in state_dict.items():
@@ -166,11 +137,11 @@ class ModelPackage:
                 unmatched[weight_name] = tensor
 
         for component_name, component_weights in routed.items():
-            _apply_weights_to_model(self._models[component_name], component_weights)
+            _apply_weights_to_model(self.data[component_name], component_weights)
 
         # Try unmatched weights against all models
         if unmatched:
-            for model in self._models.values():
+            for model in self.data.values():
                 _apply_weights_to_model(model, unmatched)
 
 
