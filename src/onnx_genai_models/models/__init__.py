@@ -43,6 +43,7 @@ __all__ = [
     "Qwen25VLTextModel",
     "Qwen25VLVisionEncoderModel",
     "Qwen3CausalLMModel",
+    "Qwen35CausalLMModel",
     "Qwen3VL3ModelCausalLMModel",
     "Qwen3VLCausalLMModel",
     "Qwen3VLDecoderModel",
@@ -110,6 +111,7 @@ from onnx_genai_models.models.qwen import (
     Qwen25VLEmbeddingModel,
     Qwen25VLTextModel,
     Qwen25VLVisionEncoderModel,
+    Qwen35CausalLMModel,
     QwenCausalLMModel,
 )
 from onnx_genai_models.models.qwen_image import QwenImageTransformer2DModel

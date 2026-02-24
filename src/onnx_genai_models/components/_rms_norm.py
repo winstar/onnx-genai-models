@@ -19,6 +19,54 @@ class RMSNorm(nn.Module):
         return apply_rms_norm(op, hidden_states, self.weight, self.variance_epsilon)
 
 
+class OffsetRMSNorm(nn.Module):
+    """RMSNorm with +1 offset on weight: output = norm(x) * (1.0 + weight).
+
+    Used by Qwen3.5 where the HF checkpoint stores weights initialized
+    to zero, and the effective multiplier is (1 + weight).
+
+    Alternative: use standard RMSNorm and add 1.0 in preprocess_weights.
+    """
+
+    def __init__(self, hidden_size: int, eps: float = 1e-6):
+        super().__init__()
+        self.weight = nn.Parameter([hidden_size])
+        self.variance_epsilon = eps
+
+    def forward(self, op: builder.OpBuilder, hidden_states):
+        effective_weight = op.Add(self.weight, 1.0)
+        return op.RMSNormalization(
+            hidden_states,
+            effective_weight,
+            epsilon=self.variance_epsilon,
+            axis=-1,
+        )
+
+
+class GatedRMSNorm(nn.Module):
+    """RMSNorm with SiLU-gated output: output = norm(x) * weight * silu(gate).
+
+    Used in Qwen3.5 Gated DeltaNet layers where the output is multiplied
+    by sigmoid-linear-unit of a gating vector.
+    """
+
+    def __init__(self, hidden_size: int, eps: float = 1e-6):
+        super().__init__()
+        self.weight = nn.Parameter([hidden_size])
+        self.variance_epsilon = eps
+
+    def forward(self, op: builder.OpBuilder, hidden_states, gate):
+        normed = op.RMSNormalization(
+            hidden_states,
+            self.weight,
+            epsilon=self.variance_epsilon,
+            axis=-1,
+        )
+        # SiLU = x * sigmoid(x)
+        gate_activated = op.Mul(gate, op.Sigmoid(gate))
+        return op.Mul(normed, gate_activated)
+
+
 def apply_rms_norm(op: builder.OpBuilder, x, weight, eps):
     """Apply RMS normalization using the ONNX RMSNormalization op.
 

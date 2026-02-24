@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+import onnx_ir as ir
 import torch
 from onnxscript import nn
 from onnxscript._internal import builder
@@ -13,13 +15,16 @@ from onnx_genai_models.components import (
     Qwen3VLVisionModel,
     Qwen25VLVisionModel,
 )
+from onnx_genai_models.components._attention import Qwen35Attention
 from onnx_genai_models.components._common import (
     Embedding,
     Linear,
     create_attention_bias,
 )
 from onnx_genai_models.components._decoder import DecoderLayer
-from onnx_genai_models.components._rms_norm import RMSNorm
+from onnx_genai_models.components._gated_deltanet import GatedDeltaNet
+from onnx_genai_models.components._mlp import MLP
+from onnx_genai_models.components._rms_norm import OffsetRMSNorm, RMSNorm
 from onnx_genai_models.components._rotary_embedding import initialize_rope
 from onnx_genai_models.models.base import CausalLMModel, TextModel
 
@@ -836,3 +841,227 @@ class Qwen3VLEmbeddingModel(Qwen25VLEmbeddingModel):
                         new_key = new_key[len(prefix) :]
                 renamed[new_key] = value
         return renamed
+
+
+# ---------------------------------------------------------------------------
+# Qwen3.5 — hybrid linear/full attention
+# ---------------------------------------------------------------------------
+
+
+class Qwen35DecoderLayer(nn.Module):
+    """Qwen3.5 decoder layer with hybrid attention.
+
+    Each layer is either ``"linear_attention"`` (GatedDeltaNet) or
+    ``"full_attention"`` (Qwen35Attention with output gating), controlled
+    by ``config.layer_types[layer_idx]``.
+
+    Both variants use :class:`OffsetRMSNorm` (the *1 + weight* variant)
+    for pre-attention and post-attention normalization.
+    """
+
+    def __init__(self, config: ArchitectureConfig, layer_idx: int):
+        super().__init__()
+        layer_types = config.layer_types or []
+        self.layer_type: str = (
+            layer_types[layer_idx] if layer_idx < len(layer_types) else "full_attention"
+        )
+
+        if self.layer_type == "linear_attention":
+            self.linear_attn = GatedDeltaNet(config)
+        else:
+            self.self_attn = Qwen35Attention(config)
+
+        self.mlp = MLP(config)
+        self.input_layernorm = OffsetRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.post_attention_layernorm = OffsetRMSNorm(
+            config.hidden_size, eps=config.rms_norm_eps
+        )
+
+        # Shapes needed for zero-initialised DeltaNet states
+        if self.layer_type == "linear_attention":
+            dn = self.linear_attn
+            self._conv_dim = dn.conv_dim
+            self._conv_kernel_size = dn.conv_kernel_size
+            self._num_v_heads = dn.num_v_heads
+            self._head_k_dim = dn.head_k_dim
+            self._head_v_dim = dn.head_v_dim
+
+    def forward(
+        self,
+        op: builder.OpBuilder,
+        hidden_states,
+        attention_bias,
+        position_embeddings: tuple,
+        past_key_value: tuple | None,
+    ):
+        residual = hidden_states
+        hidden_states = self.input_layernorm(op, hidden_states)
+
+        if self.layer_type == "linear_attention":
+            # Build zero conv_state / recurrent_state from the batch dim
+            batch_dim = op.Shape(hidden_states, start=0, end=1)
+
+            conv_shape = op.Concat(
+                batch_dim,
+                op.Constant(value_ints=[self._conv_dim]),
+                op.Constant(value_ints=[self._conv_kernel_size - 1]),
+                axis=0,
+            )
+            conv_state = op.ConstantOfShape(
+                conv_shape, value=ir.tensor(np.zeros(1, dtype=np.float32))
+            )
+
+            rec_shape = op.Concat(
+                batch_dim,
+                op.Constant(value_ints=[self._num_v_heads]),
+                op.Constant(value_ints=[self._head_k_dim]),
+                op.Constant(value_ints=[self._head_v_dim]),
+                axis=0,
+            )
+            recurrent_state = op.ConstantOfShape(
+                rec_shape, value=ir.tensor(np.zeros(1, dtype=np.float32))
+            )
+
+            attn_output, _, _ = self.linear_attn(
+                op, hidden_states, conv_state, recurrent_state
+            )
+            # Return the incoming past_key_value unchanged (dummy pass-through)
+            present_key_value = past_key_value
+        else:
+            attn_output, present_key_value = self.self_attn(
+                op,
+                hidden_states=hidden_states,
+                attention_bias=attention_bias,
+                position_embeddings=position_embeddings,
+                past_key_value=past_key_value,
+            )
+
+        hidden_states = op.Add(residual, attn_output)
+
+        residual = hidden_states
+        hidden_states = self.post_attention_layernorm(op, hidden_states)
+        hidden_states = self.mlp(op, hidden_states)
+        hidden_states = op.Add(residual, hidden_states)
+
+        return hidden_states, present_key_value
+
+
+class Qwen35TextModel(nn.Module):
+    """Qwen3.5 text model with hybrid linear/full attention layers.
+
+    Uses :class:`OffsetRMSNorm` for the final norm and creates
+    :class:`Qwen35DecoderLayer` instances that dispatch to either
+    ``GatedDeltaNet`` or ``Qwen35Attention`` based on
+    ``config.layer_types``.
+    """
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        self.embed_tokens = Embedding(
+            config.vocab_size, config.hidden_size, config.pad_token_id
+        )
+        self.layers = nn.ModuleList(
+            [Qwen35DecoderLayer(config, layer_idx=i) for i in range(config.num_hidden_layers)]
+        )
+        self.norm = OffsetRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.rotary_emb = initialize_rope(config)
+
+    def forward(
+        self,
+        op: builder.OpBuilder,
+        input_ids,
+        attention_mask,
+        position_ids,
+        past_key_values: list | None = None,
+        inputs_embeds=None,
+    ):
+        if inputs_embeds is not None:
+            hidden_states = inputs_embeds
+        else:
+            hidden_states = self.embed_tokens(op, input_ids)
+        position_embeddings = self.rotary_emb(op, position_ids)
+
+        attention_bias = create_attention_bias(
+            op,
+            input_ids=hidden_states if input_ids is None else input_ids,
+            attention_mask=attention_mask,
+        )
+
+        present_key_values: list = []
+        past_kvs = past_key_values or [None] * len(self.layers)
+        for layer, past_kv in zip(self.layers, past_kvs):
+            hidden_states, present_kv = layer(
+                op,
+                hidden_states=hidden_states,
+                attention_bias=attention_bias,
+                position_embeddings=position_embeddings,
+                past_key_value=past_kv,
+            )
+            present_key_values.append(present_kv)
+
+        hidden_states = self.norm(op, hidden_states)
+        return hidden_states, present_key_values
+
+
+class Qwen35CausalLMModel(nn.Module):
+    """Qwen3.5 causal language model with hybrid linear/full attention.
+
+    Combines standard GQA layers (with output gating) and GatedDeltaNet
+    linear attention layers in a single decoder stack.  The per-layer
+    attention type is controlled by ``config.layer_types``.
+
+    Linear attention layers currently operate statelessly (zero-initialised
+    conv and recurrent states); stateful decode support can be added via
+    a custom task.
+    """
+
+    default_task: str = "text-generation"
+    category: str = "Text Generation"
+    config_class: type = ArchitectureConfig
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        self.config = config
+        self.model = Qwen35TextModel(config)
+        self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=False)
+
+    def forward(
+        self,
+        op: builder.OpBuilder,
+        input_ids,
+        attention_mask,
+        position_ids,
+        past_key_values: list | None = None,
+    ):
+        hidden_states, present_key_values = self.model(
+            op,
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+        )
+        logits = self.lm_head(op, hidden_states)
+        return logits, present_key_values
+
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
+        """Preprocess HuggingFace state dict for Qwen3.5.
+
+        Handles:
+        - Weight tying (``tie_word_embeddings``)
+        - Dropping multi-token prediction keys (``mtp_*``)
+        """
+        cleaned: dict[str, torch.Tensor] = {}
+        for key, value in state_dict.items():
+            if key.startswith("mtp_"):
+                continue
+            cleaned[key] = value
+
+        if self.config.tie_word_embeddings:
+            if "lm_head.weight" in cleaned:
+                cleaned["model.embed_tokens.weight"] = cleaned["lm_head.weight"]
+            elif "model.embed_tokens.weight" in cleaned:
+                cleaned["lm_head.weight"] = cleaned["model.embed_tokens.weight"]
+
+        return cleaned

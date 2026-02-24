@@ -157,6 +157,13 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
         },
     ),
     ("qwen3", {"attn_qk_norm": True}),
+    (
+        "qwen3_5",
+        {
+            "partial_rotary_factor": 0.5,
+            "layer_types": ["linear_attention", "full_attention"],
+        },
+    ),
     ("qwen3_vl_text", {"attn_qk_norm": True}),
     ("smollm3", {}),
     # === Mixture of Experts ===

@@ -10,7 +10,9 @@ import pytest
 
 from onnx_genai_models._testing import create_test_builder, create_test_input, make_config
 from onnx_genai_models.components._rotary_embedding import (
+    ChunkedMRope,
     DefaultRope,
+    InterleavedMRope,
     LinearRope,
     Llama3Rope,
     LongRope,
@@ -158,6 +160,78 @@ class TestInitializeRope:
         config = make_config(rope_type="unknown")
         with pytest.raises(ValueError, match="Unsupported rope type"):
             initialize_rope(config)
+
+    def test_mrope_section_without_interleaved_returns_chunked(self):
+        config = make_config(mrope_section=[8, 12, 12])
+        rope = initialize_rope(config)
+        assert isinstance(rope, ChunkedMRope)
+
+    def test_mrope_section_with_interleaved_returns_interleaved(self):
+        config = make_config(mrope_section=[11, 11, 10], mrope_interleaved=True)
+        rope = initialize_rope(config)
+        assert isinstance(rope, InterleavedMRope)
+
+
+class TestChunkedMRope:
+    def test_creates_caches_and_masks(self):
+        config = make_config(head_dim=16, mrope_section=[3, 3, 2])
+        rope = ChunkedMRope(config)
+        param_names = [n for n, _ in rope.named_parameters()]
+        assert "cos_cache" in param_names
+        assert "sin_cache" in param_names
+        assert "h_mask" in param_names
+        assert "w_mask" in param_names
+
+    def test_contiguous_mask_layout(self):
+        # mrope_section=[3, 3, 2] with head_dim=16 → rotary_dim=8
+        config = make_config(head_dim=16, mrope_section=[3, 3, 2])
+        rope = ChunkedMRope(config)
+        h_mask = rope.h_mask._const_value.numpy()
+        w_mask = rope.w_mask._const_value.numpy()
+        # H occupies indices 3,4,5 (contiguous block after T)
+        assert list(h_mask) == [False, False, False, True, True, True, False, False]
+        # W occupies indices 6,7 (contiguous block after H)
+        assert list(w_mask) == [False, False, False, False, False, False, True, True]
+
+    def test_forward_builds_graph(self):
+        config = make_config(head_dim=16, mrope_section=[3, 3, 2])
+        rope = ChunkedMRope(config)
+        builder, op, graph = create_test_builder()
+        pos_ids = create_test_input(builder, "pos_ids", [3, 2, 4])
+        result = rope(op, pos_ids)
+        assert len(result) == 2  # (cos, sin)
+        assert graph.num_nodes() > 0
+
+
+class TestInterleavedMRope:
+    def test_creates_caches_and_masks(self):
+        config = make_config(head_dim=16, mrope_section=[3, 3, 2], mrope_interleaved=True)
+        rope = InterleavedMRope(config)
+        param_names = [n for n, _ in rope.named_parameters()]
+        assert "cos_cache" in param_names
+        assert "sin_cache" in param_names
+        assert "h_mask" in param_names
+        assert "w_mask" in param_names
+
+    def test_interleaved_mask_layout(self):
+        # mrope_section=[3, 3, 2] with head_dim=16 → rotary_dim=8
+        # H channels at stride 3 offset 1: positions 1, 4, 7  (h_length=3*3=9)
+        # W channels at stride 3 offset 2: positions 2, 5     (w_length=2*3=6)
+        config = make_config(head_dim=16, mrope_section=[3, 3, 2], mrope_interleaved=True)
+        rope = InterleavedMRope(config)
+        h_mask = rope.h_mask._const_value.numpy()
+        w_mask = rope.w_mask._const_value.numpy()
+        assert list(h_mask) == [False, True, False, False, True, False, False, True]
+        assert list(w_mask) == [False, False, True, False, False, True, False, False]
+
+    def test_forward_builds_graph(self):
+        config = make_config(head_dim=16, mrope_section=[3, 3, 2], mrope_interleaved=True)
+        rope = InterleavedMRope(config)
+        builder, op, graph = create_test_builder()
+        pos_ids = create_test_input(builder, "pos_ids", [3, 2, 4])
+        result = rope(op, pos_ids)
+        assert len(result) == 2  # (cos, sin)
+        assert graph.num_nodes() > 0
 
 
 class TestApplyRotaryPosEmb:

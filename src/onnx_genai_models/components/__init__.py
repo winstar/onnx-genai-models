@@ -31,6 +31,7 @@ __all__ = [
     "Qwen25VLVisionMLP",
     "Qwen25VLVisionModel",
     "Qwen25VLVisionRotaryEmbedding",
+    "Qwen35Attention",
     "Qwen3VLPatchEmbed",
     "Qwen3VLPatchMerger",
     "Qwen3VLVisionAttention",
@@ -38,6 +39,9 @@ __all__ = [
     "Qwen3VLVisionMLP",
     "Qwen3VLVisionModel",
     "Qwen3VLVisionRotaryEmbedding",
+    "GatedDeltaNet",
+    "GatedRMSNorm",
+    "OffsetRMSNorm",
     "RMSNorm",
     "SiLU",
     "SparseMixerGate",
@@ -56,7 +60,7 @@ __all__ = [
 ]
 
 from onnx_genai_models.components._activations import SiLU, get_activation
-from onnx_genai_models.components._attention import Attention
+from onnx_genai_models.components._attention import Attention, Qwen35Attention
 from onnx_genai_models.components._audio import ConformerEncoder
 from onnx_genai_models.components._common import (
     Embedding,
@@ -73,6 +77,7 @@ from onnx_genai_models.components._encoder import (
     EncoderAttention,
     EncoderLayer,
 )
+from onnx_genai_models.components._gated_deltanet import GatedDeltaNet
 from onnx_genai_models.components._lora import LoRALinear
 from onnx_genai_models.components._mlp import MLP
 from onnx_genai_models.components._moe import MoELayer, SparseMixerGate, TopKGate
@@ -100,7 +105,12 @@ from onnx_genai_models.components._qwen25_vl_vision import (
     Qwen25VLVisionModel,
     Qwen25VLVisionRotaryEmbedding,
 )
-from onnx_genai_models.components._rms_norm import RMSNorm, apply_rms_norm
+from onnx_genai_models.components._rms_norm import (
+    GatedRMSNorm,
+    OffsetRMSNorm,
+    RMSNorm,
+    apply_rms_norm,
+)
 from onnx_genai_models.components._rotary_embedding import initialize_rope
 from onnx_genai_models.components._vision import (
     PatchEmbedding,

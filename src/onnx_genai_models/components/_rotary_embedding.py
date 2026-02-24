@@ -194,45 +194,28 @@ class LongRope(BaseRope):
         return get_rotary_pos_emb(op, position_ids, self.cos_cache, self.sin_cache)
 
 
-class InterleavedMRope(BaseRope):
-    """Interleaved Multimodal RoPE for Qwen3-VL.
+class _MRopeBase(BaseRope):
+    """Base class for multi-dimensional RoPE variants.
 
     Handles 3D position_ids ``(3, batch, seq_len)`` for temporal, height,
-    and width dimensions.  Interleaves frequencies from the three dimensions
-    using the ``mrope_section`` channel assignment::
-
-        mrope_section = [T_channels, H_channels, W_channels]
-
-    Channels are interleaved in groups of 3 (T, H, W) with any remaining
-    channels assigned to T.
+    and width dimensions.  Subclasses compute different ``h_mask`` / ``w_mask``
+    arrays to control how T, H, W frequencies are assigned to channels.
 
     For 2D position_ids ``(batch, seq_len)``, all three dimensions use the
     same positions (equivalent to standard 1D RoPE), enabling text-only use.
     """
 
-    def __init__(self, config: ArchitectureConfig):
+    def __init__(
+        self,
+        config: ArchitectureConfig,
+        h_mask: np.ndarray,
+        w_mask: np.ndarray,
+    ):
         inv_freq = _get_default_inv_freq(config)
         cos_cache, sin_cache = _get_cos_sin_cache(config.max_position_embeddings, inv_freq)
         super().__init__(cos_cache, sin_cache)
 
-        mrope_section = config.mrope_section
-        assert mrope_section is not None
-        rotary_dim = len(inv_freq)  # head_dim // 2
-
-        # Build channel masks for interleaving
-        # H channels: positions [1, 4, 7, ...] up to mrope_section[1]*3
-        # W channels: positions [2, 5, 8, ...] up to mrope_section[2]*3
-        h_mask = np.zeros(rotary_dim, dtype=np.bool_)
-        w_mask = np.zeros(rotary_dim, dtype=np.bool_)
-        h_length = mrope_section[1] * 3
-        w_length = mrope_section[2] * 3
-        for i in range(1, h_length, 3):
-            if i < rotary_dim:
-                h_mask[i] = True
-        for i in range(2, w_length, 3):
-            if i < rotary_dim:
-                w_mask[i] = True
-
+        rotary_dim = len(inv_freq)
         self.h_mask = nn.Parameter(
             [rotary_dim],
             name="h_mask",
@@ -245,7 +228,7 @@ class InterleavedMRope(BaseRope):
         )
 
     def forward(self, op: builder.OpBuilder, position_ids):
-        """Compute interleaved MRoPE cos/sin embeddings.
+        """Compute MRoPE cos/sin embeddings.
 
         Args:
             op: ONNX op builder.
@@ -288,7 +271,7 @@ class InterleavedMRope(BaseRope):
         cos_w = op.Gather(self.cos_cache, pos_w)
         sin_w = op.Gather(self.sin_cache, pos_w)
 
-        # Interleave: start with T, replace H and W channels
+        # Mix T, H, W channels according to subclass masks
         cos = op.Where(self.h_mask, cos_h, cos_t)
         cos = op.Where(self.w_mask, cos_w, cos)
         sin = op.Where(self.h_mask, sin_h, sin_t)
@@ -297,10 +280,76 @@ class InterleavedMRope(BaseRope):
         return cos, sin
 
 
+class ChunkedMRope(_MRopeBase):
+    """Chunked Multimodal RoPE for Qwen2.5-VL / Qwen3-VL.
+
+    Frequencies are assigned in contiguous chunks::
+
+        freq layout: [T0, T1, ..., Ts0, Hs0+1, ..., Hs0+s1, Ws0+s1+1, ..., Wend]
+
+    where ``s0, s1, s2 = mrope_section``.
+    """
+
+    def __init__(self, config: ArchitectureConfig):
+        mrope_section = config.mrope_section
+        assert mrope_section is not None
+
+        dim = int(config.head_dim * config.partial_rotary_factor)
+        rotary_dim = dim // 2
+
+        # Contiguous section masks: [T...T | H...H | W...W]
+        h_mask = np.zeros(rotary_dim, dtype=np.bool_)
+        w_mask = np.zeros(rotary_dim, dtype=np.bool_)
+        s0 = mrope_section[0]
+        s1 = mrope_section[1]
+        h_mask[s0 : s0 + s1] = True
+        w_mask[s0 + s1 :] = True
+
+        super().__init__(config, h_mask, w_mask)
+
+
+class InterleavedMRope(_MRopeBase):
+    """Interleaved Multimodal RoPE for Qwen3.5.
+
+    Frequencies are interleaved in groups of 3 (T, H, W) with any remaining
+    channels assigned to T::
+
+        freq layout: [T, H, W, T, H, W, ..., T, T]
+
+    Uses the ``mrope_section`` channel assignment to determine how many
+    channels each dimension occupies.
+    """
+
+    def __init__(self, config: ArchitectureConfig):
+        mrope_section = config.mrope_section
+        assert mrope_section is not None
+
+        dim = int(config.head_dim * config.partial_rotary_factor)
+        rotary_dim = dim // 2
+
+        # Interleaved channel masks:
+        # H channels: positions [1, 4, 7, ...] up to mrope_section[1]*3
+        # W channels: positions [2, 5, 8, ...] up to mrope_section[2]*3
+        h_mask = np.zeros(rotary_dim, dtype=np.bool_)
+        w_mask = np.zeros(rotary_dim, dtype=np.bool_)
+        h_length = mrope_section[1] * 3
+        w_length = mrope_section[2] * 3
+        for i in range(1, h_length, 3):
+            if i < rotary_dim:
+                h_mask[i] = True
+        for i in range(2, w_length, 3):
+            if i < rotary_dim:
+                w_mask[i] = True
+
+        super().__init__(config, h_mask, w_mask)
+
+
 def initialize_rope(config: ArchitectureConfig) -> nn.Module:
     """Factory function to create the appropriate RoPE variant."""
     if config.mrope_section is not None:
-        return InterleavedMRope(config)
+        if config.mrope_interleaved:
+            return InterleavedMRope(config)
+        return ChunkedMRope(config)
     if config.rope_type == "default":
         return DefaultRope(config)
     if config.rope_type == "linear":

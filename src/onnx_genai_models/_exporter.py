@@ -254,6 +254,7 @@ def _create_default_registry() -> ModelRegistry:
         Qwen3VLTextModel,
         Qwen25VLCausalLMModel,
         Qwen25VLTextModel,
+        Qwen35CausalLMModel,
         QwenCausalLMModel,
         SmolLM3CausalLMModel,
         WhisperForConditionalGeneration,
@@ -333,6 +334,7 @@ def _create_default_registry() -> ModelRegistry:
         "phi3small": Phi3SmallCausalLMModel,
         "qwen": QwenCausalLMModel,
         "qwen3": Qwen3CausalLMModel,
+        "qwen3_5": Qwen35CausalLMModel,
         "smollm3": SmolLM3CausalLMModel,
     }.items():
         reg.register(name, cls)

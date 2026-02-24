@@ -113,6 +113,8 @@ SUPPORTED_ARCHITECTURES = {
     "qwen2_moe",
     "qwen3",
     "qwen3_moe",
+    "qwen3_5",
+    "qwen3_5_moe",
     "qwen3_5_text",
     "qwen3_next",
     "qwen2_5_vl",
@@ -268,7 +270,16 @@ class ArchitectureConfig(BaseModelConfig):
 
     # attention config
     layer_types: list[str] | None = None
+    full_attention_interval: int | None = None
     sliding_window: int | None = None
+    attn_output_gate: bool = False
+
+    # Linear attention (DeltaNet) config
+    linear_conv_kernel_dim: int = 4
+    linear_key_head_dim: int | None = None
+    linear_value_head_dim: int | None = None
+    linear_num_key_heads: int | None = None
+    linear_num_value_heads: int | None = None
 
     rms_norm_eps: float = 1e-6
 
@@ -295,6 +306,8 @@ class ArchitectureConfig(BaseModelConfig):
     # MoE config
     num_local_experts: int | None = None
     num_experts_per_tok: int | None = None
+    moe_intermediate_size: int | None = None
+    shared_expert_intermediate_size: int | None = None
 
     # Vision config (for multimodal models)
     vision_hidden_size: int | None = None
@@ -319,6 +332,7 @@ class ArchitectureConfig(BaseModelConfig):
 
     # MRoPE config (for multimodal position encoding)
     mrope_section: list[int] | None = None
+    mrope_interleaved: bool = False
 
     # Standalone vision config
     image_size: int = 224
@@ -364,6 +378,7 @@ class ArchitectureConfig(BaseModelConfig):
             )
 
         rope_scaling = getattr(config, "rope_scaling", None) or {}
+        rope_parameters = getattr(config, "rope_parameters", None) or {}
         options = dict(
             head_dim=(
                 config.head_dim
@@ -391,7 +406,15 @@ class ArchitectureConfig(BaseModelConfig):
                 or getattr(config, "activation_function", None)
             ),
             layer_types=(getattr(config, "layer_types", None)),
+            full_attention_interval=(getattr(config, "full_attention_interval", None)),
             sliding_window=(getattr(config, "sliding_window", None)),
+            attn_output_gate=(getattr(config, "attn_output_gate", False)),
+            # Linear attention (DeltaNet) parameters
+            linear_conv_kernel_dim=(getattr(config, "linear_conv_kernel_dim", 4)),
+            linear_key_head_dim=(getattr(config, "linear_key_head_dim", None)),
+            linear_value_head_dim=(getattr(config, "linear_value_head_dim", None)),
+            linear_num_key_heads=(getattr(config, "linear_num_key_heads", None)),
+            linear_num_value_heads=(getattr(config, "linear_num_value_heads", None)),
             pad_token_id=(getattr(config, "pad_token_id", 0)),
             rms_norm_eps=(
                 getattr(config, "rms_norm_eps", None)
@@ -418,12 +441,14 @@ class ArchitectureConfig(BaseModelConfig):
             rope_type=(
                 rope_scaling.get("rope_type", None)
                 or rope_scaling.get("type", None)
+                or rope_parameters.get("rope_type", None)
                 or _nested_rope_type(rope_scaling, "full_attention")
                 or "default"
             ),
             rope_theta=(
                 getattr(config, "rope_theta", None)
                 or rope_scaling.get("rope_theta", None)
+                or rope_parameters.get("rope_theta", None)
                 or _nested_rope_theta(rope_scaling, "full_attention")
                 or 10_000.0
             ),
@@ -431,6 +456,7 @@ class ArchitectureConfig(BaseModelConfig):
             partial_rotary_factor=(
                 getattr(config, "partial_rotary_factor", None)
                 or rope_scaling.get("partial_rotary_factor", None)
+                or rope_parameters.get("partial_rotary_factor", None)
                 or 1.0
             ),
             rope_local_base_freq=(
@@ -456,6 +482,10 @@ class ArchitectureConfig(BaseModelConfig):
                 or getattr(config, "num_experts", None)
             ),
             num_experts_per_tok=(getattr(config, "num_experts_per_tok", None)),
+            moe_intermediate_size=(getattr(config, "moe_intermediate_size", None)),
+            shared_expert_intermediate_size=(
+                getattr(config, "shared_expert_intermediate_size", None)
+            ),
             # Encoder-specific
             type_vocab_size=getattr(config, "type_vocab_size", 0),
             # Encoder-decoder
@@ -523,9 +553,20 @@ class ArchitectureConfig(BaseModelConfig):
 
         # MRoPE section — only for composite VL models (parent_config != config)
         if parent_config is not None and parent_config is not config:
-            mrope_section = rope_scaling.get("mrope_section", None)
+            mrope_section = rope_scaling.get("mrope_section", None) or rope_parameters.get(
+                "mrope_section", None
+            )
             if mrope_section is not None:
                 vision_fields["mrope_section"] = mrope_section
+
+        # MRoPE interleaved (e.g. Qwen3.5 via rope_parameters)
+        mrope_interleaved = rope_parameters.get("mrope_interleaved", False)
+        if mrope_interleaved:
+            options["mrope_interleaved"] = True
+            # Also extract mrope_section for non-VL models
+            rp_mrope_section = rope_parameters.get("mrope_section", None)
+            if rp_mrope_section is not None and "mrope_section" not in options:
+                options["mrope_section"] = rp_mrope_section
 
         # LoRA config (e.g. Phi4-MM)
         vision_lora = getattr(config, "vision_lora", None)
