@@ -183,11 +183,16 @@ def _save_package(
         external_data=args.external_data,
         max_shard_size_bytes=max_shard_size_bytes,
         components=components,
+        check_weights=not args.no_weights,
     )
-    for name in pkg:
-        if components is not None and not components(name):
-            continue
-        print(f"Saved {name} to {os.path.join(output_dir, f'{name}.onnx')}")
+    selected = [name for name in pkg if components is None or components(name)]
+    use_subfolders = len(selected) > 1
+    for name in selected:
+        if use_subfolders:
+            path = os.path.join(output_dir, name, "model.onnx")
+        else:
+            path = os.path.join(output_dir, "model.onnx")
+        print(f"Saved {name} to {path}")
 
 
 def _cmd_list(args: argparse.Namespace) -> None:

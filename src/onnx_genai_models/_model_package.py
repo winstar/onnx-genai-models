@@ -63,6 +63,7 @@ class ModelPackage(UserDict[str, ir.Model]):
         max_shard_size_bytes: int | None = None,
         components: Callable[[str], bool] | None = None,
         progress_bar: bool = True,
+        check_weights: bool = True,
     ) -> None:
         """Save all component models to a directory.
 
@@ -88,10 +89,14 @@ class ModelPackage(UserDict[str, ir.Model]):
 
             progress_bar: Whether to display a tqdm progress bar while
                 saving tensors.  Defaults to ``True``.
+            check_weights: Whether to verify that all initializers have
+                weight data before saving.  Defaults to ``True``.
+                Set to ``False`` when saving skeleton models without weights.
 
         Raises:
             ValueError: If *external_data* is not ``"onnx"`` or
-                ``"safetensors"``.
+                ``"safetensors"``, or if *check_weights* is ``True`` and
+                any initializer is missing its ``const_value``.
         """
         if external_data not in {"onnx", "safetensors"}:
             raise ValueError(
@@ -109,6 +114,8 @@ class ModelPackage(UserDict[str, ir.Model]):
         use_subfolders = len(selected) > 1
 
         for name, model in selected.items():
+            if check_weights:
+                _check_weights(name, model)
             if use_subfolders:
                 model_dir = os.path.join(directory, name)
                 os.makedirs(model_dir, exist_ok=True)
@@ -235,6 +242,21 @@ def _make_progress_callback():
         )
 
     return callback
+
+
+def _check_weights(component_name: str, model: ir.Model) -> None:
+    """Raise if any initializer is missing its weight data."""
+    unset = [
+        name for name, init in model.graph.initializers.items() if init.const_value is None
+    ]
+    if unset:
+        examples = ", ".join(f"'{n}'" for n in unset[:5])
+        suffix = f" (and {len(unset) - 5} more)" if len(unset) > 5 else ""
+        raise ValueError(
+            f"Component '{component_name}' has {len(unset)} initializer(s) "
+            f"without weights: {examples}{suffix}. "
+            f"Ensure all weights are loaded before saving."
+        )
 
 
 def _apply_weights_to_model(model: ir.Model, state_dict: dict[str, torch.Tensor]) -> None:

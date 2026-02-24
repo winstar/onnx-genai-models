@@ -91,7 +91,7 @@ class TestModelPackageSaveLoad:
         module = CausalLMModel(config)
         pkg = build_from_module(module, config)
 
-        pkg.save(str(tmp_path))
+        pkg.save(str(tmp_path), check_weights=False)
         loaded = ModelPackage.load(str(tmp_path))
 
         assert len(loaded) == 1
@@ -195,7 +195,7 @@ class TestBuildPackageFromModule:
         module = CausalLMModel(config)
         pkg = build_from_module(module, config)
 
-        pkg.save(str(tmp_path))
+        pkg.save(str(tmp_path), check_weights=False)
         loaded = ModelPackage.load(str(tmp_path))
 
         assert len(loaded) == 1
@@ -236,7 +236,7 @@ class TestMultiModalPackageIntegration:
         task = VisionLanguageTask()
         pkg = task.build(module, config)
 
-        pkg.save(str(tmp_path))
+        pkg.save(str(tmp_path), check_weights=False)
         loaded = ModelPackage.load(str(tmp_path))
         assert len(loaded) == len(pkg)
         assert loaded["model"].graph.num_nodes() == pkg["model"].graph.num_nodes()
