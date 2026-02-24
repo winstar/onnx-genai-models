@@ -672,7 +672,7 @@ def build_diffusers_pipeline(
             package[component_name] = sub_pkg["model"]
         else:
             for sub_name, sub_model in sub_pkg.items():
-                sub_model.graph.name = f"{model_id}/{component_name}/{sub_name}"
+                sub_model.graph.name = f"{model_id}/{component_name}_{sub_name}"
                 package[f"{component_name}_{sub_name}"] = sub_model
 
         if load_weights:
