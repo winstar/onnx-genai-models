@@ -392,8 +392,11 @@ class Qwen25VLVisionModel(nn.Module):
     rotary-embedded transformer blocks with windowed/full attention,
     and spatial merge.
 
-    The windowed attention pattern is controlled by switching between
-    two sets of cu_seqlens (windowed vs full-image) per block.
+    Accepts ``pixel_values`` and ``image_grid_thw`` (matching ORT GenAI's
+    ``QwenImageProcessor`` output) and computes all derived values
+    internally: cu_seqlens, cu_window_seqlens, window_index, rotary
+    position IDs, and the window reordering/reverse-reordering of
+    hidden states.
 
     Args:
         depth: Number of transformer blocks.
@@ -406,6 +409,7 @@ class Qwen25VLVisionModel(nn.Module):
         out_hidden_size: Output dimension after merger (default: hidden_size).
         spatial_merge_size: Merge factor for patch merger (default: 2).
         fullatt_block_indexes: Block indices that use full-image attention.
+        window_size: Window size in pixels for windowed attention (default: 112).
     """
 
     def __init__(
@@ -420,10 +424,16 @@ class Qwen25VLVisionModel(nn.Module):
         out_hidden_size: int | None = None,
         spatial_merge_size: int = 2,
         fullatt_block_indexes: list[int] | None = None,
+        window_size: int = 112,
     ):
         super().__init__()
         self._fullatt_block_indexes = set(fullatt_block_indexes or [])
         self._spatial_merge_size = spatial_merge_size
+        self._patch_size = patch_size
+        self._hidden_size = hidden_size
+        smu = spatial_merge_size * spatial_merge_size
+        self._spatial_merge_unit = smu
+        self._vit_merger_window_size = window_size // spatial_merge_size // patch_size
 
         self.patch_embed = Qwen25VLPatchEmbed(
             patch_size=patch_size,
@@ -448,28 +458,227 @@ class Qwen25VLVisionModel(nn.Module):
             spatial_merge_size=spatial_merge_size,
         )
 
+    def _compute_rotary_pos_ids(self, op, T, H, W):  # noqa: N803
+        """Compute 2D rotary position IDs with spatial-merge permutation.
+
+        Returns ``(T*H*W, 2)`` INT64 with ``[h_pos, w_pos]`` per patch,
+        ordered by spatial-merge groups.
+        """
+        ms = self._spatial_merge_size
+
+        # H_m = H // ms, W_m = W // ms (merged grid dimensions)
+        H_m = op.Div(H, op.Constant(value_int=ms))  # noqa: N806
+        W_m = op.Div(W, op.Constant(value_int=ms))  # noqa: N806
+
+        # h positions: arange(H) expanded to (H, W)
+        h_range = op.Range(op.Constant(value_int=0), op.Squeeze(H), op.Constant(value_int=1))
+        w_range = op.Range(op.Constant(value_int=0), op.Squeeze(W), op.Constant(value_int=1))
+
+        # Outer expand: (H, 1) x (1, W) -> (H, W) via Add with zeros
+        h_2d = op.Unsqueeze(h_range, [1])  # (H, 1)
+        w_2d = op.Unsqueeze(w_range, [0])  # (1, W)
+        zero_w = op.Mul(w_2d, op.Constant(value_int=0))
+        zero_h = op.Mul(h_2d, op.Constant(value_int=0))
+        h_grid = op.Add(h_2d, zero_w)  # (H, W)
+        w_grid = op.Add(zero_h, w_2d)  # (H, W)
+
+        # Spatial-merge permutation: (H, W) -> (H_m, ms, W_m, ms)
+        # -> transpose to (H_m, W_m, ms, ms) -> flatten to (H*W,)
+        shape_4d = op.Concat(
+            op.Reshape(H_m, [1]),
+            op.Constant(value_ints=[ms]),
+            op.Reshape(W_m, [1]),
+            op.Constant(value_ints=[ms]),
+            axis=0,
+        )
+        h_grid = op.Reshape(h_grid, shape_4d)
+        h_grid = op.Transpose(h_grid, perm=[0, 2, 1, 3])
+        h_grid = op.Reshape(h_grid, [-1])
+
+        w_grid = op.Reshape(w_grid, shape_4d)
+        w_grid = op.Transpose(w_grid, perm=[0, 2, 1, 3])
+        w_grid = op.Reshape(w_grid, [-1])
+
+        # Stack to (H*W, 2) and repeat T times
+        h_col = op.Unsqueeze(h_grid, [1])  # (H*W, 1)
+        w_col = op.Unsqueeze(w_grid, [1])  # (H*W, 1)
+        pos_ids = op.Concat(h_col, w_col, axis=1)  # (H*W, 2)
+        tile_t = op.Concat(T, op.Constant(value_ints=[1]), axis=0)
+        pos_ids = op.Tile(pos_ids, tile_t)  # (T*H*W, 2)
+
+        return pos_ids
+
+    def _compute_window_index(self, op, T, H, W):  # noqa: N803
+        """Compute window reordering index and windowed cu_seqlens.
+
+        Returns:
+            window_index: ``(total_merged,)`` INT64 permutation.
+            cu_window_seqlens: ``(num_segments + 1,)`` INT64 cumulative
+                per-window patch counts.
+        """
+        ms = self._spatial_merge_size
+        smu = self._spatial_merge_unit
+        ws = self._vit_merger_window_size
+
+        # Merged grid dimensions
+        llm_h = op.Div(H, op.Constant(value_int=ms))
+        llm_w = op.Div(W, op.Constant(value_int=ms))
+
+        # Total merged tokens
+        total_merged = op.Mul(op.Mul(T, llm_h), llm_w)
+
+        # Create index array: Range(0, total_merged)
+        indices = op.Range(
+            op.Constant(value_int=0),
+            op.Squeeze(total_merged),
+            op.Constant(value_int=1),
+        )
+        # Reshape to (T, llm_h, llm_w)
+        shape_3d = op.Concat(T, op.Reshape(llm_h, [1]), op.Reshape(llm_w, [1]), axis=0)
+        indices = op.Reshape(indices, shape_3d)
+
+        # Compute padding to make llm_h/llm_w divisible by window_size
+        ws_c = op.Constant(value_int=ws)
+        pad_h = op.Sub(ws_c, op.Mod(llm_h, ws_c))
+        pad_w = op.Sub(ws_c, op.Mod(llm_w, ws_c))
+
+        # Pad: [0,0,0, 0,pad_h,pad_w] — pad at end of dim1 and dim2
+        # ONNX Pad pads format: [d0_begin, d1_begin, d2_begin, d0_end, d1_end, d2_end]
+        pads = op.Concat(
+            op.Constant(value_ints=[0, 0, 0, 0]),
+            op.Reshape(pad_h, [1]),
+            op.Reshape(pad_w, [1]),
+            axis=0,
+        )
+        padded = op.Pad(
+            indices,
+            pads,
+            op.Constant(value_int=-100),
+        )
+        # padded shape: (T, llm_h + pad_h, llm_w + pad_w)
+
+        # Number of windows per dimension
+        padded_h = op.Add(llm_h, pad_h)
+        padded_w = op.Add(llm_w, pad_w)
+        num_wh = op.Div(padded_h, ws_c)
+        num_ww = op.Div(padded_w, ws_c)
+
+        # Reshape into windows: (T, num_wh, ws, num_ww, ws)
+        shape_5d = op.Concat(
+            T,
+            op.Reshape(num_wh, [1]),
+            op.Constant(value_ints=[ws]),
+            op.Reshape(num_ww, [1]),
+            op.Constant(value_ints=[ws]),
+            axis=0,
+        )
+        padded = op.Reshape(padded, shape_5d)
+
+        # Transpose to group windows: (T, num_wh, num_ww, ws, ws)
+        padded = op.Transpose(padded, perm=[0, 1, 3, 2, 4])
+
+        # Reshape to (T * num_wh * num_ww, ws * ws) for per-window processing
+        num_windows = op.Mul(op.Mul(T, num_wh), num_ww)
+        ws_sq = op.Constant(value_ints=[ws * ws])
+        shape_2d = op.Concat(op.Reshape(num_windows, [1]), ws_sq, axis=0)
+        padded = op.Reshape(padded, shape_2d)
+
+        # Valid mask: not equal to -100
+        valid = op.Not(op.Equal(padded, op.Constant(value_int=-100)))
+
+        # Per-window token counts
+        valid_int = op.Cast(valid, to=7)  # INT64
+        seqlens = op.ReduceSum(valid_int, [1], keepdims=False)
+
+        # Extract valid indices (filter out -100)
+        flat_padded = op.Reshape(padded, [-1])
+        flat_valid = op.Reshape(valid, [-1])
+        window_index = op.Compress(flat_padded, flat_valid)
+
+        # cu_window_seqlens (in actual patch count)
+        seqlens_actual = op.Mul(seqlens, op.Constant(value_int=smu))
+        cu_window = op.CumSum(seqlens_actual, op.Constant(value_int=0))
+        # Prepend 0: Pad with [1, 0]
+        cu_window = op.Pad(
+            cu_window,
+            op.Constant(value_ints=[1, 0]),
+            op.Constant(value_int=0),
+        )
+
+        return window_index, cu_window
+
+    def _compute_cu_seqlens(self, op, T, H, W):  # noqa: N803
+        """Compute full-attention cu_seqlens (per temporal frame).
+
+        Returns ``(T + 1,)`` INT64: ``[0, H*W, 2*H*W, ..., T*H*W]``.
+        """
+        hw = op.Mul(H, W)
+        T_plus_1 = op.Add(T, op.Constant(value_ints=[1]))  # noqa: N806
+        frame_range = op.Range(
+            op.Constant(value_int=0),
+            op.Squeeze(T_plus_1),
+            op.Constant(value_int=1),
+        )
+        cu_seqlens = op.Mul(frame_range, op.Squeeze(hw))
+        return cu_seqlens
+
     def forward(
         self,
         op: builder.OpBuilder,
         pixel_values,
-        cu_seqlens,
-        cu_window_seqlens,
-        rotary_pos_ids,
+        image_grid_thw,
     ):
         """Forward pass of the vision encoder.
 
         Args:
             pixel_values: Flattened patches ``(total_patches, C * T_p * P * P)``.
-            cu_seqlens: Full-image cumulative sequence lengths.
-            cu_window_seqlens: Windowed cumulative sequence lengths.
-            rotary_pos_ids: ``(total_patches, 2)`` with [h_pos, w_pos].
+            image_grid_thw: ``(num_images, 3)`` INT64 with ``[T, H, W]``
+                per image.  Only the first image is used (single-image mode).
 
         Returns:
             image_features: ``(num_merged_patches, out_hidden_size)``.
         """
+        smu = self._spatial_merge_unit
+
+        # Extract T, H, W for first image
+        thw = op.Gather(image_grid_thw, [0], axis=0)  # (1, 3)
+        thw = op.Squeeze(thw, [0])  # (3,)
+        T = op.Gather(thw, [0])  # (1,)  # noqa: N806
+        H = op.Gather(thw, [1])  # noqa: N806
+        W = op.Gather(thw, [2])  # noqa: N806
+
+        # 1. Patch embedding
         hidden_states = self.patch_embed(op, pixel_values)
+
+        # 2. Compute rotary position IDs and embeddings
+        rotary_pos_ids = self._compute_rotary_pos_ids(op, T, H, W)
+
+        # 3. Compute window index and cu_seqlens
+        window_index, cu_window_seqlens = self._compute_window_index(op, T, H, W)
+        cu_seqlens = self._compute_cu_seqlens(op, T, H, W)
+
+        # 4. Reorder hidden_states by window_index at merge-unit level
+        seq_len = op.Shape(hidden_states, start=0, end=1)
+        num_merged = op.Div(seq_len, op.Constant(value_ints=[smu]))
+        hidden_dim = op.Shape(hidden_states, start=1, end=2)
+        shape_3d = op.Concat(num_merged, op.Constant(value_ints=[smu]), hidden_dim, axis=0)
+        hidden_states = op.Reshape(hidden_states, shape_3d)
+        hidden_states = op.Gather(hidden_states, window_index, axis=0)
+        hidden_states = op.Reshape(
+            hidden_states,
+            op.Concat(op.Constant(value_ints=[-1]), hidden_dim, axis=0),
+        )
+
+        # 5. Reorder rotary_pos_ids by window_index at merge-unit level
+        pos_shape_3d = op.Concat(num_merged, op.Constant(value_ints=[smu, 2]), axis=0)
+        rotary_pos_ids = op.Reshape(rotary_pos_ids, pos_shape_3d)
+        rotary_pos_ids = op.Gather(rotary_pos_ids, window_index, axis=0)
+        rotary_pos_ids = op.Reshape(rotary_pos_ids, [-1, 2])
+
+        # 6. Compute cos/sin from reordered position IDs
         cos, sin = self.rotary_pos_emb(op, rotary_pos_ids)
 
+        # 7. Run transformer blocks
         for layer_idx, block in enumerate(self.blocks):
             if layer_idx in self._fullatt_block_indexes:
                 block_cu_seqlens = cu_seqlens
@@ -484,7 +693,21 @@ class Qwen25VLVisionModel(nn.Module):
                 sin=sin,
             )
 
-        return self.merger(op, hidden_states)
+        # 8. Spatial merge
+        merged = self.merger(op, hidden_states)
+
+        # 9. Reverse reorder: argsort(window_index) via TopK
+        k = op.Shape(window_index, start=0, end=1)
+        _sorted_vals, reverse_index = op.TopK(
+            op.Cast(window_index, to=1),  # TopK needs float input
+            k,
+            largest=0,
+            sorted=1,
+            _outputs=["_sorted", "reverse_idx"],
+        )
+        merged = op.Gather(merged, reverse_index, axis=0)
+
+        return merged
 
     def preprocess_weights(self, state_dict):
         """Map HF weight names to ONNX parameter names."""

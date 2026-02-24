@@ -249,10 +249,9 @@ class Qwen25VLVisionLanguageTask(VisionLanguageTask):
         config: ArchitectureConfig,
         opset_version: int,
     ) -> ir.Model:
-        """Build Qwen2.5-VL vision encoder with packed-attention inputs."""
+        """Build Qwen2.5-VL vision encoder with image_grid_thw input."""
         total_patches = ir.SymbolicDim("total_patches")
-        num_sub_seqs_plus_1 = ir.SymbolicDim("num_sub_seqs_plus_1")
-        num_windows_plus_1 = ir.SymbolicDim("num_windows_plus_1")
+        num_images = ir.SymbolicDim("num_images")
 
         patch_size = config.vision_patch_size or 14
         temporal_patch_size = config.temporal_patch_size
@@ -264,23 +263,13 @@ class Qwen25VLVisionLanguageTask(VisionLanguageTask):
             shape=ir.Shape([total_patches, pixel_dim]),
             type=ir.TensorType(config.dtype),
         )
-        cu_seqlens = ir.Value(
-            name="cu_seqlens",
-            shape=ir.Shape([num_sub_seqs_plus_1]),
-            type=ir.TensorType(ir.DataType.INT64),
-        )
-        cu_window_seqlens = ir.Value(
-            name="cu_window_seqlens",
-            shape=ir.Shape([num_windows_plus_1]),
-            type=ir.TensorType(ir.DataType.INT64),
-        )
-        rotary_pos_ids = ir.Value(
-            name="rotary_pos_ids",
-            shape=ir.Shape([total_patches, 2]),
+        image_grid_thw = ir.Value(
+            name="image_grid_thw",
+            shape=ir.Shape([num_images, 3]),
             type=ir.TensorType(ir.DataType.INT64),
         )
 
-        graph_inputs = [pixel_values, cu_seqlens, cu_window_seqlens, rotary_pos_ids]
+        graph_inputs = [pixel_values, image_grid_thw]
 
         graph, graph_builder = _make_graph(graph_inputs, opset_version, name="vision")
         op = graph_builder.op
@@ -288,9 +277,7 @@ class Qwen25VLVisionLanguageTask(VisionLanguageTask):
         image_features = vision(
             op,
             pixel_values=pixel_values,
-            cu_seqlens=cu_seqlens,
-            cu_window_seqlens=cu_window_seqlens,
-            rotary_pos_ids=rotary_pos_ids,
+            image_grid_thw=image_grid_thw,
         )
 
         image_features.name = "image_features"

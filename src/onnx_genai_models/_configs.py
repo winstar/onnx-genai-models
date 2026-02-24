@@ -313,6 +313,7 @@ class ArchitectureConfig(BaseModelConfig):
     vision_num_position_embeddings: int | None = None
     deepstack_visual_indexes: list[int] | None = None
     fullatt_block_indexes: list[int] | None = None
+    window_size: int = 112
 
     # MRoPE config (for multimodal position encoding)
     mrope_section: list[int] | None = None
@@ -576,6 +577,7 @@ class ArchitectureConfig(BaseModelConfig):
                 vision_num_position_embeddings=flat.get("num_position_embeddings"),
                 deepstack_visual_indexes=flat.get("deepstack_visual_indexes"),
                 fullatt_block_indexes=flat.get("fullatt_block_indexes"),
+                window_size=flat.get("window_size", 112),
                 mm_tokens_per_image=flat.get("mm_tokens_per_image"),
                 image_token_id=flat.get("image_token_id"),
                 image_crop_size=flat.get("image_crop_size"),

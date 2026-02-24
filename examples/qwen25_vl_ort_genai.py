@@ -305,7 +305,9 @@ def generate_with_image(
             ],
         }
     ]
-    text = hf_processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    text = hf_processor.apply_chat_template(
+        messages, tokenize=False, add_generation_prompt=True
+    )
     hf_out = hf_processor(text=text, images=[pil_image], return_tensors="pt")
 
     pixel_values_np = hf_out["pixel_values"].numpy().astype(np.float32)
@@ -383,7 +385,9 @@ def _compute_vision_inputs(grid_thw, image_processor):
 
     # --- window_index and cu_window_seqlens ---
     # Mirrors Qwen2_5_VisionTransformerPretrainedModel.get_window_index()
-    window_size = getattr(image_processor, "merge_size", 2) * 7  # window_size = merge_size * 7 = 14
+    window_size = (
+        getattr(image_processor, "merge_size", 2) * 7
+    )  # window_size = merge_size * 7 = 14
     window_index_list = []
     cu_window_seqlens_list = [0]
     offset = 0
@@ -399,12 +403,24 @@ def _compute_vision_inputs(grid_thw, image_processor):
             nw_w = wi // window_size
             window_patches = window_size * window_size
             # Build index to reorder patches into windows
-            idx = np.arange(num_blocks).reshape(ti, hi // spatial_merge_size, wi // spatial_merge_size)
-            idx = idx.reshape(ti, nw_h, window_size // spatial_merge_size, nw_w, window_size // spatial_merge_size)
-            idx = idx.transpose(0, 1, 3, 2, 4).reshape(-1, window_patches // spatial_merge_unit)
+            idx = np.arange(num_blocks).reshape(
+                ti, hi // spatial_merge_size, wi // spatial_merge_size
+            )
+            idx = idx.reshape(
+                ti,
+                nw_h,
+                window_size // spatial_merge_size,
+                nw_w,
+                window_size // spatial_merge_size,
+            )
+            idx = idx.transpose(0, 1, 3, 2, 4).reshape(
+                -1, window_patches // spatial_merge_unit
+            )
             for win in idx:
                 window_index_list.extend((win + offset).tolist())
-                cu_window_seqlens_list.append(cu_window_seqlens_list[-1] + len(win) * spatial_merge_unit)
+                cu_window_seqlens_list.append(
+                    cu_window_seqlens_list[-1] + len(win) * spatial_merge_unit
+                )
         else:
             # Full attention (no windowing)
             window_index_list.extend(list(range(offset, offset + num_blocks)))

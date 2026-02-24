@@ -204,9 +204,7 @@ class Qwen25VLVisionEncoderModel(nn.Module):
 
     Inputs:
         - pixel_values: (total_patches, C*T_p*P*P) — flattened patches
-        - cu_seqlens: (num_sub_seqs + 1,) — cumulative sequence lengths
-        - cu_window_seqlens: (num_windows + 1,) — windowed attention boundaries
-        - rotary_pos_ids: (total_patches, 2) — 2D spatial position IDs
+        - image_grid_thw: (num_images, 3) INT64 — [T, H, W] per image
     Output:
         - image_features: (num_merged_patches, out_hidden_size)
 
@@ -229,22 +227,19 @@ class Qwen25VLVisionEncoderModel(nn.Module):
             out_hidden_size=config.vision_out_hidden_size or config.hidden_size,
             spatial_merge_size=config.spatial_merge_size,
             fullatt_block_indexes=config.fullatt_block_indexes,
+            window_size=config.window_size,
         )
 
     def forward(
         self,
         op: builder.OpBuilder,
         pixel_values,
-        cu_seqlens,
-        cu_window_seqlens,
-        rotary_pos_ids,
+        image_grid_thw,
     ):
         image_features = self.visual(
             op,
             pixel_values,
-            cu_seqlens,
-            cu_window_seqlens,
-            rotary_pos_ids,
+            image_grid_thw,
         )
         return image_features
 
