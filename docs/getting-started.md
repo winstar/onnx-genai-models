@@ -33,11 +33,9 @@ pip install -e ".[testing]"
 
 ```python
 from onnx_genai_models import build
-import onnx_ir as ir
 
 pkg = build("meta-llama/Llama-3.2-1B")
-model = pkg["model"]
-ir.save(model, "llama-3.2-1b.onnx", external_data="llama-3.2-1b.onnx.data")
+pkg.save("output/llama-3.2-1b/")
 ```
 
 ### Build from a custom module

@@ -13,7 +13,7 @@ Example::
 
     pkg = build("meta-llama/Llama-3-8B")
     pkg["model"]              # ir.Model
-    pkg.save("/output/llama/")  # saves model.onnx
+    pkg.save("/output/llama/")  # saves model.onnx + model.onnx.data
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from collections import UserDict
 
 import onnx_ir as ir
 import torch
+import tqdm
 from onnx_ir import tensor_adapters
 
 logger = logging.getLogger(__name__)
@@ -53,18 +54,51 @@ class ModelPackage(UserDict[str, ir.Model]):
 
     # -- Persistence -------------------------------------------------------
 
-    def save(self, directory: str) -> None:
+    def save(
+        self,
+        directory: str,
+        *,
+        external_data: str = "onnx",
+        max_shard_size_bytes: int | None = None,
+        progress_bar: bool = True,
+    ) -> None:
         """Save all component models to a directory.
 
         Each model is saved as ``{name}.onnx`` in the directory.
 
         Args:
             directory: Path to the output directory (created if needed).
+            external_data: External data format. ``"onnx"`` (default) saves
+                weights to ``{name}.onnx.data``. ``"safetensors"`` saves
+                weights in safetensors format.
+            max_shard_size_bytes: Maximum shard size in bytes for safetensors
+                format.  Only used when *external_data* is ``"safetensors"``.
+            progress_bar: Whether to display a tqdm progress bar while
+                saving tensors.  Defaults to ``True``.
+
+        Raises:
+            ValueError: If *external_data* is not ``"onnx"`` or
+                ``"safetensors"``.
         """
+        if external_data not in {"onnx", "safetensors"}:
+            raise ValueError(
+                f"Unknown external_data format {external_data!r}. "
+                "Expected 'onnx' or 'safetensors'."
+            )
         os.makedirs(directory, exist_ok=True)
+        callback = _make_progress_callback() if progress_bar else None
         for name, model in self.data.items():
             path = os.path.join(directory, f"{name}.onnx")
-            ir.save(model, path)
+            if external_data == "safetensors":
+                ir.save_safetensors(
+                    model,
+                    path,
+                    max_shard_size_bytes=max_shard_size_bytes,
+                    callback=callback,
+                )
+            else:
+                data_name = f"{name}.onnx.data"
+                ir.save(model, path, external_data=data_name, callback=callback)
 
     @classmethod
     def load(cls, directory: str) -> ModelPackage:
@@ -143,6 +177,26 @@ class ModelPackage(UserDict[str, ir.Model]):
         if unmatched:
             for model in self.data.values():
                 _apply_weights_to_model(model, unmatched)
+
+
+def _make_progress_callback():
+    """Create a tqdm progress-bar callback for ``ir.save``."""
+    pbar = tqdm.tqdm()
+    total_set = False
+
+    def callback(
+        tensor: ir.TensorProtocol, metadata: ir.external_data.CallbackInfo
+    ) -> None:
+        nonlocal total_set
+        if not total_set:
+            pbar.total = metadata.total
+            total_set = True
+        pbar.update()
+        pbar.set_description(
+            f"Saving {tensor.name} ({tensor.dtype.short_name()}, {tensor.shape})"
+        )
+
+    return callback
 
 
 def _apply_weights_to_model(model: ir.Model, state_dict: dict[str, torch.Tensor]) -> None:

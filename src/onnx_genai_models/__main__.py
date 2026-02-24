@@ -62,41 +62,6 @@ def _load_weights_from_dir(model_dir: str) -> dict[str, torch.Tensor]:
     return state_dict
 
 
-def _save_model(
-    model: ir.Model,
-    model_path: str,
-    external_data_format: str,
-    max_shard_size: str | None,
-) -> None:
-    """Save an ONNX model with the specified external data format."""
-    with tqdm.tqdm() as pbar:
-        total_set = False
-
-        def callback(
-            tensor: ir.TensorProtocol, metadata: ir.external_data.CallbackInfo
-        ) -> None:
-            nonlocal total_set
-            if not total_set:
-                pbar.total = metadata.total
-                total_set = True
-            pbar.update()
-            pbar.set_description(
-                f"Saving {tensor.name} ({tensor.dtype.short_name()}, {tensor.shape}) at offset {metadata.offset}"
-            )
-
-        if external_data_format == "safetensors":
-            max_shard_size_bytes = _parse_size(max_shard_size) if max_shard_size else None
-            ir.save_safetensors(
-                model,
-                model_path,
-                max_shard_size_bytes=max_shard_size_bytes,
-                callback=callback,
-            )
-        else:
-            data_name = os.path.basename(model_path) + ".data"
-            ir.save(model, model_path, external_data=data_name, callback=callback)
-
-
 def _apply_optimize(model: ir.Model, optimize: str | None) -> None:
     """Apply rewrite rules if --optimize is specified."""
     if not optimize:
@@ -206,21 +171,21 @@ def _save_package(
     pkg, output_dir: str, args, optimize: str | None, component_filter: str | None
 ) -> None:
     """Save a ModelPackage to disk, applying optimizations."""
-    if len(pkg) > 1:
-        for name, model in pkg.items():
-            if component_filter and name != component_filter:
-                continue
-            _apply_optimize(model, optimize)
-            model_path = os.path.join(output_dir, f"{name}.onnx")
-            _save_model(model, model_path, args.external_data, args.max_shard_size)
-            print(f"Saved {name} to {model_path}")
-    else:
-        # Single component — save as model.onnx
-        model = next(iter(pkg.values()))
+    for name, model in pkg.items():
+        if component_filter and name != component_filter:
+            continue
         _apply_optimize(model, optimize)
-        model_path = os.path.join(output_dir, "model.onnx")
-        _save_model(model, model_path, args.external_data, args.max_shard_size)
-        print(f"Model saved to {model_path}")
+
+    max_shard_size_bytes = _parse_size(args.max_shard_size) if args.max_shard_size else None
+    pkg.save(
+        output_dir,
+        external_data=args.external_data,
+        max_shard_size_bytes=max_shard_size_bytes,
+    )
+    for name in pkg:
+        if component_filter and name != component_filter:
+            continue
+        print(f"Saved {name} to {os.path.join(output_dir, f'{name}.onnx')}")
 
 
 def _cmd_list(args: argparse.Namespace) -> None:
