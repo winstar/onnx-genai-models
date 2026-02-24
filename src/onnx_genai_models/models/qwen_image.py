@@ -37,6 +37,22 @@ class _Linear(nn.Module):
         return op.Add(op.MatMul(x, op.Transpose(self.weight, perm=[1, 0])), self.bias)
 
 
+class _LayerNormNoAffine(nn.Module):
+    """Layer Normalization without learnable affine parameters.
+
+    Used in AdaLayerNorm where scale/shift come from the modulation projection,
+    matching ``nn.LayerNorm(elementwise_affine=False)`` in HF.
+    """
+
+    def __init__(self, dim: int, eps: float = 1e-5):
+        super().__init__()
+        self._eps = eps
+
+    def forward(self, op, x):
+        # LayerNormalization without scale/bias inputs normalizes and returns
+        return op.LayerNormalization(x, axis=-1, epsilon=self._eps)
+
+
 class _LayerNorm(nn.Module):
     """Simple Layer Normalization."""
 
@@ -87,11 +103,14 @@ class _TimestepEmbedding(nn.Module):
 
 
 class _AdaLayerNormOutput(nn.Module):
-    """Final adaptive layer norm with scale+shift from timestep embedding."""
+    """Final adaptive layer norm with scale+shift from timestep embedding.
+
+    Uses non-affine LayerNorm (matching HF ``AdaLayerNormContinuous(elementwise_affine=False)``).
+    """
 
     def __init__(self, hidden_size: int, eps: float = 1e-6):
         super().__init__()
-        self.norm = _LayerNorm(hidden_size, eps=eps)
+        self.norm = _LayerNormNoAffine(hidden_size, eps=eps)
         self.linear = _Linear(hidden_size, hidden_size * 2)
 
     def forward(self, op, hidden_states, timestep_emb):
@@ -106,15 +125,15 @@ class _AdaLayerNormOutput(nn.Module):
 
 
 class _RMSNormQK(nn.Module):
-    """RMS normalization for QK (used in QwenImage attention)."""
+    """RMS normalization for QK with learnable weight (used in QwenImage attention)."""
 
     def __init__(self, dim: int, eps: float = 1e-6):
         super().__init__()
-        self._dim = dim
+        self.weight = nn.Parameter((dim,))
         self._eps = eps
 
     def forward(self, op, x):
-        return op.RMSNormalization(x, axis=-1, epsilon=self._eps, stash_type=1)
+        return op.RMSNormalization(x, self.weight, axis=-1, epsilon=self._eps, stash_type=1)
 
 
 class _RMSNorm(nn.Module):
@@ -303,15 +322,15 @@ class _QwenImageTransformerBlock(nn.Module):
         # Image stream modulation: nn.Sequential([SiLU, Linear(dim, 6*dim)])
         # Matches HF nn.Sequential(nn.SiLU(), nn.Linear(...)) → img_mod.1.weight
         self.img_mod = nn.Sequential([_SiLU(), _Linear(dim, 6 * dim)])
-        self.img_norm1 = _LayerNorm(dim, eps=eps)
+        self.img_norm1 = _LayerNormNoAffine(dim, eps=eps)
         self.attn = _QwenImageJointAttention(dim, num_heads, head_dim, eps=eps)
-        self.img_norm2 = _LayerNorm(dim, eps=eps)
+        self.img_norm2 = _LayerNormNoAffine(dim, eps=eps)
         self.img_mlp = _GeluApproxFFN(dim)
 
         # Text stream modulation
         self.txt_mod = nn.Sequential([_SiLU(), _Linear(dim, 6 * dim)])
-        self.txt_norm1 = _LayerNorm(dim, eps=eps)
-        self.txt_norm2 = _LayerNorm(dim, eps=eps)
+        self.txt_norm1 = _LayerNormNoAffine(dim, eps=eps)
+        self.txt_norm2 = _LayerNormNoAffine(dim, eps=eps)
         self.txt_mlp = _GeluApproxFFN(dim)
 
     def forward(self, op, img_hidden, txt_hidden, temb):
@@ -438,7 +457,7 @@ class QwenImageTransformer2DModel(nn.Module):
 
         # Double-stream transformer blocks
         for block in self.transformer_blocks:
-            txt, hidden_states = block(op, hidden_states, txt, temb)
+            hidden_states, txt = block(op, hidden_states, txt, temb)
 
         # Output: AdaLN + projection
         hidden_states = self.norm_out(op, hidden_states, temb)
