@@ -176,6 +176,80 @@ k_tensor = op.Constant(value_ints=[self.top_k])
 op.TopK(logits, k_tensor, axis=-1)
 ```
 
+## Qwen3.5-MoE: Hybrid Attention + MoE
+
+Qwen3.5-MoE combines the hybrid DeltaNet/full-attention architecture of
+Qwen3.5 dense with MoE FFN layers instead of a dense MLP.
+
+### Architecture
+
+```
+Qwen35MoEDecoderLayer
+ ├── OffsetRMSNorm (input_layernorm)
+ ├── GatedDeltaNet / Qwen35Attention (per layer_types)
+ ├── OffsetRMSNorm (post_attention_layernorm)
+ └── Qwen35MoEBlock
+      ├── TopKGate (router)
+      ├── Experts[0..N-1] (standard MLP: gate/up/down with SiLU)
+      ├── SharedExpert (MLP: gate/up/down with SiLU)
+      └── shared_expert_gate → sigmoid scalar
+```
+
+### Classes
+
+| Class | File | Purpose |
+|-------|------|---------|
+| `Qwen35MoEBlock` | `models/qwen.py` | MoE block with routed + shared experts |
+| `Qwen35MoEDecoderLayer` | `models/qwen.py` | Hybrid attention + MoE FFN layer |
+| `Qwen35MoETextModel` | `models/qwen.py` | Stacks decoder layers with RoPE |
+| `Qwen35MoECausalLMModel` | `models/qwen.py` | Top-level causal LM model |
+
+### MoE block (`Qwen35MoEBlock`)
+
+- **TopKGate routing**: 256 experts, top-8 in the full model (configurable
+  via `num_local_experts` / `num_experts_per_tok`)
+- **Expert MLPs**: Standard `MLP` (gate/up/down projections, SiLU activation),
+  each with `moe_intermediate_size` as the intermediate dim
+- **Shared expert**: A separate `MLP` that runs on **all** tokens (not routed),
+  sized by `shared_expert_intermediate_size`
+- **Shared expert gating**: `sigmoid(shared_expert_gate(x)) * shared_expert(x)`,
+  where `shared_expert_gate` is `Linear(hidden_size, 1, bias=False)`
+
+The key difference from standard MoE is the shared expert: its output is
+gated by a learned sigmoid scalar and added to the routed expert output.
+
+### Config fields
+
+```python
+config.moe_intermediate_size           # Intermediate size per expert MLP
+config.shared_expert_intermediate_size  # Intermediate size for the shared expert
+config.num_local_experts               # Total number of routed experts (e.g. 256)
+config.num_experts_per_tok             # Experts activated per token (e.g. 8)
+config.layer_types                     # Per-layer attention type list
+```
+
+### Weight naming
+
+HuggingFace weights map directly (no renames needed for expert names):
+
+```
+mlp.gate.weight                               → router logits
+mlp.experts.N.{gate,up,down}_proj.weight      → per-expert MLP
+mlp.shared_expert.{gate,up,down}_proj.weight  → shared expert MLP
+mlp.shared_expert_gate.weight                 → sigmoid gate (Linear, no bias)
+```
+
+Note: HF checkpoints store experts as fused tensors
+(`experts.gate_up_proj`, `experts.down_proj`).  `preprocess_weights()`
+unpacks these into per-expert tensors and also renames
+`linear_attn.conv1d.weight` → `linear_attn.conv1d_weight`.
+
+### Testing
+
+Integration tests use a random-weight HF model with reduced layers and
+experts (e.g. 4 layers, 4 experts, top-2 routing).  See
+`test_qwen35_moe_prefill_logits_match` in `tests/integration_test.py`.
+
 ## Testing MoE models
 
 MoE integration tests require a model with MoE layers.  A good test model

@@ -25,7 +25,7 @@ ONNX nodes via the `OpBuilder`.
 ```
 components/
 ├── _activations.py       # get_activation(), SiLU module
-├── _attention.py          # Multi-head / GQA attention with KV cache
+├── _attention.py          # Multi-head / GQA attention with KV cache; Qwen35Attention (gated GQA)
 ├── _audio.py              # ConformerEncoder (NeMo subsampling, T5 bias, Conformer layers)
 ├── _common.py             # Embedding, Linear, LayerNorm, LayerNormNoAffine, GroupNorm, create_attention_bias
 ├── _conv.py               # Conv2d (2D convolution with bias and groups)
@@ -36,8 +36,9 @@ components/
 ├── _moe.py                # MoELayer, TopKGate, SparseMixerGate
 ├── _multimodal.py         # Projectors + InputMixer
 ├── _qwen3_vl_vision.py    # Qwen3-VL block-diagonal vision encoder
-├── _rms_norm.py           # RMSNorm (uses ONNX RMSNormalization op) + apply_rms_norm helper
-├── _rotary_embedding.py   # RoPE variants (Default, Linear, Dynamic, Llama3, InterleavedMRope)
+├── _gated_deltanet.py     # GatedDeltaNet (recurrent linear attention for Qwen3.5 hybrid)
+├── _rms_norm.py           # RMSNorm, OffsetRMSNorm (1+weight), GatedRMSNorm (norm * SiLU gate)
+├── _rotary_embedding.py   # RoPE variants (Default, Linear, Dynamic, Llama3, InterleavedMRope, ChunkedMRope)
 ├── _vision.py             # PatchEmbedding, VisionEncoder, VisionModel
 └── _whisper.py            # Conv1d, WhisperAttention, WhisperDecoderLayer, WhisperEncoderLayer
 ```
@@ -173,6 +174,11 @@ HuggingFace: multiply Q by `head_dim**-0.5` before passing to `op.Attention`
 and set `scale=1.0`.  This matches HF's order of operations and avoids
 floating-point divergence in softmax.
 
+**Qwen35Attention** (`_attention.py`): Gated GQA variant for Qwen3.5. Doubles
+the Q projection to produce both Q and a gate signal, applies per-head
+`OffsetRMSNorm` to Q and K, supports partial RoPE, and gates the output with
+`attn_output * sigmoid(gate)`.
+
 ### MLP
 
 ```python
@@ -200,6 +206,22 @@ class MyDecoderLayer(DecoderLayer):
         self.input_layernorm = MyRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
 ```
 
+### GatedDeltaNet (Linear Attention)
+
+```python
+GatedDeltaNet(config)
+# Inputs:  hidden_states, position_embeddings (unused), past_key_value (unused)
+# Outputs: output, (conv_state, recurrent_state)
+```
+
+Recurrent linear attention mechanism from the Qwen3.5 hybrid architecture
+(`_gated_deltanet.py`). Key operations: fused QKV projection, causal
+depthwise Conv1D, L2-normalised Q/K, exponential decay gates, delta rule
+recurrence, and gated output via `GatedRMSNorm`. Supports GQA-like key
+head grouping (`num_k_heads` → repeat to `num_v_heads`). State is
+`conv_state` + `recurrent_state` (currently zero-initialised for stateless
+export).
+
 ### RoPE variants
 
 Created via the factory function `initialize_rope(config)`:
@@ -210,6 +232,12 @@ Created via the factory function `initialize_rope(config)`:
 | `"linear"` | `LinearRope` | Linear scaling (factor in `rope_scaling`) |
 | `"dynamic"` | `DynamicNTKRope` | Dynamic NTK scaling |
 | `"llama3"` | `Llama3Rope` | LLaMA-3 piecewise scaling |
+
+**MRope (Multimodal RoPE):** Two variants share a `_MRopeBase` base class
+that splits frequencies into temporal (T), height (H), and width (W) sections.
+`ChunkedMRope` uses a chunked layout `[TTT...HHH...WWW]` (Qwen2-VL).
+`InterleavedMRope` uses an interleaved layout `[T,H,W,T,H,W,...]` and
+supports `partial_rotary_factor` for partial RoPE (Qwen3-VL, Qwen3.5).
 
 RoPE embeddings are precomputed as `cos_cache` / `sin_cache` initializers
 and looked up at runtime via `Gather` on `position_ids`.
@@ -231,6 +259,14 @@ class GemmaRMSNorm(RMSNorm):
         weight_plus_one = op.Add(self.weight, 1.0)
         return apply_rms_norm(op, hidden_states, weight_plus_one, self.variance_epsilon)
 ```
+
+**OffsetRMSNorm** (`_rms_norm.py`): `output * (1 + weight)` variant where
+HuggingFace stores weights initialised to 0, so the effective multiplier is
+`1 + weight`. Used by Qwen3.5 for per-head Q/K normalisation.
+
+**GatedRMSNorm** (`_rms_norm.py`): `RMSNorm(x) * SiLU(gate)` — applies
+RMS normalisation then element-wise gates the result with a SiLU activation
+on a separate gate input. Used by GatedDeltaNet output projection.
 
 ### LayerNorm
 

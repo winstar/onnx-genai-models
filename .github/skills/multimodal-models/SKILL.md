@@ -327,6 +327,66 @@ into 1 token:
 ```
 The merge reduces token count by 4× and projects to text model dimension.
 
+## Qwen3.5-VL
+
+Qwen3.5-VL uses the same **3-model split** as Qwen3-VL (decoder + vision +
+embedding), but swaps the text decoder for the **Qwen3.5 architecture**
+which uses hybrid DeltaNet + full attention instead of standard GQA.
+
+### Architecture
+
+The vision encoder is **identical to Qwen3-VL** — it reuses
+`Qwen3VLVisionModel` (patch_size=16, hidden=1152, depth=27). Only the
+text decoder changes.
+
+| Component | Class | Notes |
+|-----------|-------|-------|
+| 3-model composite | `Qwen35VL3ModelCausalLMModel` | Splits into decoder + vision + embedding |
+| Decoder (standalone) | `Qwen35VLDecoderModel` | Uses `Qwen35TextModel` internally |
+| Text model | `Qwen35VLTextModel` | Text-only decoder; strips VL weight prefixes |
+
+### Registration
+
+| `model_type` | Variant | Description |
+|--------------|---------|-------------|
+| `qwen3_5_vl` | 3-model split | Full VLM with vision encoder |
+| `qwen3_5_vl_text` | Text-only | Decoder without vision |
+
+### Task
+
+Reuses `Qwen3VLVisionLanguage3ModelTask` (task name: `qwen35-vl`).
+
+### Config
+
+The HF config is VL-style with a nested `text_config`:
+
+```
+config.json          →  model_type: "qwen3_5_vl"
+config.text_config   →  model_type: "qwen3_5"   (or "qwen3_5_text")
+```
+
+### Token IDs
+
+| Token | ID |
+|-------|----|
+| `image` | 248056 |
+| `video` | 248057 |
+| `vision_start` | 248053 |
+| `vision_end` | 248054 |
+
+### Interleaved MRoPE
+
+Uses `InterleavedMRope` (not `ChunkedMRope`) with:
+
+- `partial_rotary_factor=0.25`
+- `mrope_section=[11, 11, 10]`
+
+### Key insight
+
+The vision pipeline is completely shared with Qwen3-VL — only the text
+decoder differs (hybrid DeltaNet + full attention). This means vision
+encoder bugs/fixes apply to both models equally.
+
 ## Testing multimodal models
 
 ### Image token count

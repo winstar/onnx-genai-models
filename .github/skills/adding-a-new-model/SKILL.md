@@ -159,6 +159,12 @@ Common variations to look for:
 | Residual scaling | Granite (`* 0.22`) | Apply `residual + output * residual_multiplier` — **NOT** `residual * multiplier + output` |
 | MoE layers | PhiMoE, GPTOSS | See the MoE skill |
 | Vision encoder | Gemma3 | See the multimodal skill |
+| Gated attention output | Qwen3.5 (`attn * sigmoid(gate)`) | Subclass `Attention` with doubled q_proj → Q+gate split |
+| OffsetRMSNorm (1+weight) | Qwen3.5 | Use `OffsetRMSNorm` from `components/_rms_norm.py` |
+| Hybrid layer types | Qwen3.5 (DeltaNet + full attention) | Use `config.layer_types` list to dispatch per-layer |
+| Linear attention (DeltaNet) | Qwen3.5 | Use `GatedDeltaNet` component, stateless export |
+| Shared expert with sigmoid gate | Qwen3.5-MoE | Custom `Qwen35MoEBlock` with `shared_expert_gate` Linear(hidden, 1) |
+| Interleaved M-RoPE | Qwen3.5 | Use `InterleavedMRope` (not `ChunkedMRope`) |
 
 ### 4. Handle weight name mismatches (`preprocess_weights`)
 
@@ -228,7 +234,26 @@ See the **writing-tests** skill for full details.  At minimum:
    pytest.param("org/my-small-model", False, id="my-model"),
    ```
 
-3. **Test with the CLI** to verify end-to-end build works:
+3. **Testing large models with random weights:**
+
+   When the smallest available checkpoint is too large for CI (e.g. Qwen3.5
+   at 27B), create a HF model with random weights and reduced layers:
+
+   ```python
+   from transformers import AutoConfig
+   from transformers.models.qwen3_5.modeling_qwen3_5 import Qwen3_5ForCausalLM
+
+   c = AutoConfig.from_pretrained("Qwen/Qwen3.5-27B")
+   tc = c.text_config
+   tc.num_hidden_layers = 4
+   tc.layer_types = tc.layer_types[:4]  # Must match num_hidden_layers
+   hf_model = Qwen3_5ForCausalLM._from_config(tc, dtype=torch.float32)
+   ```
+
+   Then use `build_from_module` with the HF state dict to compare logits.
+   See `test_qwen35_prefill_logits_match` in `tests/integration_test.py`.
+
+4. **Test with the CLI** to verify end-to-end build works:
    ```bash
    # Single model
    onnx-genai-models build --model org/my-small-model mymodel/output
@@ -479,6 +504,32 @@ When ONNX logits don't match HuggingFace, follow this sequence:
    is likely an architectural difference in the norm or residual pattern.  If
    the diff is huge (>10), check if weights are loaded to the wrong parameters.
 
+### 8. Gated attention Q/gate split ordering
+
+**Symptom:** Large logit diff (~2.0) on Qwen3.5 or similar gated attention models.
+
+**Root cause:** HF splits Q and gate *within each head*: reshapes to
+`[B, S, num_heads, 2*head_dim]` then chunks on last dim.  A naive midpoint
+split of the flat tensor gives wrong results.
+
+**Fix:** Reshape to per-head layout before splitting:
+```python
+# WRONG: split flat tensor at midpoint
+q, gate = op.Split(qg_proj, num_outputs=2, axis=-1)
+
+# CORRECT: reshape to per-head, then split
+qg = op.Reshape(qg_proj, [0, 0, num_heads, 2 * head_dim])
+q, gate = op.Split(qg, [head_dim, head_dim], axis=-1)
+```
+
+### 9. DeltaNet missing query scaling
+
+**Symptom:** Linear attention output is orders of magnitude too large.
+
+**Root cause:** After L2-normalizing Q and K, you still need a
+`1/sqrt(key_head_dim)` scaling factor on the query, similar to standard
+attention.
+
 ## Reference implementations
 
 | Model | File | Key differences from base |
@@ -489,3 +540,5 @@ When ONNX logits don't match HuggingFace, follow this sequence:
 | Gemma | `models/gemma.py` | RMSNorm weight+1, embedding scaling |
 | Whisper | `components/_whisper.py` | Q pre-scaling, LayerNorm eps=1e-5, is_causal attr |
 | Phi3.5 | `components/_rotary_embedding.py` | LongRope with float32 factors |
+| Qwen3.5 | `models/qwen.py` | Hybrid DeltaNet + full attention, gated GQA, OffsetRMSNorm, interleaved MRoPE |
+| Qwen3.5-MoE | `models/qwen.py` | Same hybrid attention + MoE FFN with shared expert (sigmoid gate) |
