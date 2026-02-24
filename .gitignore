@@ -211,5 +211,5 @@ __marimo__/
 *.onnx.data
 
 # Common test dirs
-mymodels/**
+output/**
 cache_dir/**
