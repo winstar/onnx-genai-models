@@ -575,10 +575,11 @@ def _download_diffusers_component_weights(
             f"and model.safetensors."
         )
 
-    paths = []
-    print(f"Downloading {len(all_files)} weight files for {component_name}...")
-    for tensor_file in all_files:
-        paths.append(hf_hub_download(repo_id=model_id, filename=f"{prefix}{tensor_file}"))
+    paths = _parallel_download(
+        model_id,
+        [f"{prefix}{f}" for f in all_files],
+        desc=f"{component_name} weights",
+    )
 
     state_dict: dict[str, torch.Tensor] = {}
     for path in tqdm.tqdm(paths, desc=f"Loading {component_name} weights"):
@@ -977,8 +978,55 @@ def build(
     return pkg
 
 
+def _parallel_download(
+    model_id: str, filenames: list[str], *, desc: str = "files"
+) -> list[str]:
+    """Download files from HuggingFace Hub in parallel.
+
+    Uses a thread pool to download multiple safetensors shards
+    concurrently, similar to how ``transformers`` handles sharded
+    checkpoints.
+
+    Args:
+        model_id: HuggingFace model identifier.
+        filenames: List of filenames to download.
+        desc: Description for the progress bar.
+
+    Returns:
+        List of local file paths in the same order as *filenames*.
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    from huggingface_hub import hf_hub_download
+
+    if len(filenames) <= 1:
+        # No benefit from parallelism for a single file
+        return [hf_hub_download(repo_id=model_id, filename=f) for f in filenames]
+
+    print(f"Downloading {len(filenames)} {desc} files (parallel)...")
+    path_map: dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        futures = {
+            executor.submit(hf_hub_download, repo_id=model_id, filename=f): f
+            for f in filenames
+        }
+        for future in tqdm.tqdm(
+            as_completed(futures),
+            total=len(futures),
+            desc=f"Downloading {desc}",
+        ):
+            fname = futures[future]
+            path_map[fname] = future.result()
+
+    # Return paths in original order
+    return [path_map[f] for f in filenames]
+
+
 def _download_weights(model_id: str) -> dict[str, torch.Tensor]:
-    """Download weights from HuggingFace and return as a state dict."""
+    """Download weights from HuggingFace and return as a state dict.
+
+    Uses parallel downloads when multiple safetensors shards exist.
+    """
     import safetensors.torch
     from huggingface_hub import hf_hub_download
 
@@ -996,10 +1044,7 @@ def _download_weights(model_id: str) -> dict[str, torch.Tensor]:
         else:
             raise
 
-    paths = []
-    print(f"Downloading {len(all_files)} safetensors files...")
-    for tensor_file in all_files:
-        paths.append(hf_hub_download(repo_id=model_id, filename=tensor_file))
+    paths = _parallel_download(model_id, all_files, desc="safetensors")
 
     state_dict: dict[str, torch.Tensor] = {}
     for path in tqdm.tqdm(paths, desc="Loading weights"):
