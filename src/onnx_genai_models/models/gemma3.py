@@ -21,10 +21,10 @@ from onnx_genai_models.components import (
     Embedding,
     Gemma3MultiModalProjector,
     Linear,
+    OffsetRMSNorm,
     VisionModel,
 )
 from onnx_genai_models.models.gemma3_text import (
-    Gemma3RMSNorm,
     Gemma3TextModel,
 )
 
@@ -84,7 +84,7 @@ class _Gemma3VisionEncoderModel(nn.Module):
             text_hidden_size=config.hidden_size,
             patches_per_image=patches_per_image,
             tokens_per_image=config.mm_tokens_per_image or patches_per_image**2,
-            norm=Gemma3RMSNorm(
+            norm=OffsetRMSNorm(
                 config.vision_hidden_size,
                 eps=getattr(config, "vision_norm_eps", config.rms_norm_eps),
             ),

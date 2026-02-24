@@ -15,21 +15,11 @@ from onnx_genai_models.components import (
     MLP,
     Attention,
     Embedding,
-    RMSNorm,
-    apply_rms_norm,
+    OffsetRMSNorm,
     create_attention_bias,
     initialize_rope,
 )
 from onnx_genai_models.models.base import CausalLMModel
-
-
-class Gemma3RMSNorm(RMSNorm):
-    """Gemma3 RMS normalization with +1 offset on weights."""
-
-    def forward(self, op: builder.OpBuilder, hidden_states):
-        # Gemma3 adds 1.0 to weights before normalization
-        weight_plus_one = op.Add(self.weight, 1.0)
-        return apply_rms_norm(op, hidden_states, weight_plus_one, self.variance_epsilon)
 
 
 class Gemma3TextScaledWordEmbedding(Embedding):
@@ -55,16 +45,16 @@ class Gemma3DecoderLayer(nn.Module):
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
-        self.self_attn = Attention(config, rms_norm_class=Gemma3RMSNorm)
+        self.self_attn = Attention(config, rms_norm_class=OffsetRMSNorm)
         self.mlp = MLP(config)
-        self.input_layernorm = Gemma3RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
-        self.post_attention_layernorm = Gemma3RMSNorm(
+        self.input_layernorm = OffsetRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.post_attention_layernorm = OffsetRMSNorm(
             config.hidden_size, eps=config.rms_norm_eps
         )
-        self.pre_feedforward_layernorm = Gemma3RMSNorm(
+        self.pre_feedforward_layernorm = OffsetRMSNorm(
             config.hidden_size, eps=config.rms_norm_eps
         )
-        self.post_feedforward_layernorm = Gemma3RMSNorm(
+        self.post_feedforward_layernorm = OffsetRMSNorm(
             config.hidden_size, eps=config.rms_norm_eps
         )
 
@@ -117,7 +107,7 @@ class Gemma3TextModel(nn.Module):
         self.layer_types = config.layer_types
         self.sliding_window = config.sliding_window
 
-        self.norm = Gemma3RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.norm = OffsetRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
 
         # Local RoPE for sliding window layers

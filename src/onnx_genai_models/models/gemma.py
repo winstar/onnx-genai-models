@@ -12,20 +12,11 @@ from onnx_genai_models.components import (
     MLP,
     Attention,
     Embedding,
-    RMSNorm,
-    apply_rms_norm,
+    OffsetRMSNorm,
     create_attention_bias,
     initialize_rope,
 )
 from onnx_genai_models.models.base import CausalLMModel
-
-
-class GemmaRMSNorm(RMSNorm):
-    """Gemma RMS normalization with +1 offset on weights."""
-
-    def forward(self, op: builder.OpBuilder, hidden_states):
-        weight_plus_one = op.Add(self.weight, 1.0)
-        return apply_rms_norm(op, hidden_states, weight_plus_one, self.variance_epsilon)
 
 
 class GemmaScaledWordEmbedding(Embedding):
@@ -47,14 +38,14 @@ class GemmaScaledWordEmbedding(Embedding):
 
 
 class GemmaDecoderLayer(nn.Module):
-    """Standard Gemma decoder layer (same as base but with GemmaRMSNorm)."""
+    """Standard Gemma decoder layer (same as base but with OffsetRMSNorm)."""
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
-        self.self_attn = Attention(config, rms_norm_class=GemmaRMSNorm)
+        self.self_attn = Attention(config, rms_norm_class=OffsetRMSNorm)
         self.mlp = MLP(config)
-        self.input_layernorm = GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
-        self.post_attention_layernorm = GemmaRMSNorm(
+        self.input_layernorm = OffsetRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.post_attention_layernorm = OffsetRMSNorm(
             config.hidden_size, eps=config.rms_norm_eps
         )
 
@@ -101,7 +92,7 @@ class GemmaTextModel(nn.Module):
         self.layers = nn.ModuleList(
             [GemmaDecoderLayer(config) for _ in range(config.num_hidden_layers)]
         )
-        self.norm = GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.norm = OffsetRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
 
     def forward(
@@ -147,16 +138,16 @@ class Gemma2DecoderLayer(nn.Module):
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
-        self.self_attn = Attention(config, rms_norm_class=GemmaRMSNorm)
+        self.self_attn = Attention(config, rms_norm_class=OffsetRMSNorm)
         self.mlp = MLP(config)
-        self.input_layernorm = GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
-        self.post_attention_layernorm = GemmaRMSNorm(
+        self.input_layernorm = OffsetRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.post_attention_layernorm = OffsetRMSNorm(
             config.hidden_size, eps=config.rms_norm_eps
         )
-        self.pre_feedforward_layernorm = GemmaRMSNorm(
+        self.pre_feedforward_layernorm = OffsetRMSNorm(
             config.hidden_size, eps=config.rms_norm_eps
         )
-        self.post_feedforward_layernorm = GemmaRMSNorm(
+        self.post_feedforward_layernorm = OffsetRMSNorm(
             config.hidden_size, eps=config.rms_norm_eps
         )
 
@@ -206,7 +197,7 @@ class Gemma2TextModel(nn.Module):
             [Gemma2DecoderLayer(config) for _ in range(config.num_hidden_layers)]
         )
         self.sliding_window = config.sliding_window
-        self.norm = GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.norm = OffsetRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
 
     def _is_local(self, layer_id: int) -> bool:
