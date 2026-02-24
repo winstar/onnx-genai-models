@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import itertools
 
-import torch
 from onnxscript import nn
 from onnxscript._internal import builder
 
@@ -418,7 +417,7 @@ class _Encoder3d(nn.Module):
 
         self.conv_in = _CausalConv3d(3, dims[0], 3, padding=1)
 
-        self.down_blocks = nn.ModuleList([])
+        self.down_blocks = nn.Sequential([])
         for i, (in_dim, out_dim) in enumerate(itertools.pairwise(dims)):
             for _ in range(num_res_blocks):
                 self.down_blocks.append(_ResidualBlock(in_dim, out_dim))
@@ -437,8 +436,7 @@ class _Encoder3d(nn.Module):
 
     def forward(self, op: builder.OpBuilder, x):
         x = self.conv_in(op, x)
-        for layer in self.down_blocks:
-            x = layer(op, x)
+        x = self.down_blocks(op, x)
         x = self.mid_block(op, x)
         x = self.norm_out(op, x)
         x = self._silu(op, x)
@@ -457,7 +455,7 @@ class _UpBlock(nn.Module):
         upsample_mode: str | None = None,
     ):
         super().__init__()
-        self.resnets = nn.ModuleList([])
+        self.resnets = nn.Sequential([])
         current_dim = in_dim
         for _ in range(num_res_blocks + 1):
             self.resnets.append(_ResidualBlock(current_dim, out_dim))
@@ -467,8 +465,7 @@ class _UpBlock(nn.Module):
             self.upsamplers = nn.ModuleList([_Resample(out_dim, mode=upsample_mode)])
 
     def forward(self, op: builder.OpBuilder, x):
-        for resnet in self.resnets:
-            x = resnet(op, x)
+        x = self.resnets(op, x)
         if self.upsamplers is not None:
             x = self.upsamplers[0](op, x)
         return x
@@ -494,7 +491,7 @@ class _Decoder3d(nn.Module):
         self.conv_in = _CausalConv3d(z_dim, dims[0], 3, padding=1)
         self.mid_block = _MidBlock(dims[0], num_layers=1)
 
-        self.up_blocks = nn.ModuleList([])
+        self.up_blocks = nn.Sequential([])
         for i, (in_dim, out_dim) in enumerate(itertools.pairwise(dims)):
             if i > 0:
                 in_dim = in_dim // 2
@@ -510,8 +507,7 @@ class _Decoder3d(nn.Module):
     def forward(self, op: builder.OpBuilder, x):
         x = self.conv_in(op, x)
         x = self.mid_block(op, x)
-        for up_block in self.up_blocks:
-            x = up_block(op, x)
+        x = self.up_blocks(op, x)
         x = self.norm_out(op, x)
         x = self._silu(op, x)
         x = self.conv_out(op, x)
@@ -540,9 +536,3 @@ class AutoencoderKLQwenImageModel(nn.Module):
         self.decoder = _Decoder3d(config)
         self.quant_conv = _CausalConv3d(config.z_dim * 2, config.z_dim * 2, 1)
         self.post_quant_conv = _CausalConv3d(config.z_dim, config.z_dim, 1)
-
-    def preprocess_weights(
-        self, state_dict: dict[str, torch.Tensor]
-    ) -> dict[str, torch.Tensor]:
-        """No renaming needed — parameter names match diffusers exactly."""
-        return state_dict
