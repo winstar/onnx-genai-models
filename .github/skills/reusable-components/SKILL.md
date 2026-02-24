@@ -360,13 +360,23 @@ for i, layer in enumerate(self.layers):
     setattr(self, f"layers.{i}", layer)
 ```
 
-For non-consecutive indices (e.g. matching HF Sequential with activation
-layers at skipped positions), `setattr` is still required:
+For non-consecutive indices (e.g. matching HF `nn.Sequential` with
+activation/dropout layers at skipped positions), use `nn.ModuleList`
+with parameter-free placeholder modules to fill the gaps. This is
+preferred over `setattr` because it keeps the standard `ModuleList`
+semantics:
 
 ```python
-# OK — non-consecutive indices to match HF naming
-setattr(self, "0", Linear(in_feat, out_feat))   # index 0
-setattr(self, "2", Linear(out_feat, out_feat))   # index 2 (GELU at 1 has no params)
+class _SiLU(nn.Module):
+    """Placeholder matching HF SiLU at index 0 (no parameters)."""
+    def forward(self, op, x):
+        return op.Mul(x, op.Sigmoid(x))
+
+# GOOD — nn.ModuleList with placeholder produces "img_mod.1.weight"
+self.img_mod = nn.ModuleList([_SiLU(), Linear(dim, 6 * dim)])
+
+# Usage: apply SiLU then Linear
+img_mod = self.img_mod[1](op, self.img_mod[0](op, temb))
 ```
 
 ### Conditional operations
