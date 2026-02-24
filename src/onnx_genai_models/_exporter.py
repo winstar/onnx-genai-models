@@ -852,7 +852,7 @@ def build_from_module(
         config = ArchitectureConfig(vocab_size=32000, hidden_size=4096, ...)
         pkg = build_from_module(MyModel(config), config)
     """
-    _cast_module_dtype(module, config.dtype)
+    _cast_module_dtype(module, getattr(config, "dtype", ir.DataType.FLOAT))
     resolved_task = get_task(task)
     pkg = resolved_task.build(module, config, opset_version)
     for model in pkg.values():
