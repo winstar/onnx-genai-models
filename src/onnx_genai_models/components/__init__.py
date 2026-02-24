@@ -24,6 +24,13 @@ __all__ = [
     "MoELayer",
     "PatchEmbedding",
     "PostNormDecoderLayer",
+    "Qwen25VLPatchEmbed",
+    "Qwen25VLPatchMerger",
+    "Qwen25VLVisionAttention",
+    "Qwen25VLVisionBlock",
+    "Qwen25VLVisionMLP",
+    "Qwen25VLVisionModel",
+    "Qwen25VLVisionRotaryEmbedding",
     "Qwen3VLPatchEmbed",
     "Qwen3VLPatchMerger",
     "Qwen3VLVisionAttention",
@@ -83,6 +90,15 @@ from onnx_genai_models.components._qwen3_vl_vision import (
     Qwen3VLVisionMLP,
     Qwen3VLVisionModel,
     Qwen3VLVisionRotaryEmbedding,
+)
+from onnx_genai_models.components._qwen25_vl_vision import (
+    Qwen25VLPatchEmbed,
+    Qwen25VLPatchMerger,
+    Qwen25VLVisionAttention,
+    Qwen25VLVisionBlock,
+    Qwen25VLVisionMLP,
+    Qwen25VLVisionModel,
+    Qwen25VLVisionRotaryEmbedding,
 )
 from onnx_genai_models.components._rms_norm import RMSNorm, apply_rms_norm
 from onnx_genai_models.components._rotary_embedding import initialize_rope

@@ -30,6 +30,7 @@ from onnx_genai_models.tasks import (
     CausalLMTask,
     MultiModalTask,
     Qwen3VLVisionLanguageTask,
+    Qwen25VL3ModelTask,
     VisionLanguageTask,
     get_task,
 )
@@ -678,6 +679,53 @@ class TestBuildGraphVisionLanguage:
         model = pkg["model"]
         assert model.graph is not None
         assert "logits" in {out.name for out in model.graph.outputs}
+
+    def test_qwen2_5_vl_3model_graph(self):
+        """Build Qwen2.5-VL 3-model split (decoder, vision, embedding)."""
+        config = _base_config(
+            attn_qkv_bias=True,
+            mrope_section=[8, 12, 12],
+            vision_hidden_size=32,
+            vision_intermediate_size=64,
+            vision_num_hidden_layers=2,
+            vision_num_attention_heads=4,
+            vision_patch_size=14,
+            temporal_patch_size=2,
+            vision_in_channels=3,
+            vision_out_hidden_size=64,
+            spatial_merge_size=2,
+            fullatt_block_indexes=[1],
+            image_token_id=151655,
+        )
+        model_cls = registry.get("qwen2_5_vl_3model")
+        module = model_cls(config)
+        task = Qwen25VL3ModelTask()
+        pkg = task.build(module, config, opset_version=23)
+
+        # Verify 3 models
+        assert set(pkg.keys()) == {"model", "vision", "embedding"}
+
+        # Decoder: inputs_embeds → logits + KV cache
+        decoder = pkg["model"]
+        decoder_inputs = {i.name for i in decoder.graph.inputs}
+        assert "inputs_embeds" in decoder_inputs
+        assert "attention_mask" in decoder_inputs
+        assert "position_ids" in decoder_inputs
+        assert "logits" in {o.name for o in decoder.graph.outputs}
+
+        # Vision: pixel_values → image_features
+        vision = pkg["vision"]
+        vision_inputs = {i.name for i in vision.graph.inputs}
+        assert "pixel_values" in vision_inputs
+        assert "cu_seqlens" in vision_inputs
+        assert "image_features" in {o.name for o in vision.graph.outputs}
+
+        # Embedding: input_ids + image_features → inputs_embeds
+        embed = pkg["embedding"]
+        embed_inputs = {i.name for i in embed.graph.inputs}
+        assert "input_ids" in embed_inputs
+        assert "image_features" in embed_inputs
+        assert "inputs_embeds" in {o.name for o in embed.graph.outputs}
 
     def test_qwen3_vl_graph(self):
         """Build Qwen3-VL with Qwen3VLVisionLanguageTask."""

@@ -313,6 +313,7 @@ class ArchitectureConfig(BaseModelConfig):
     temporal_patch_size: int = 2
     vision_num_position_embeddings: int | None = None
     deepstack_visual_indexes: list[int] | None = None
+    fullatt_block_indexes: list[int] | None = None
 
     # MRoPE config (for multimodal position encoding)
     mrope_section: list[int] | None = None
@@ -575,6 +576,7 @@ class ArchitectureConfig(BaseModelConfig):
                 temporal_patch_size=flat.get("temporal_patch_size", 2),
                 vision_num_position_embeddings=flat.get("num_position_embeddings"),
                 deepstack_visual_indexes=flat.get("deepstack_visual_indexes"),
+                fullatt_block_indexes=flat.get("fullatt_block_indexes"),
                 mm_tokens_per_image=flat.get("mm_tokens_per_image"),
                 image_token_id=flat.get("image_token_id"),
                 image_crop_size=flat.get("image_crop_size"),

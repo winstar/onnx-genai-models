@@ -11,6 +11,7 @@ from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components import (
     InputMixer,
     Qwen3VLVisionModel,
+    Qwen25VLVisionModel,
 )
 from onnx_genai_models.components._common import (
     Embedding,
@@ -20,7 +21,7 @@ from onnx_genai_models.components._common import (
 from onnx_genai_models.components._decoder import DecoderLayer
 from onnx_genai_models.components._rms_norm import RMSNorm
 from onnx_genai_models.components._rotary_embedding import initialize_rope
-from onnx_genai_models.models.base import CausalLMModel
+from onnx_genai_models.models.base import CausalLMModel, TextModel
 
 
 class QwenCausalLMModel(CausalLMModel):
@@ -82,6 +83,246 @@ class Qwen25VLCausalLMModel(Qwen25VLTextModel):
     """
 
     category: str = "Multimodal"
+
+
+# ---------------------------------------------------------------------------
+# Qwen2.5-VL 3-model split for onnxruntime-genai
+# ---------------------------------------------------------------------------
+
+
+class Qwen25VLDecoderModel(nn.Module):
+    """Qwen2.5-VL text decoder that takes ``inputs_embeds`` instead of ``input_ids``.
+
+    This is the decoder component of the 3-model split for onnxruntime-genai.
+    It receives pre-computed embeddings (from the embedding model) and uses
+    MRoPE with 3D ``position_ids`` of shape ``(3, batch, seq_len)``.
+
+    Weight prefix: ``language_model.``
+    """
+
+    default_task: str = "qwen25-vl-3model"
+    category: str = "Multimodal"
+    config_class: type = ArchitectureConfig
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        self.config = config
+        self.model = TextModel(config)
+        self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=False)
+
+    def forward(
+        self,
+        op: builder.OpBuilder,
+        inputs_embeds,
+        attention_mask,
+        position_ids,
+        past_key_values: list | None = None,
+    ):
+        hidden_states, present_key_values = self.model(
+            op,
+            input_ids=None,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+            inputs_embeds=inputs_embeds,
+        )
+        logits = self.lm_head(op, hidden_states)
+        return logits, present_key_values
+
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
+        """Route language_model weights, dropping visual and embedding weights."""
+        renamed: dict[str, torch.Tensor] = {}
+        for key, value in state_dict.items():
+            new_key = key
+            # Strip outer ``model.`` prefix from HF keys
+            if new_key.startswith("model."):
+                new_key = new_key[len("model.") :]
+            # Keep only language model weights
+            if new_key.startswith("visual."):
+                continue
+            if new_key.startswith("language_model."):
+                new_key = new_key[len("language_model.") :]
+            renamed[new_key] = value
+
+        # Handle weight tying
+        if self.config.tie_word_embeddings:
+            if "lm_head.weight" not in renamed and "model.embed_tokens.weight" in renamed:
+                renamed["lm_head.weight"] = renamed["model.embed_tokens.weight"]
+            elif "model.embed_tokens.weight" not in renamed and "lm_head.weight" in renamed:
+                renamed["model.embed_tokens.weight"] = renamed["lm_head.weight"]
+        return renamed
+
+
+class Qwen25VLVisionEncoderModel(nn.Module):
+    """Qwen2.5-VL vision encoder for the 3-model split.
+
+    Processes image patches through ViT with windowed/full attention,
+    spatial merge, and outputs image features.
+
+    Inputs:
+        - pixel_values: (total_patches, C*T_p*P*P) — flattened patches
+        - cu_seqlens: (num_sub_seqs + 1,) — cumulative sequence lengths
+        - cu_window_seqlens: (num_windows + 1,) — windowed attention boundaries
+        - rotary_pos_ids: (total_patches, 2) — 2D spatial position IDs
+    Output:
+        - image_features: (num_merged_patches, out_hidden_size)
+
+    Weight prefix: ``visual.``
+    """
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        assert config.vision_hidden_size is not None
+        assert config.vision_num_hidden_layers is not None
+        assert config.vision_num_attention_heads is not None
+        self.visual = Qwen25VLVisionModel(
+            depth=config.vision_num_hidden_layers,
+            hidden_size=config.vision_hidden_size,
+            intermediate_size=config.vision_intermediate_size or config.vision_hidden_size * 4,
+            num_heads=config.vision_num_attention_heads,
+            patch_size=config.vision_patch_size or 14,
+            temporal_patch_size=config.temporal_patch_size,
+            in_channels=config.vision_in_channels,
+            out_hidden_size=config.vision_out_hidden_size or config.hidden_size,
+            spatial_merge_size=config.spatial_merge_size,
+            fullatt_block_indexes=config.fullatt_block_indexes,
+        )
+
+    def forward(
+        self,
+        op: builder.OpBuilder,
+        pixel_values,
+        cu_seqlens,
+        cu_window_seqlens,
+        rotary_pos_ids,
+    ):
+        image_features = self.visual(
+            op,
+            pixel_values,
+            cu_seqlens,
+            cu_window_seqlens,
+            rotary_pos_ids,
+        )
+        return image_features
+
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
+        """Keep only visual.* weights, stripping the ``model.`` prefix."""
+        renamed: dict[str, torch.Tensor] = {}
+        for key, value in state_dict.items():
+            new_key = key
+            if new_key.startswith("model."):
+                new_key = new_key[len("model.") :]
+            if new_key.startswith("visual."):
+                renamed[new_key] = value
+        return renamed
+
+
+class Qwen25VLEmbeddingModel(nn.Module):
+    """Qwen2.5-VL embedding model for the 3-model split.
+
+    Fuses token embeddings with image features at image token positions.
+
+    Inputs:
+        - input_ids: (batch, seq_len) INT64
+        - image_features: (num_image_tokens, hidden_size) FLOAT
+    Output:
+        - inputs_embeds: (batch, seq_len, hidden_size) FLOAT
+    """
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        self.config = config
+        self.embed_tokens = Embedding(
+            config.vocab_size, config.hidden_size, config.pad_token_id
+        )
+        self.image_token_id = config.image_token_id or 151655
+
+    def forward(
+        self,
+        op: builder.OpBuilder,
+        input_ids,
+        image_features,
+    ):
+        # Token embedding lookup
+        text_embeds = self.embed_tokens(op, input_ids)
+
+        # Create mask for image token positions
+        image_mask = op.Equal(
+            input_ids,
+            op.Constant(value_int=self.image_token_id),
+        )
+        # Expand mask to 3D for broadcasting: (batch, seq, 1)
+        image_mask_3d = op.Unsqueeze(image_mask, [-1])
+
+        # Cumulative sum to map flat image_features indices
+        # image_mask is (batch, seq), cast to int
+        mask_int = op.Cast(image_mask, to=7)  # INT64
+        cumsum = op.CumSum(mask_int, op.Constant(value_int=1))
+        # Zero-based index: subtract 1, clip to 0
+        indices = op.Sub(cumsum, op.Constant(value_int=1))
+        indices = op.Clip(indices, op.Constant(value_int=0))
+
+        # Gather from image_features using indices
+        # image_features: (num_image_tokens, hidden)
+        # indices: (batch, seq) → gather → (batch, seq, hidden)
+        gathered = op.Gather(image_features, indices, axis=0)
+
+        # Where image_mask → use gathered features, else text_embeds
+        inputs_embeds = op.Where(image_mask_3d, gathered, text_embeds)
+
+        return inputs_embeds
+
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
+        """Keep only embed_tokens weights from language_model."""
+        renamed: dict[str, torch.Tensor] = {}
+        for key, value in state_dict.items():
+            new_key = key
+            if new_key.startswith("model."):
+                new_key = new_key[len("model.") :]
+            if new_key.startswith("language_model."):
+                new_key = new_key[len("language_model.") :]
+            # Only keep embedding weights
+            if "embed_tokens" in new_key:
+                renamed[new_key] = value
+        return renamed
+
+
+class Qwen25VL3ModelComposite(nn.Module):
+    """Composite module holding all 3 sub-models for Qwen2.5-VL.
+
+    Used by :class:`~onnx_genai_models.tasks.Qwen25VL3ModelTask` which
+    calls ``module.decoder``, ``module.vision_encoder``, and
+    ``module.embedding`` to build 3 separate ONNX graphs.
+    """
+
+    default_task: str = "qwen25-vl-3model"
+    category: str = "Multimodal"
+    config_class: type = ArchitectureConfig
+
+    def __init__(self, config: ArchitectureConfig):
+        super().__init__()
+        self.config = config
+        self.decoder = Qwen25VLDecoderModel(config)
+        self.vision_encoder = Qwen25VLVisionEncoderModel(config)
+        self.embedding = Qwen25VLEmbeddingModel(config)
+
+    def forward(self, op, **kwargs):
+        raise NotImplementedError(
+            "Qwen25VL3ModelComposite does not have a single forward pass. "
+            "Use the Qwen25VL3ModelTask which calls each sub-module separately."
+        )
+
+    def preprocess_weights(
+        self, state_dict: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
+        """Route weights to sub-modules based on prefix."""
+        return state_dict
 
 
 class _Qwen3VLTextModel(nn.Module):
