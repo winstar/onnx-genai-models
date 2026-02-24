@@ -23,6 +23,7 @@ __all__ = ["ModelPackage"]
 import logging
 import os
 from collections import UserDict
+from collections.abc import Callable
 
 import onnx_ir as ir
 import torch
@@ -60,7 +61,7 @@ class ModelPackage(UserDict[str, ir.Model]):
         *,
         external_data: str = "onnx",
         max_shard_size_bytes: int | None = None,
-        components: list[str] | None = None,
+        components: Callable[[str], bool] | None = None,
         progress_bar: bool = True,
     ) -> None:
         """Save all component models to a directory.
@@ -74,8 +75,15 @@ class ModelPackage(UserDict[str, ir.Model]):
                 weights in safetensors format.
             max_shard_size_bytes: Maximum shard size in bytes for safetensors
                 format.  Only used when *external_data* is ``"safetensors"``.
-            components: Optional list of component names to save.  When
-                ``None`` (default), all components are saved.
+            components: Optional predicate ``(name) -> bool`` that selects
+                which components to save.  When ``None`` (default), all
+                components are saved.  Examples::
+
+                    # Allow list
+                    components=lambda name: name in {"transformer", "vae"}
+                    # Block list
+                    components=lambda name: name != "text_encoder"
+
             progress_bar: Whether to display a tqdm progress bar while
                 saving tensors.  Defaults to ``True``.
 
@@ -91,7 +99,7 @@ class ModelPackage(UserDict[str, ir.Model]):
         os.makedirs(directory, exist_ok=True)
         callback = _make_progress_callback() if progress_bar else None
         for name, model in self.data.items():
-            if components is not None and name not in components:
+            if components is not None and not components(name):
                 continue
             path = os.path.join(directory, f"{name}.onnx")
             if external_data == "safetensors":
@@ -189,9 +197,7 @@ def _make_progress_callback():
     pbar = tqdm.tqdm()
     total_set = False
 
-    def callback(
-        tensor: ir.TensorProtocol, metadata: ir.external_data.CallbackInfo
-    ) -> None:
+    def callback(tensor: ir.TensorProtocol, metadata: ir.external_data.CallbackInfo) -> None:
         nonlocal total_set
         if not total_set:
             pbar.total = metadata.total

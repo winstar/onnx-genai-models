@@ -171,9 +171,9 @@ def _save_package(
     pkg, output_dir: str, args, optimize: str | None, component_filter: str | None
 ) -> None:
     """Save a ModelPackage to disk, applying optimizations."""
-    components = [component_filter] if component_filter else None
+    components = (lambda name: name == component_filter) if component_filter else None
     for name, model in pkg.items():
-        if components is not None and name not in components:
+        if components is not None and not components(name):
             continue
         _apply_optimize(model, optimize)
 
@@ -185,7 +185,7 @@ def _save_package(
         components=components,
     )
     for name in pkg:
-        if components is not None and name not in components:
+        if components is not None and not components(name):
             continue
         print(f"Saved {name} to {os.path.join(output_dir, f'{name}.onnx')}")
 
