@@ -276,3 +276,94 @@ After prefill with image, the decode step is text-only but still needs
 ```python
 decode_pixel_values = np.zeros_like(pixel_values)
 ```
+
+## 3-model split for ORT GenAI
+
+For deployment with onnxruntime-genai, multimodal models are split into
+3 separate ONNX models:
+
+```
+[vision.onnx]    pixel_values, grid_thw → image_features
+[embedding.onnx] input_ids, image_features → inputs_embeds
+[model.onnx]     inputs_embeds, attention_mask, position_ids, past_kv → logits, present_kv
+```
+
+### I/O contract
+
+| Model | Inputs | Outputs |
+|-------|--------|---------|
+| Vision | `pixel_values: float32`, `grid_thw: int64` | `image_features: float32` |
+| Embedding | `input_ids: int64`, `image_features: float32` | `inputs_embeds: float32` |
+| Decoder | `inputs_embeds: float32`, `attention_mask: int64`, `position_ids: int64`, `past_key_values.*` | `logits: float32`, `present.*` |
+
+### genai_config.json required fields for VLMs
+
+ORT GenAI needs these fields to compute 3D M-RoPE position_ids for
+image tokens. **Without them, image inputs produce wrong output.**
+
+```json
+{
+  "model": {
+    "image_token_id": 151655,
+    "vision_start_token_id": 151652,
+    "vision": {
+      "filename": "vision.onnx",
+      "spatial_merge_size": 2,
+      "inputs": { "pixel_values": "pixel_values", "image_grid_thw": "image_grid_thw" },
+      "outputs": { "image_features": "image_features" }
+    },
+    "embedding": {
+      "filename": "embedding.onnx",
+      "inputs": { "input_ids": "input_ids", "image_features": "image_features" },
+      "outputs": { "inputs_embeds": "inputs_embeds" }
+    }
+  }
+}
+```
+
+See `.github/skills/ort-genai-config/SKILL.md` for the complete reference
+and `.github/skills/debugging-vl-pipeline/SKILL.md` for troubleshooting.
+
+### processor_config.json for image preprocessing
+
+ORT GenAI uses ort-extensions for image preprocessing (not HuggingFace).
+The `processor_config.json` must use this format:
+
+```json
+{
+  "processor": {
+    "name": "qwen2_5_image_processor",
+    "transforms": [
+      {"operation": {"name": "decode_image", "type": "DecodeImage", "attrs": {"color_space": "RGB"}}},
+      {"operation": {"name": "convert_to_rgb", "type": "ConvertRGB"}},
+      {"operation": {"name": "resize", "type": "Resize", "attrs": {
+        "width": 960, "height": 672,
+        "smart_resize": 1, "min_pixels": 3136, "max_pixels": 12845056,
+        "patch_size": 14, "merge_size": 2
+      }}},
+      {"operation": {"name": "rescale", "type": "Rescale", "attrs": {"rescale_factor": 0.00392156862745098}}},
+      {"operation": {"name": "normalize", "type": "Normalize", "attrs": {"mean": [0.4814, 0.4578, 0.4082], "std": [0.2686, 0.2613, 0.2758]}}},
+      {"operation": {"name": "patch_image", "type": "PatchImage", "attrs": {"patch_size": 14, "temporal_patch_size": 2, "merge_size": 2}}}
+    ]
+  }
+}
+```
+
+**Important:** The `width`/`height` in the Resize transform are used as
+direct target dimensions, unlike HF's smart_resize which computes targets
+from original image dimensions. Compute them as
+`round(original_dim / (patch_size * merge_size)) * (patch_size * merge_size)`.
+
+### Embedding model padding for text-only input
+
+The embedding model must handle the case where `num_image_tokens=0`
+(text-only input). Pad `image_features` with a zero row before Gather
+so that the Gather index doesn't go out-of-bounds:
+
+```python
+# In embedding model forward:
+padded = op.Concat(zero_row, image_features, axis=0)
+gathered = op.Gather(padded, indices, axis=0)
+# Where mask selects only real features; padding row is never used
+result = op.Where(image_mask, gathered, text_embeddings)
+```

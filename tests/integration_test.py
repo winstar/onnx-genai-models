@@ -498,6 +498,12 @@ class TestVLTextGeneration:
 
 _VL_FULL_MODELS = [
     pytest.param(
+        "Qwen/Qwen2.5-VL-3B-Instruct",
+        "Qwen25VLCausalLMModel",
+        "Qwen25VLTextModel",
+        id="qwen2.5-vl-3b-full",
+    ),
+    pytest.param(
         "Qwen/Qwen3-VL-2B-Instruct",
         "Qwen3VLCausalLMModel",
         "Qwen3VLTextModel",
@@ -856,6 +862,123 @@ class TestQwen25VL3Model:
             atol=1e-3,
         )
 
+    def test_3model_vision_pipeline(self, model_id: str):
+        """Run full 3-model pipeline (vision→embedding→decoder) with image.
+
+        Processes a real image through all 3 ONNX models and compares
+        the decoder logits against the HuggingFace single-model forward.
+        This guards against regressions in vision encoding, embedding
+        fusion, and the genai_config fields needed for correct MRoPE.
+        """
+        pkg = _build_qwen25vl_3model(model_id)
+        config = _get_config(model_id)
+
+        # HF reference: full VL forward with image
+        torch_model, _, _ = load_torch_multimodal_model(model_id)
+        processor = transformers.AutoProcessor.from_pretrained(model_id)
+
+        image = Image.open("testdata/pipeline-cat-chonk.jpeg")
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image", "image": image},
+                    {"type": "text", "text": "What is this?"},
+                ],
+            }
+        ]
+        hf_inputs = processor.apply_chat_template(
+            messages,
+            tokenize=True,
+            add_generation_prompt=True,
+            return_dict=True,
+            return_tensors="pt",
+        )
+
+        with torch.no_grad():
+            hf_out = torch_model(**hf_inputs, use_cache=False)
+        hf_logits = hf_out.logits.cpu().numpy()
+
+        # Step 1: ONNX vision model — process pixel_values + grid_thw
+        pixel_values = hf_inputs["pixel_values"].numpy().astype(np.float32)
+        grid_thw = hf_inputs["image_grid_thw"].numpy().astype(np.int64)
+
+        vision_session = OnnxModelSession(pkg["vision"])
+        vision_out = vision_session.run(
+            {
+                "pixel_values": pixel_values,
+                "grid_thw": grid_thw,
+            }
+        )
+        vision_session.close()
+        image_features = vision_out["image_features"]
+
+        # Verify vision model output has expected shape
+        # Each image produces (t * h/merge * w/merge) patches
+        merge_size = config.spatial_merge_size or 2
+        t, h, w = grid_thw[0]
+        expected_patches = int(t * (h // merge_size) * (w // merge_size))
+        assert image_features.shape[0] == expected_patches, (
+            f"Vision output patches {image_features.shape[0]} != "
+            f"expected {expected_patches} for grid_thw={grid_thw[0]}"
+        )
+
+        # Step 2: ONNX embedding model — fuse text + image features
+        input_ids = hf_inputs["input_ids"].numpy().astype(np.int64)
+
+        embedding_session = OnnxModelSession(pkg["embedding"])
+        embed_out = embedding_session.run(
+            {
+                "input_ids": input_ids,
+                "image_features": image_features,
+            }
+        )
+        embedding_session.close()
+        inputs_embeds = embed_out["inputs_embeds"]
+
+        assert inputs_embeds.shape == (
+            1,
+            input_ids.shape[1],
+            config.hidden_size,
+        )
+
+        # Step 3: ONNX decoder — run with embedded inputs
+        # Compute 3D MRoPE position_ids from HF (ground truth)
+        with torch.no_grad():
+            embed = torch_model.model.language_model.get_input_embeddings()
+            hf_embeds = embed(hf_inputs["input_ids"])
+            position_ids_3d = torch_model.model.compute_3d_position_ids(
+                input_ids=hf_inputs["input_ids"],
+                image_grid_thw=hf_inputs["image_grid_thw"],
+                attention_mask=hf_inputs["attention_mask"],
+                inputs_embeds=hf_embeds,
+            )
+        position_ids = position_ids_3d.numpy().astype(np.int64)
+        attention_mask = hf_inputs["attention_mask"].numpy().astype(np.int64)
+
+        decoder_session = OnnxModelSession(pkg["model"])
+        decoder_feeds: dict[str, np.ndarray] = {
+            "inputs_embeds": inputs_embeds,
+            "attention_mask": attention_mask,
+            "position_ids": position_ids,
+        }
+        for i in range(config.num_hidden_layers):
+            kv_shape = (1, config.num_key_value_heads, 0, config.head_dim)
+            decoder_feeds[f"past_key_values.{i}.key"] = np.zeros(kv_shape, dtype=np.float32)
+            decoder_feeds[f"past_key_values.{i}.value"] = np.zeros(kv_shape, dtype=np.float32)
+
+        decoder_out = decoder_session.run(decoder_feeds)
+        decoder_session.close()
+
+        # 3-model pipeline should match HF with slightly looser tolerance
+        # (vision + embedding + decoder accumulate small numerical differences)
+        assert_logits_close(
+            decoder_out["logits"],
+            hf_logits,
+            rtol=2e-2,
+            atol=2e-1,
+        )
+
     def test_package_save_load(self, model_id: str, tmp_path):
         """Verify ModelPackage.save() creates correct directory structure."""
         pkg = _build_qwen25vl_3model(model_id)
@@ -975,6 +1098,100 @@ class TestQwen3VL3Model:
             hf_logits,
             rtol=1e-3,
             atol=1e-3,
+        )
+
+    def test_3model_vision_pipeline(self, model_id: str):
+        """Run full 3-model pipeline (vision→embedding→decoder) with image.
+
+        Processes a real image through all 3 ONNX models and compares
+        the decoder logits against the HuggingFace single-model forward.
+        """
+        pkg = _build_qwen3vl_3model(model_id)
+        config = _get_config(model_id)
+
+        torch_model, _, _ = load_torch_multimodal_model(model_id)
+        processor = transformers.AutoProcessor.from_pretrained(model_id)
+
+        image = Image.open("testdata/pipeline-cat-chonk.jpeg")
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image", "image": image},
+                    {"type": "text", "text": "What is this?"},
+                ],
+            }
+        ]
+        hf_inputs = processor.apply_chat_template(
+            messages,
+            tokenize=True,
+            add_generation_prompt=True,
+            return_dict=True,
+            return_tensors="pt",
+        )
+
+        with torch.no_grad():
+            hf_out = torch_model(**hf_inputs, use_cache=False)
+        hf_logits = hf_out.logits.cpu().numpy()
+
+        # Step 1: Vision model
+        pixel_values = hf_inputs["pixel_values"].numpy().astype(np.float32)
+        grid_thw = hf_inputs["image_grid_thw"].numpy().astype(np.int64)
+
+        vision_session = OnnxModelSession(pkg["vision"])
+        vision_out = vision_session.run(
+            {
+                "pixel_values": pixel_values,
+                "grid_thw": grid_thw,
+            }
+        )
+        vision_session.close()
+        image_features = vision_out["image_features"]
+
+        # Step 2: Embedding model
+        input_ids = hf_inputs["input_ids"].numpy().astype(np.int64)
+        embedding_session = OnnxModelSession(pkg["embedding"])
+        embed_out = embedding_session.run(
+            {
+                "input_ids": input_ids,
+                "image_features": image_features,
+            }
+        )
+        embedding_session.close()
+        inputs_embeds = embed_out["inputs_embeds"]
+
+        # Step 3: Decoder with MRoPE position_ids from HF
+        with torch.no_grad():
+            embed = torch_model.model.language_model.get_input_embeddings()
+            hf_embeds = embed(hf_inputs["input_ids"])
+            position_ids_3d = torch_model.model.compute_3d_position_ids(
+                input_ids=hf_inputs["input_ids"],
+                image_grid_thw=hf_inputs["image_grid_thw"],
+                attention_mask=hf_inputs["attention_mask"],
+                inputs_embeds=hf_embeds,
+            )
+        position_ids = position_ids_3d.numpy().astype(np.int64)
+        attention_mask = hf_inputs["attention_mask"].numpy().astype(np.int64)
+
+        decoder_sess = OnnxModelSession(pkg["model"])
+        decoder_feeds: dict[str, np.ndarray] = {
+            "inputs_embeds": inputs_embeds,
+            "attention_mask": attention_mask,
+            "position_ids": position_ids,
+        }
+        for i in range(config.num_hidden_layers):
+            kv_shape = (1, config.num_key_value_heads, 0, config.head_dim)
+            decoder_feeds[f"past_key_values.{i}.key"] = np.zeros(kv_shape, dtype=np.float32)
+            decoder_feeds[f"past_key_values.{i}.value"] = np.zeros(kv_shape, dtype=np.float32)
+
+        decoder_out = decoder_sess.run(decoder_feeds)
+        decoder_sess.close()
+
+        assert_logits_close(
+            decoder_out["logits"],
+            hf_logits,
+            rtol=2e-2,
+            atol=2e-1,
         )
 
 

@@ -43,7 +43,12 @@ def _save_flat(pkg, output_dir: str) -> None:
 
 
 def _write_genai_config(config, output_dir: str, *, model_type: str = "qwen2_5_vl") -> None:
-    """Write a minimal genai_config.json for a VL 3-model split."""
+    """Write a minimal genai_config.json for a VL 3-model split.
+
+    Includes image_token_id, vision_start_token_id, and spatial_merge_size
+    which are required for correct 3D M-RoPE position_ids computation
+    in ORT GenAI's multimodal pipeline.
+    """
     genai_config = {
         "model": {
             "bos_token_id": 151643,
@@ -82,6 +87,11 @@ def _write_genai_config(config, output_dir: str, *, model_type: str = "qwen2_5_v
                     "inputs_embeds": "inputs_embeds",
                 },
             },
+            # Required for 3D M-RoPE position_ids computation.
+            # Without these, ORT GenAI falls back to 1D positions,
+            # producing wrong output for image inputs.
+            "image_token_id": 151655,
+            "vision_start_token_id": 151652,
             "vision": {
                 "filename": "vision.onnx",
                 "inputs": {
@@ -91,6 +101,9 @@ def _write_genai_config(config, output_dir: str, *, model_type: str = "qwen2_5_v
                 "outputs": {
                     "image_features": "image_features",
                 },
+                # spatial_merge_size controls the grid dimension computation
+                # for image token positions: grid_h/merge x grid_w/merge
+                "spatial_merge_size": getattr(config, "spatial_merge_size", 2),
             },
             "eos_token_id": [151645, 151643],
             "pad_token_id": 151643,
@@ -271,11 +284,12 @@ class TestOrtGenaiQwen25VL:
         )
         del generator
 
-    @pytest.mark.skip(
-        reason="Requires ort-extensions processor_config.json format (not HuggingFace format)"
-    )
-    def test_multimodal_processor_loads(self, model_id: str, tmp_path):
-        """Verify the multimodal processor can be created."""
+    def test_multimodal_image_generation(self, model_id: str, tmp_path):
+        """Verify image generation works end-to-end with ORT GenAI.
+
+        Uses the multimodal processor to process an image, then generates
+        text describing it. This is the same pipeline as the example scripts.
+        """
         from onnx_genai_models import build
 
         pkg = build(model_id, dtype="f32", load_weights=True)
@@ -288,23 +302,32 @@ class TestOrtGenaiQwen25VL:
         model = ort_genai.Model(output_dir)
         processor = model.create_multimodal_processor()
         tokenizer = ort_genai.Tokenizer(model)
-        token_stream = processor.create_stream()
 
-        assert processor is not None
-        assert tokenizer is not None
-        assert token_stream is not None
-
-        # Test chat template application
-        messages = [
-            {
-                "role": "user",
-                "content": "Hello, how are you?",
-            }
-        ]
-        full_prompt = tokenizer.apply_chat_template(
-            json.dumps(messages), add_generation_prompt=True
+        # Build prompt with image placeholder
+        prompt = (
+            "<|im_start|>user\n"
+            "<|vision_start|><|image_pad|><|vision_end|>"
+            "What is in this image?<|im_end|>\n"
+            "<|im_start|>assistant\n"
         )
-        assert len(full_prompt) > 0
+
+        image_path = os.path.abspath("testdata/pipeline-cat-chonk.jpeg")
+        images = ort_genai.Images.open(image_path)
+
+        inputs = processor(prompt, images=images)
+
+        params = ort_genai.GeneratorParams(model)
+        params.set_search_options(max_length=200)
+        params.set_inputs(inputs)
+
+        output_ids = model.generate(params)[0]
+        output_text = tokenizer.decode(output_ids)
+        print(f"\n[ORT GenAI] Image generation output: {output_text!r}")
+
+        # The model should produce meaningful output about the image
+        assert len(output_ids) > 10, (
+            "Model should generate substantial output for image description"
+        )
 
 
 # ---------------------------------------------------------------------------
