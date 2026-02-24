@@ -240,6 +240,93 @@ In most cases, `name=` is **not needed** because `nn.Module.__setattr__`
 automatically sets the parameter name from the attribute name.  Only use
 `name=` when the attribute name differs from the desired ONNX initializer name.
 
+## Qwen2.5-VL / Qwen3-VL vision encoder specifics
+
+These models use a **custom vision encoder** (not SigLIP) with unique
+architectural features. The encoder is in
+`components/_qwen25_vl_vision.py` and `components/_qwen3_vl_vision.py`.
+
+### Architecture differences from standard VisionModel
+
+| Feature | Standard (SigLIP) | Qwen2.5-VL / Qwen3-VL |
+|---------|-------------------|----------------------|
+| Patch embedding | Conv2d | **Conv3d** (temporal + spatial) |
+| Position encoding | Learnable embedding | **2D rotary** (height, width) |
+| Attention | Standard self-attention | **Windowed + full attention** alternating |
+| Normalization | LayerNorm | **RMSNorm** |
+| Output merging | CLS token or mean pool | **Spatial merge** (2×2 → 1) |
+| MLP | fc1/fc2 | **Gated MLP** (gate_proj/up_proj/down_proj + SiLU) |
+
+### Critical: 2D rotary embedding dimension
+
+The vision encoder computes separate rotary frequencies for height and
+width positions. The rotary embedding dimension must be `head_dim // 2`
+(not `head_dim`):
+
+```python
+# CORRECT: each spatial dimension gets head_dim//4 frequencies
+self.rotary_pos_emb = Qwen25VLVisionRotaryEmbedding(head_dim // 2)
+
+# WRONG: produces 2× too many frequencies with wrong values
+self.rotary_pos_emb = Qwen25VLVisionRotaryEmbedding(head_dim)
+```
+
+The frequency table has shape `(num_patches, head_dim//2)`. Each half
+(`head_dim//4` values) covers one spatial dimension. The `forward` method
+concatenates `cos(h_freqs)` and `cos(w_freqs)` to produce the final
+`(num_patches, head_dim)` rotary embeddings.
+
+### Critical: fullatt_block_indexes config
+
+Qwen2.5-VL uses a **hybrid attention pattern**: most blocks use windowed
+attention (local windows for efficiency), but certain blocks use full
+attention (all patches attend to all patches):
+
+```python
+# Must be extracted from HF vision_config
+fullatt_block_indexes = [7, 15, 23, 31]  # For 32-block encoder
+window_size = 112  # Window size in patches for windowed blocks
+```
+
+If `fullatt_block_indexes` is missing, ALL blocks use windowed attention,
+causing massive feature divergence (cos ≈ 0.25). The first few blocks may
+appear correct since they happen to be windowed blocks.
+
+**Config extraction** — these must be in `_configs.py` VisionConfig:
+
+```python
+@dataclasses.dataclass
+class VisionConfig:
+    ...
+    fullatt_block_indexes: list[int] | None = None
+    window_size: int | None = None
+```
+
+### Window index and attention bias
+
+- **Windowed blocks**: Patches are grouped into windows of `window_size`.
+  Each window attends only within itself. The attention bias is block-diagonal.
+- **Full attention blocks**: Use `cu_seqlens` (not `cu_window_seqlens`) to
+  attend across all patches in each image.
+- `window_index` permutes patches into window-ordered layout before the
+  transformer blocks, then `reverse_indices = argsort(window_index)` restores
+  the original order after.
+
+### Multi-image support
+
+Both vision encoders support multiple images via the ONNX `Scan` op.
+Per-image values (position IDs, window indices, cu_seqlens) are computed
+in a Scan body and concatenated. See `.github/skills/scan-and-multi-image/SKILL.md`.
+
+### Spatial merge (post-encoder)
+
+After the transformer blocks, a spatial merge layer combines 2×2 patches
+into 1 token:
+```
+(num_patches, hidden_size) → reshape to (num_merged, 4*hidden_size) → MLP → (num_merged, text_hidden_size)
+```
+The merge reduces token count by 4× and projects to text model dimension.
+
 ## Testing multimodal models
 
 ### Image token count
@@ -305,21 +392,37 @@ image tokens. **Without them, image inputs produce wrong output.**
 {
   "model": {
     "image_token_id": 151655,
+    "video_token_id": 151656,
     "vision_start_token_id": 151652,
     "vision": {
       "filename": "vision.onnx",
+      "config_filename": "processor_config.json",
       "spatial_merge_size": 2,
+      "tokens_per_second": 2.0,
       "inputs": { "pixel_values": "pixel_values", "image_grid_thw": "image_grid_thw" },
-      "outputs": { "image_features": "image_features" }
+      "outputs": { "image_features": "image_features" },
+      "session_options": { "log_id": "onnxruntime-genai", "provider_options": [] }
     },
     "embedding": {
       "filename": "embedding.onnx",
       "inputs": { "input_ids": "input_ids", "image_features": "image_features" },
-      "outputs": { "inputs_embeds": "inputs_embeds" }
+      "outputs": { "inputs_embeds": "inputs_embeds" },
+      "session_options": { "log_id": "onnxruntime-genai", "provider_options": [] }
     }
   }
 }
 ```
+
+**Required fields** (without these, VLM output is wrong):
+- `image_token_id`: Token ID for `<|image_pad|>` — needed for 3D M-RoPE
+- `vision_start_token_id`: Token ID for `<|vision_start|>` — marks image boundaries
+- `spatial_merge_size`: Grid merge factor (2 for Qwen2.5-VL) — used in position computation
+
+**Recommended fields** (from olive reference):
+- `video_token_id`: Token ID for video frames (151656)
+- `config_filename`: Points to `processor_config.json` for image preprocessing
+- `tokens_per_second`: Controls temporal position increment (2.0)
+- `session_options`: ORT session configuration for each sub-model
 
 See `.github/skills/ort-genai-config/SKILL.md` for the complete reference
 and `.github/skills/debugging-vl-pipeline/SKILL.md` for troubleshooting.
