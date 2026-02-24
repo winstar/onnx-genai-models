@@ -541,23 +541,106 @@ class Qwen3VLVisionModel(nn.Module):
 
         return pos_embeds
 
+    def _compute_rotary_pos_ids(self, op, grid_thw):
+        """Compute 2D rotary position IDs with spatial-merge permutation.
+
+        Matches HF ``Qwen3VLVisionModel.rot_pos_emb()`` position indexing.
+        Single-image: extracts ``grid_thw[0]``.
+
+        Returns ``(T*H*W, 2)`` INT64 with ``[h_pos, w_pos]`` per patch.
+        """
+        ms = self.spatial_merge_size
+
+        # Extract T, H, W for first image
+        thw = op.Gather(grid_thw, [0], axis=0)  # (1, 3)
+        thw = op.Squeeze(thw, [0])  # (3,)
+        T_val = op.Gather(thw, [0])  # noqa: N806
+        H_val = op.Gather(thw, [1])  # noqa: N806
+        W_val = op.Gather(thw, [2])  # noqa: N806
+
+        H_m = op.Div(H_val, op.Constant(value_int=ms))  # noqa: N806
+        W_m = op.Div(W_val, op.Constant(value_int=ms))  # noqa: N806
+
+        # Block row/col indices
+        block_rows = op.Range(
+            op.Constant(value_int=0), op.Squeeze(H_m), op.Constant(value_int=1)
+        )
+        block_cols = op.Range(
+            op.Constant(value_int=0), op.Squeeze(W_m), op.Constant(value_int=1)
+        )
+        intra = op.Range(
+            op.Constant(value_int=0),
+            op.Constant(value_int=ms),
+            op.Constant(value_int=1),
+        )
+
+        # row_idx = block_rows[:,None,None,None] * ms + intra[None,None,:,None]
+        # Shape: (H_m, W_m, ms, ms)
+        br = op.Unsqueeze(block_rows, [1, 2, 3])  # (H_m,1,1,1)
+        br = op.Mul(br, op.Constant(value_int=ms))
+        ir_row = op.Unsqueeze(intra, [0, 1, 3])  # (1,1,ms,1)
+        row_idx = op.Add(br, ir_row)  # (H_m,1,ms,1)
+
+        bc = op.Unsqueeze(block_cols, [0, 2, 3])  # (1,W_m,1,1)
+        bc = op.Mul(bc, op.Constant(value_int=ms))
+        ir_col = op.Unsqueeze(intra, [0, 1, 2])  # (1,1,1,ms)
+        col_idx = op.Add(bc, ir_col)  # (1,W_m,1,ms)
+
+        # Expand to (H_m, W_m, ms, ms) via broadcast
+        row_shape = op.Concat(
+            op.Reshape(H_m, [1]),
+            op.Reshape(W_m, [1]),
+            op.Constant(value_ints=[ms, ms]),
+            axis=0,
+        )
+        row_full = op.Expand(row_idx, row_shape)  # (H_m,W_m,ms,ms)
+        col_full = op.Expand(col_idx, row_shape)
+
+        # Flatten to (H*W,) and stack to (H*W, 2)
+        row_flat = op.Reshape(row_full, [-1])
+        col_flat = op.Reshape(col_full, [-1])
+        pos_ids = op.Concat(
+            op.Unsqueeze(row_flat, [1]),
+            op.Unsqueeze(col_flat, [1]),
+            axis=1,
+        )
+
+        # Repeat across T frames
+        tile_t = op.Concat(T_val, op.Constant(value_ints=[1]), axis=0)
+        pos_ids = op.Tile(pos_ids, tile_t)  # (T*H*W, 2)
+
+        return pos_ids
+
+    def _compute_cu_seqlens(self, op, grid_thw):
+        """Compute cu_seqlens from grid_thw (single image).
+
+        Returns ``(T + 1,)`` INT64: ``[0, H*W, 2*H*W, ..., T*H*W]``.
+        """
+        thw = op.Gather(grid_thw, [0], axis=0)
+        thw = op.Squeeze(thw, [0])
+        T_val = op.Gather(thw, [0])  # noqa: N806
+        H_val = op.Gather(thw, [1])  # noqa: N806
+        W_val = op.Gather(thw, [2])  # noqa: N806
+
+        hw = op.Mul(H_val, W_val)
+        T_plus_1 = op.Add(T_val, op.Constant(value_ints=[1]))  # noqa: N806
+        frame_range = op.Range(
+            op.Constant(value_int=0),
+            op.Squeeze(T_plus_1),
+            op.Constant(value_int=1),
+        )
+        return op.Mul(frame_range, op.Squeeze(hw))
+
     def forward(
         self,
         op: builder.OpBuilder,
         hidden_states,
-        cu_seqlens,
-        rotary_pos_ids,
         grid_thw,
     ):
         """Run the vision encoder.
 
         Args:
-            op: OpBuilder instance.
             hidden_states: Flat patches ``(total_patches, C * T_p * P * P)``.
-            cu_seqlens: Cumulative sequence lengths ``(num_sub_seqs + 1,)``
-                for packed attention boundaries.
-            rotary_pos_ids: 2D position indices ``(total_patches, 2)``
-                with ``[h_pos, w_pos]`` per token for rotary embeddings.
             grid_thw: ``(num_images, 3)`` INT64 with ``[T, H, W]`` per image.
 
         Returns:
@@ -573,8 +656,12 @@ class Qwen3VLVisionModel(nn.Module):
         pos_embeds = self._interpolate_pos_embed(op, grid_thw)
         hidden_states = op.Add(hidden_states, pos_embeds)
 
-        # Compute rotary embeddings for vision attention
+        # Compute rotary position IDs and embeddings from grid_thw
+        rotary_pos_ids = self._compute_rotary_pos_ids(op, grid_thw)
         position_embeddings = self.rotary_pos_emb(op, rotary_pos_ids)
+
+        # Compute cu_seqlens from grid_thw
+        cu_seqlens = self._compute_cu_seqlens(op, grid_thw)
 
         # Transformer blocks
         deepstack_features = []

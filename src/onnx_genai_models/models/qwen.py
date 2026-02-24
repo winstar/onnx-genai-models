@@ -539,26 +539,20 @@ class Qwen3VLCausalLMModel(nn.Module):
         attention_mask,
         position_ids,
         pixel_values,
-        cu_seqlens,
-        rotary_pos_ids,
         grid_thw,
         past_key_values: list | None = None,
     ):
         """Full vision-language forward pass.
 
         Args:
-            op: OpBuilder instance.
             input_ids: Text input token IDs ``(batch, seq_len)``.
             attention_mask: ``(batch, past_seq_len + seq_len)``.
             position_ids: MRoPE 3D positions ``(3, batch, seq_len)``.
             pixel_values: Flattened image patches
                 ``(total_patches, C * T_p * P * P)``.
-            cu_seqlens: Cumulative sequence lengths for vision packed
-                attention ``(num_sub_seqs + 1,)``.
-            rotary_pos_ids: 2D vision rotary position IDs
-                ``(total_patches, 2)`` with ``[h_pos, w_pos]``.
             grid_thw: ``(num_images, 3)`` INT64 with ``[T, H, W]`` per
-                image, used for position embedding interpolation.
+                image, used for position embedding interpolation and
+                computing cu_seqlens and rotary position IDs.
             past_key_values: Optional KV cache.
 
         Returns:
@@ -568,8 +562,6 @@ class Qwen3VLCausalLMModel(nn.Module):
         vision_outputs = self.visual(
             op,
             hidden_states=pixel_values,
-            cu_seqlens=cu_seqlens,
-            rotary_pos_ids=rotary_pos_ids,
             grid_thw=grid_thw,
         )
 
@@ -767,9 +759,7 @@ class Qwen3VLVisionEncoderModel(nn.Module):
 
     Inputs:
         - pixel_values: (total_patches, C*T_p*P*P)
-        - cu_seqlens: (num_sub_seqs + 1,)
-        - rotary_pos_ids: (total_patches, 2)
-        - grid_thw: (num_images, 3) INT64
+        - image_grid_thw: (num_images, 3) INT64
     Output:
         - image_features: (num_merged_patches, out_hidden_size)
     """
@@ -797,16 +787,12 @@ class Qwen3VLVisionEncoderModel(nn.Module):
         self,
         op: builder.OpBuilder,
         pixel_values,
-        cu_seqlens,
-        rotary_pos_ids,
-        grid_thw,
+        image_grid_thw,
     ):
         outputs = self.visual(
             op,
             hidden_states=pixel_values,
-            cu_seqlens=cu_seqlens,
-            rotary_pos_ids=rotary_pos_ids,
-            grid_thw=grid_thw,
+            grid_thw=image_grid_thw,
         )
         # Only return merged features (first element), drop DeepStack
         if isinstance(outputs, tuple):

@@ -27,8 +27,6 @@ class Qwen3VLVisionLanguageTask(ModelTask):
         - attention_mask: [batch, total_seq_len] INT64
         - position_ids: [3, batch, sequence_len] INT64 (MRoPE: T, H, W)
         - pixel_values: [total_patches, pixel_dim] FLOAT
-        - cu_seqlens: [num_sub_seqs + 1] INT64
-        - rotary_pos_ids: [total_patches, 2] INT64 (h_pos, w_pos)
         - grid_thw: [num_images, 3] INT64 (T, H, W per image)
         - past_key_values.{i}.key/value
 
@@ -47,7 +45,6 @@ class Qwen3VLVisionLanguageTask(ModelTask):
         seq_len = ir.SymbolicDim("sequence_len")
         past_seq_len = ir.SymbolicDim("past_sequence_len")
         total_patches = ir.SymbolicDim("total_patches")
-        num_sub_seqs_plus_1 = ir.SymbolicDim("num_sub_seqs_plus_1")
 
         input_ids = ir.Value(
             name="input_ids",
@@ -75,18 +72,6 @@ class Qwen3VLVisionLanguageTask(ModelTask):
             shape=ir.Shape([total_patches, pixel_dim]),
             type=ir.TensorType(config.dtype),
         )
-        # Packed attention boundaries
-        cu_seqlens = ir.Value(
-            name="cu_seqlens",
-            shape=ir.Shape([num_sub_seqs_plus_1]),
-            type=ir.TensorType(ir.DataType.INT64),
-        )
-        # 2D rotary position IDs for vision encoder
-        rotary_pos_ids = ir.Value(
-            name="rotary_pos_ids",
-            shape=ir.Shape([total_patches, 2]),
-            type=ir.TensorType(ir.DataType.INT64),
-        )
         # Image grid dimensions for position embedding interpolation
         num_images = ir.SymbolicDim("num_images")
         grid_thw = ir.Value(
@@ -100,8 +85,6 @@ class Qwen3VLVisionLanguageTask(ModelTask):
             attention_mask,
             position_ids,
             pixel_values,
-            cu_seqlens,
-            rotary_pos_ids,
             grid_thw,
         ]
 
@@ -124,8 +107,6 @@ class Qwen3VLVisionLanguageTask(ModelTask):
             attention_mask=attention_mask,
             position_ids=position_ids,
             pixel_values=pixel_values,
-            cu_seqlens=cu_seqlens,
-            rotary_pos_ids=rotary_pos_ids,
             grid_thw=grid_thw,
             past_key_values=past_key_values,
         )

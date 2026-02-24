@@ -352,7 +352,7 @@ def test_build_qwen3_vl_single_model():
     assert "logits" in output_names
     input_names = [v.name for v in model.graph.inputs]
     assert "pixel_values" in input_names
-    assert "cu_seqlens" in input_names
+    assert "grid_thw" in input_names
     assert "position_ids" in input_names
 
 
