@@ -81,6 +81,12 @@ onnx-genai-models build --model meta-llama/Llama-3.2-1B output_dir/ --dtype f16
 
 See the [CLI reference](https://onnx-genai-models.readthedocs.io/en/latest/cli.html) for all options.
 
+### Examples
+
+- [`examples/build_and_save.py`](examples/build_and_save.py) — Build and save ONNX models (simplest workflow)
+- [`examples/text_generation.py`](examples/text_generation.py) — Greedy text generation with a causal LM
+- [`examples/multimodal_generation.py`](examples/multimodal_generation.py) — Image captioning with a multimodal model
+
 ## Architecture
 
 ```
