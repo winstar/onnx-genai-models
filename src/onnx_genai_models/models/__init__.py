@@ -44,6 +44,10 @@ __all__ = [
     "Qwen25VLVisionEncoderModel",
     "Qwen3CausalLMModel",
     "Qwen35CausalLMModel",
+    "Qwen35MoECausalLMModel",
+    "Qwen35VL3ModelCausalLMModel",
+    "Qwen35VLDecoderModel",
+    "Qwen35VLTextModel",
     "Qwen3VL3ModelCausalLMModel",
     "Qwen3VLCausalLMModel",
     "Qwen3VLDecoderModel",
@@ -112,6 +116,10 @@ from onnx_genai_models.models.qwen import (
     Qwen25VLTextModel,
     Qwen25VLVisionEncoderModel,
     Qwen35CausalLMModel,
+    Qwen35MoECausalLMModel,
+    Qwen35VL3ModelCausalLMModel,
+    Qwen35VLDecoderModel,
+    Qwen35VLTextModel,
     QwenCausalLMModel,
 )
 from onnx_genai_models.models.qwen_image import QwenImageTransformer2DModel

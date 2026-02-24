@@ -255,6 +255,9 @@ def _create_default_registry() -> ModelRegistry:
         Qwen25VLCausalLMModel,
         Qwen25VLTextModel,
         Qwen35CausalLMModel,
+        Qwen35MoECausalLMModel,
+        Qwen35VL3ModelCausalLMModel,
+        Qwen35VLTextModel,
         QwenCausalLMModel,
         SmolLM3CausalLMModel,
         WhisperForConditionalGeneration,
@@ -355,6 +358,7 @@ def _create_default_registry() -> ModelRegistry:
         reg.register(name, MoECausalLMModel)
     reg.register("gptoss", GPTOSSCausalLMModel)
     reg.register("phimoe", Phi3MoECausalLMModel)
+    reg.register("qwen3_5_moe", Qwen35MoECausalLMModel)
 
     # --- Multimodal ---
     for name in (
@@ -382,6 +386,8 @@ def _create_default_registry() -> ModelRegistry:
     reg.register("qwen3_vl", Qwen3VL3ModelCausalLMModel, task="qwen3-vl")
     reg.register("qwen3_vl_single", Qwen3VLCausalLMModel, task="qwen3-vl-vision-language")
     reg.register("qwen3_vl_text", Qwen3VLTextModel)
+    reg.register("qwen3_5_vl", Qwen35VL3ModelCausalLMModel, task="qwen35-vl")
+    reg.register("qwen3_5_vl_text", Qwen35VLTextModel)
 
     # --- Speech ---
     reg.register(

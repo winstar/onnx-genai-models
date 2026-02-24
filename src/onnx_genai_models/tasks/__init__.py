@@ -79,6 +79,7 @@ TASK_REGISTRY: dict[str, type[ModelTask]] = {
     "qwen25-vl": Qwen25VLVisionLanguageTask,
     "qwen3-vl": Qwen3VLVisionLanguage3ModelTask,
     "qwen3-vl-vision-language": Qwen3VLVisionLanguageTask,
+    "qwen35-vl": Qwen3VLVisionLanguage3ModelTask,
     "multimodal": MultiModalTask,
     "speech-to-text": SpeechToTextTask,
 }

@@ -119,6 +119,8 @@ SUPPORTED_ARCHITECTURES = {
     "qwen3_next",
     "qwen2_5_vl",
     "qwen2_5_vl_text",
+    "qwen3_5_vl",
+    "qwen3_5_vl_text",
     "qwen3_vl",
     "qwen3_vl_text",
     "roberta",
@@ -433,7 +435,7 @@ class ArchitectureConfig(BaseModelConfig):
             attn_o_bias=(getattr(config, "attention_bias", False)),
             attn_qk_norm=(
                 model_type
-                in ("gemma3_text", "olmo2", "olmo3", "qwen3", "qwen3_vl", "qwen3_vl_text")
+                in ("gemma3_text", "olmo2", "olmo3", "qwen3", "qwen3_5_vl", "qwen3_5_vl_text", "qwen3_vl", "qwen3_vl_text")
                 or getattr(config, "use_qk_norm", False)
             ),
             attn_qk_norm_full=(model_type in ("olmo2", "olmo3")),

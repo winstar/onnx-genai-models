@@ -164,6 +164,7 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
             "layer_types": ["linear_attention", "full_attention"],
         },
     ),
+    ("qwen3_5_vl_text", {"attn_qk_norm": True}),
     ("qwen3_vl_text", {"attn_qk_norm": True}),
     ("smollm3", {}),
     # === Mixture of Experts ===
@@ -186,6 +187,24 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
     ("olmoe", {"num_local_experts": 4, "num_experts_per_tok": 2}),
     ("qwen2_moe", {"num_local_experts": 4, "num_experts_per_tok": 2, "attn_qkv_bias": True}),
     ("qwen3_moe", {"num_local_experts": 4, "num_experts_per_tok": 2, "attn_qk_norm": True}),
+    (
+        "qwen3_5_moe",
+        {
+            "hidden_act": "silu",
+            "layer_types": [
+                "linear_attention",
+                "linear_attention",
+                "linear_attention",
+                "full_attention",
+            ],
+            "partial_rotary_factor": 0.25,
+            "mrope_interleaved": True,
+            "num_local_experts": 4,
+            "num_experts_per_tok": 2,
+            "moe_intermediate_size": 32,
+            "shared_expert_intermediate_size": 32,
+        },
+    ),
     # === ALiBi attention (Falcon, Bloom) ===
     ("falcon", {"attn_qkv_bias": True}),
     ("bloom", {"attn_qkv_bias": True}),
@@ -707,6 +726,42 @@ class TestBuildGraphVisionLanguage:
         model_cls = registry.get("qwen3_vl")
         module = model_cls(config)
         task_name = _default_task_for_model("qwen3_vl")
+        task = get_task(task_name)
+        pkg = task.build(module, config, opset_version=23)
+
+        # 3-model split produces model, vision, embedding
+        assert "model" in pkg
+        assert "vision" in pkg
+        assert "embedding" in pkg
+
+        # Decoder should have logits output and inputs_embeds input
+        decoder = pkg["model"]
+        assert "logits" in {out.name for out in decoder.graph.outputs}
+        assert "inputs_embeds" in {inp.name for inp in decoder.graph.inputs}
+
+    def test_qwen35_vl_graph(self):
+        """Build Qwen3.5-VL with its auto-detected 3-model task."""
+        config = _base_config(
+            attn_qk_norm=True,
+            partial_rotary_factor=0.5,
+            layer_types=["linear_attention", "full_attention"],
+            vision_hidden_size=32,
+            vision_intermediate_size=64,
+            vision_num_hidden_layers=2,
+            vision_num_attention_heads=4,
+            vision_patch_size=16,
+            temporal_patch_size=2,
+            vision_in_channels=3,
+            vision_out_hidden_size=64,
+            spatial_merge_size=2,
+            vision_num_position_embeddings=16,
+            deepstack_visual_indexes=[0],
+            image_token_id=248056,
+            mrope_section=[8, 12, 12],
+        )
+        model_cls = registry.get("qwen3_5_vl")
+        module = model_cls(config)
+        task_name = _default_task_for_model("qwen3_5_vl")
         task = get_task(task_name)
         pkg = task.build(module, config, opset_version=23)
 
