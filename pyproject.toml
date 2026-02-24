@@ -19,7 +19,7 @@ onnx-genai-models = "onnx_genai_models.__main__:main"
 
 [project.optional-dependencies]
 transformers = ["transformers", "safetensors"]
-testing = ["onnxruntime-easy", "torch", "transformers", "safetensors"]
+testing = ["onnxruntime-easy", "torch", "transformers>=5.0", "safetensors", "onnxruntime-genai"]
 ort-genai = ["onnxruntime-genai"]
 
 [tool.setuptools.packages.find]
