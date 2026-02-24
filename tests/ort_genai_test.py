@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 
 import pytest
 
@@ -43,8 +42,8 @@ def _save_flat(pkg, output_dir: str) -> None:
         ir.save(model, onnx_path, external_data=f"{name}.onnx.data")
 
 
-def _write_genai_config(config, output_dir: str) -> None:
-    """Write a minimal genai_config.json for Qwen2.5-VL."""
+def _write_genai_config(config, output_dir: str, *, model_type: str = "qwen2_5_vl") -> None:
+    """Write a minimal genai_config.json for a VL 3-model split."""
     genai_config = {
         "model": {
             "bos_token_id": 151643,
@@ -95,7 +94,7 @@ def _write_genai_config(config, output_dir: str) -> None:
             },
             "eos_token_id": [151645, 151643],
             "pad_token_id": 151643,
-            "type": "qwen2_5_vl",
+            "type": model_type,
             "vocab_size": config.vocab_size,
         },
         "search": {
@@ -120,20 +119,12 @@ def _write_genai_config(config, output_dir: str) -> None:
         json.dump(genai_config, f, indent=4)
 
 
-def _copy_tokenizer(output_dir: str) -> None:
-    """Copy tokenizer files from the local testdata directory."""
-    src_dir = os.path.join(
-        os.path.dirname(os.path.dirname(__file__)), "testdata", "qwen2_5_genai_config"
-    )
-    for fname in (
-        "tokenizer.json",
-        "tokenizer_config.json",
-        "chat_template.jinja",
-        "processor_config.json",
-    ):
-        src = os.path.join(src_dir, fname)
-        if os.path.exists(src):
-            shutil.copy2(src, output_dir)
+def _copy_tokenizer(model_id: str, output_dir: str) -> None:
+    """Copy tokenizer files from the HuggingFace cache."""
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(model_id)
+    tokenizer.save_pretrained(output_dir)
 
 
 # ---------------------------------------------------------------------------
@@ -164,7 +155,7 @@ class TestOrtGenaiQwen25VL:
         output_dir = str(tmp_path / "qwen25vl")
         _save_flat(pkg, output_dir)
         _write_genai_config(pkg.config, output_dir)
-        _copy_tokenizer(output_dir)
+        _copy_tokenizer(model_id, output_dir)
 
         # Verify files exist
         assert os.path.isfile(os.path.join(output_dir, "model.onnx"))
@@ -218,7 +209,7 @@ class TestOrtGenaiQwen25VL:
         output_dir = str(tmp_path / "qwen25vl")
         _save_flat(pkg, output_dir)
         _write_genai_config(pkg.config, output_dir)
-        _copy_tokenizer(output_dir)
+        _copy_tokenizer(model_id, output_dir)
 
         model = ort_genai.Model(output_dir)
         processor = model.create_multimodal_processor()
@@ -240,3 +231,67 @@ class TestOrtGenaiQwen25VL:
             json.dumps(messages), add_generation_prompt=True
         )
         assert len(full_prompt) > 0
+
+
+# ---------------------------------------------------------------------------
+# Qwen3-VL ORT GenAI tests
+# ---------------------------------------------------------------------------
+
+_QWEN3VL_MODELS = [
+    pytest.param("Qwen/Qwen3-VL-2B-Instruct", id="qwen3-vl-2b"),
+]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("model_id", _QWEN3VL_MODELS)
+class TestOrtGenaiQwen3VL:
+    """End-to-end tests with onnxruntime-genai for Qwen3-VL.
+
+    Qwen3-VL uses the same 3-model I/O contract as Qwen2.5-VL.
+    ORT GenAI loads it with model type ``qwen2_5_vl`` since the
+    runtime pipeline is identical for text-only generation.
+    """
+
+    def test_text_generation(self, model_id: str, tmp_path):
+        """Build, save, and run text generation with onnxruntime-genai."""
+        from onnx_genai_models import build
+
+        pkg = build(model_id, dtype="f32", load_weights=True)
+        assert "model" in pkg
+        assert "vision" in pkg
+        assert "embedding" in pkg
+
+        output_dir = str(tmp_path / "qwen3vl")
+        _save_flat(pkg, output_dir)
+        # Use qwen2_5_vl model type — ORT GenAI doesn't have qwen3_vl yet
+        _write_genai_config(pkg.config, output_dir, model_type="qwen2_5_vl")
+        _copy_tokenizer(model_id, output_dir)
+
+        model = ort_genai.Model(output_dir)
+        tokenizer = ort_genai.Tokenizer(model)
+
+        prompt = "The capital of France is"
+        input_ids = tokenizer.encode(prompt)
+
+        params = ort_genai.GeneratorParams(model)
+        params.set_search_options(max_length=len(input_ids) + 20)
+
+        generator = ort_genai.Generator(model, params)
+        generator.append_tokens(input_ids)
+
+        generated_tokens = list(input_ids)
+        for _ in range(20):
+            if generator.is_done():
+                break
+            generator.generate_next_token()
+            new_token = generator.get_next_tokens()[0]
+            generated_tokens.append(new_token)
+
+        output_text = tokenizer.decode(generated_tokens)
+        print(f"\nPrompt: {prompt!r}")
+        print(f"Output: {output_text!r}")
+
+        assert len(generated_tokens) > len(input_ids), (
+            "Model should generate at least one token"
+        )
+        del generator

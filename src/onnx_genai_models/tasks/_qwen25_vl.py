@@ -297,3 +297,69 @@ class Qwen25VLVisionLanguageTask(VisionLanguageTask):
         graph.outputs.append(image_features)
 
         return _make_model(graph)
+
+
+class Qwen3VLVisionLanguage3ModelTask(Qwen25VLVisionLanguageTask):
+    """Qwen3-VL 3-model split with packed-attention vision and interleaved MRoPE.
+
+    Inherits the MRoPE decoder and embedding builders from
+    :class:`Qwen25VLVisionLanguageTask`.  Overrides ``_build_vision``
+    because Qwen3-VL vision uses packed attention with ``grid_thw``
+    (for position embedding interpolation) instead of windowed attention
+    with ``cu_window_seqlens``.
+    """
+
+    def _build_vision(
+        self,
+        vision: nn.Module,
+        config: ArchitectureConfig,
+        opset_version: int,
+    ) -> ir.Model:
+        """Build Qwen3-VL vision encoder with packed-attention inputs."""
+        total_patches = ir.SymbolicDim("total_patches")
+        num_sub_seqs_plus_1 = ir.SymbolicDim("num_sub_seqs_plus_1")
+        num_images = ir.SymbolicDim("num_images")
+
+        patch_size = config.vision_patch_size or 16
+        temporal_patch_size = config.temporal_patch_size
+        in_channels = config.vision_in_channels
+        pixel_dim = in_channels * temporal_patch_size * patch_size * patch_size
+
+        pixel_values = ir.Value(
+            name="pixel_values",
+            shape=ir.Shape([total_patches, pixel_dim]),
+            type=ir.TensorType(config.dtype),
+        )
+        cu_seqlens = ir.Value(
+            name="cu_seqlens",
+            shape=ir.Shape([num_sub_seqs_plus_1]),
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+        rotary_pos_ids = ir.Value(
+            name="rotary_pos_ids",
+            shape=ir.Shape([total_patches, 2]),
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+        grid_thw = ir.Value(
+            name="grid_thw",
+            shape=ir.Shape([num_images, 3]),
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+
+        graph_inputs = [pixel_values, cu_seqlens, rotary_pos_ids, grid_thw]
+
+        graph, graph_builder = _make_graph(graph_inputs, opset_version, name="vision")
+        op = graph_builder.op
+
+        image_features = vision(
+            op,
+            pixel_values=pixel_values,
+            cu_seqlens=cu_seqlens,
+            rotary_pos_ids=rotary_pos_ids,
+            grid_thw=grid_thw,
+        )
+
+        image_features.name = "image_features"
+        graph.outputs.append(image_features)
+
+        return _make_model(graph)

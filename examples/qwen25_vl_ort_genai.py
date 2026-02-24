@@ -1,0 +1,247 @@
+#!/usr/bin/env python
+# Copyright (c) ONNX Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Qwen2.5-VL text generation with onnxruntime-genai.
+
+Builds the 3-model ONNX package (decoder, vision encoder, embedding),
+saves it in the flat layout expected by onnxruntime-genai, and runs
+text-only generation.
+
+Requirements::
+
+    pip install onnx-genai-models[ort-genai]
+
+Usage::
+
+    python examples/qwen25_vl_ort_genai.py
+
+    # Use a pre-built model directory:
+    python examples/qwen25_vl_ort_genai.py --model-dir output/qwen25vl/
+
+    # Build and save (skip inference):
+    python examples/qwen25_vl_ort_genai.py --save-to output/qwen25vl/
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+
+import onnxruntime_genai as og
+
+# ---------------------------------------------------------------------------
+# Model export helpers
+# ---------------------------------------------------------------------------
+
+MODEL_ID = "Qwen/Qwen2.5-VL-3B-Instruct"
+DEFAULT_PROMPT = "The capital of France is"
+MAX_NEW_TOKENS = 50
+
+
+def _save_flat(pkg, output_dir: str) -> None:
+    """Save all models flat in one directory for onnxruntime-genai."""
+    import onnx_ir as ir
+
+    os.makedirs(output_dir, exist_ok=True)
+    for name, model in pkg.items():
+        ir.save(
+            model,
+            os.path.join(output_dir, f"{name}.onnx"),
+            external_data=f"{name}.onnx.data",
+        )
+
+
+def _write_genai_config(config, output_dir: str) -> None:
+    """Write genai_config.json for the Qwen2.5-VL 3-model split."""
+    genai_config = {
+        "model": {
+            "bos_token_id": 151643,
+            "context_length": 4096,
+            "decoder": {
+                "session_options": {
+                    "log_id": "onnxruntime-genai",
+                    "provider_options": [],
+                },
+                "filename": "model.onnx",
+                "head_size": config.head_dim,
+                "hidden_size": config.hidden_size,
+                "inputs": {
+                    "inputs_embeds": "inputs_embeds",
+                    "attention_mask": "attention_mask",
+                    "position_ids": "position_ids",
+                    "past_key_names": "past_key_values.%d.key",
+                    "past_value_names": "past_key_values.%d.value",
+                },
+                "outputs": {
+                    "logits": "logits",
+                    "present_key_names": "present.%d.key",
+                    "present_value_names": "present.%d.value",
+                },
+                "num_attention_heads": config.num_attention_heads,
+                "num_hidden_layers": config.num_hidden_layers,
+                "num_key_value_heads": config.num_key_value_heads,
+            },
+            "embedding": {
+                "filename": "embedding.onnx",
+                "inputs": {
+                    "input_ids": "input_ids",
+                    "image_features": "image_features",
+                },
+                "outputs": {
+                    "inputs_embeds": "inputs_embeds",
+                },
+            },
+            "vision": {
+                "filename": "vision.onnx",
+                "inputs": {
+                    "pixel_values": "pixel_values",
+                    "image_grid_thw": "image_grid_thw",
+                },
+                "outputs": {
+                    "image_features": "image_features",
+                },
+            },
+            "eos_token_id": [151645, 151643],
+            "pad_token_id": 151643,
+            "type": "qwen2_5_vl",
+            "vocab_size": config.vocab_size,
+        },
+        "search": {
+            "diversity_penalty": 0.0,
+            "do_sample": False,
+            "early_stopping": True,
+            "length_penalty": 1.0,
+            "max_length": 4096,
+            "min_length": 0,
+            "no_repeat_ngram_size": 0,
+            "num_beams": 1,
+            "num_return_sequences": 1,
+            "past_present_share_buffer": False,
+            "repetition_penalty": 1.0,
+            "temperature": 1.0,
+            "top_k": 1,
+            "top_p": 1.0,
+        },
+    }
+    with open(os.path.join(output_dir, "genai_config.json"), "w") as f:
+        json.dump(genai_config, f, indent=4)
+
+
+def _copy_tokenizer(model_id: str, output_dir: str) -> None:
+    """Copy tokenizer files from the HuggingFace cache."""
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(model_id)
+    tokenizer.save_pretrained(output_dir)
+
+
+def build_and_export(model_id: str, output_dir: str) -> None:
+    """Build the 3-model ONNX package and save for onnxruntime-genai."""
+    from onnx_genai_models import build
+
+    print(f"Building {model_id!r} ...")
+    pkg = build(model_id, dtype="f32", load_weights=True)
+    print(f"Package components: {list(pkg.keys())}")
+
+    print(f"Saving to {output_dir} ...")
+    _save_flat(pkg, output_dir)
+    _write_genai_config(pkg.config, output_dir)
+    _copy_tokenizer(model_id, output_dir)
+    print("Export complete.")
+
+
+# ---------------------------------------------------------------------------
+# Generation
+# ---------------------------------------------------------------------------
+
+
+def generate(model_dir: str, prompt: str, max_new_tokens: int) -> str:
+    """Run text generation with onnxruntime-genai."""
+    print(f"Loading model from {model_dir} ...")
+    model = og.Model(model_dir)
+    tokenizer = og.Tokenizer(model)
+
+    input_ids = tokenizer.encode(prompt)
+    params = og.GeneratorParams(model)
+    params.set_search_options(max_length=len(input_ids) + max_new_tokens)
+
+    generator = og.Generator(model, params)
+    generator.append_tokens(input_ids)
+
+    print(f"\nPrompt: {prompt}")
+    print("-" * 40)
+
+    generated = list(input_ids)
+    tokenizer_stream = tokenizer.create_stream()
+    for _ in range(max_new_tokens):
+        if generator.is_done():
+            break
+        generator.generate_next_token()
+        token = generator.get_next_tokens()[0]
+        generated.append(token)
+        print(tokenizer_stream.decode(token), end="", flush=True)
+
+    print()
+    print("-" * 40)
+
+    output = tokenizer.decode(generated)
+    del generator
+    return output
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Qwen2.5-VL text generation with onnxruntime-genai.",
+    )
+    parser.add_argument(
+        "--model-id",
+        default=MODEL_ID,
+        help="HuggingFace model ID (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--model-dir",
+        default=None,
+        help="Pre-built model directory. Skip export if provided.",
+    )
+    parser.add_argument(
+        "--save-to",
+        metavar="DIR",
+        default=None,
+        help="Export the model to DIR and exit (no inference).",
+    )
+    parser.add_argument(
+        "--prompt",
+        default=DEFAULT_PROMPT,
+        help="Text prompt (default: %(default)r).",
+    )
+    parser.add_argument(
+        "--max-new-tokens",
+        type=int,
+        default=MAX_NEW_TOKENS,
+        help="Maximum tokens to generate (default: %(default)s).",
+    )
+    args = parser.parse_args()
+
+    if args.save_to:
+        build_and_export(args.model_id, args.save_to)
+        return
+
+    if args.model_dir:
+        model_dir = args.model_dir
+    else:
+        model_dir = os.path.join("output", "qwen25_vl")
+        if not os.path.isfile(os.path.join(model_dir, "genai_config.json")):
+            build_and_export(args.model_id, model_dir)
+
+    generate(model_dir, args.prompt, args.max_new_tokens)
+
+
+if __name__ == "__main__":
+    main()

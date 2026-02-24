@@ -249,6 +249,7 @@ def _create_default_registry() -> ModelRegistry:
         Phi4MMMultiModalModel,
         PhiCausalLMModel,
         Qwen3CausalLMModel,
+        Qwen3VL3ModelCausalLMModel,
         Qwen3VLCausalLMModel,
         Qwen3VLTextModel,
         Qwen25VLCausalLMModel,
@@ -376,7 +377,8 @@ def _create_default_registry() -> ModelRegistry:
     reg.register("phi4mm", Phi4MMMultiModalModel, task="multimodal")
     reg.register("qwen2_5_vl", Qwen25VLCausalLMModel, task="qwen25-vl")
     reg.register("qwen2_5_vl_text", Qwen25VLTextModel)
-    reg.register("qwen3_vl", Qwen3VLCausalLMModel, task="qwen3-vl-vision-language")
+    reg.register("qwen3_vl", Qwen3VL3ModelCausalLMModel, task="qwen3-vl")
+    reg.register("qwen3_vl_single", Qwen3VLCausalLMModel, task="qwen3-vl-vision-language")
     reg.register("qwen3_vl_text", Qwen3VLTextModel)
 
     # --- Speech ---

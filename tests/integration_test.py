@@ -924,6 +924,115 @@ class TestQwen25VL3Model:
 
 
 # ---------------------------------------------------------------------------
+# Qwen3-VL 3-model split
+# ---------------------------------------------------------------------------
+
+_VL3_QWEN3_MODELS = [
+    pytest.param(
+        "Qwen/Qwen3-VL-2B-Instruct",
+        id="qwen3-vl-2b-3model",
+    ),
+]
+
+
+def _build_qwen3vl_3model(model_id: str):
+    """Build Qwen3-VL 3-model package with real weights."""
+    pkg = build(model_id, dtype="f32", load_weights=True)
+    return pkg
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("model_id", _VL3_QWEN3_MODELS)
+class TestQwen3VL3Model:
+    """Integration tests for Qwen3-VL 3-model split."""
+
+    def test_all_weights_assigned(self, model_id: str):
+        """Verify every ONNX initializer has weights (no missing weights)."""
+        pkg = _build_qwen3vl_3model(model_id)
+
+        assert "model" in pkg
+        assert "vision" in pkg
+        assert "embedding" in pkg
+
+        for name, model in pkg.items():
+            for init_name, init in model.graph.initializers.items():
+                if init_name.startswith("const_"):
+                    continue
+                assert init.const_value is not None, (
+                    f"[{name}] Initializer '{init_name}' has no weights"
+                )
+
+    def test_decoder_prefill_logits_match(self, model_id: str):
+        """Decoder + embedding produce logits matching HF text-only forward."""
+        import numpy as np
+
+        from onnx_genai_models._testing.ort_inference import OnnxModelSession
+        from onnx_genai_models._testing.torch_reference import (
+            load_torch_multimodal_model,
+        )
+
+        pkg = _build_qwen3vl_3model(model_id)
+        config = _get_config(model_id)
+
+        torch_model, _, _ = load_torch_multimodal_model(model_id)
+        torch_model.eval()
+
+        # Run HF text-only forward
+        input_ids = torch.randint(0, 100, (1, 8), dtype=torch.long)
+        attention_mask = torch.ones_like(input_ids)
+        # MRoPE: position_ids (3, batch, seq)
+        seq_len = input_ids.shape[1]
+        pos = torch.arange(seq_len).unsqueeze(0)
+        position_ids = pos.unsqueeze(0).expand(3, -1, -1)
+
+        with torch.no_grad():
+            hf_out = torch_model(
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+            )
+        hf_logits = hf_out.logits.numpy()
+
+        # Run ONNX: first embedding, then decoder
+        embed_sess = OnnxModelSession(pkg["embedding"])
+        image_features = np.zeros((0, config.hidden_size), dtype=np.float32)
+        embed_out = embed_sess.run(
+            {
+                "input_ids": input_ids.numpy(),
+                "image_features": image_features,
+            }
+        )
+        inputs_embeds = embed_out["inputs_embeds"]
+
+        decoder_sess = OnnxModelSession(pkg["model"])
+        past_kv = {}
+        for i in range(config.num_hidden_layers):
+            past_kv[f"past_key_values.{i}.key"] = np.zeros(
+                (1, config.num_key_value_heads, 0, config.head_dim), dtype=np.float32
+            )
+            past_kv[f"past_key_values.{i}.value"] = np.zeros(
+                (1, config.num_key_value_heads, 0, config.head_dim), dtype=np.float32
+            )
+
+        decoder_out = decoder_sess.run(
+            {
+                "inputs_embeds": inputs_embeds,
+                "attention_mask": attention_mask.numpy(),
+                "position_ids": position_ids.numpy(),
+                **past_kv,
+            }
+        )
+        onnx_logits = decoder_out["logits"]
+
+        np.testing.assert_allclose(
+            onnx_logits,
+            hf_logits,
+            rtol=1e-3,
+            atol=1e-3,
+        )
+
+
+# ---------------------------------------------------------------------------
 # Encoder-only models (BERT, DistilBERT, etc.)
 # ---------------------------------------------------------------------------
 

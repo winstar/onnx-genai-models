@@ -157,25 +157,6 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
         },
     ),
     ("qwen3", {"attn_qk_norm": True}),
-    (
-        "qwen3_vl",
-        {
-            "attn_qk_norm": True,
-            "vision_hidden_size": 32,
-            "vision_intermediate_size": 64,
-            "vision_num_hidden_layers": 2,
-            "vision_num_attention_heads": 4,
-            "vision_patch_size": 16,
-            "temporal_patch_size": 2,
-            "vision_in_channels": 3,
-            "vision_out_hidden_size": 64,
-            "spatial_merge_size": 2,
-            "vision_num_position_embeddings": 16,
-            "deepstack_visual_indexes": [0],
-            "image_token_id": 151655,
-            "mrope_section": [8, 12, 12],
-        },
-    ),
     ("qwen3_vl_text", {"attn_qk_norm": True}),
     ("smollm3", {}),
     # === Mixture of Experts ===
@@ -699,7 +680,7 @@ class TestBuildGraphVisionLanguage:
         assert "logits" in {out.name for out in model.graph.outputs}
 
     def test_qwen3_vl_graph(self):
-        """Build Qwen3-VL with Qwen3VLVisionLanguageTask."""
+        """Build Qwen3-VL with its auto-detected 3-model task."""
         config = _base_config(
             attn_qk_norm=True,
             vision_hidden_size=32,
@@ -717,6 +698,40 @@ class TestBuildGraphVisionLanguage:
             mrope_section=[8, 12, 12],
         )
         model_cls = registry.get("qwen3_vl")
+        module = model_cls(config)
+        task_name = _default_task_for_model("qwen3_vl")
+        task = get_task(task_name)
+        pkg = task.build(module, config, opset_version=23)
+
+        # 3-model split produces model, vision, embedding
+        assert "model" in pkg
+        assert "vision" in pkg
+        assert "embedding" in pkg
+
+        # Decoder should have logits output and inputs_embeds input
+        decoder = pkg["model"]
+        assert "logits" in {out.name for out in decoder.graph.outputs}
+        assert "inputs_embeds" in {inp.name for inp in decoder.graph.inputs}
+
+    def test_qwen3_vl_single_model_graph(self):
+        """Build Qwen3-VL with single-model Qwen3VLVisionLanguageTask."""
+        config = _base_config(
+            attn_qk_norm=True,
+            vision_hidden_size=32,
+            vision_intermediate_size=64,
+            vision_num_hidden_layers=2,
+            vision_num_attention_heads=4,
+            vision_patch_size=16,
+            temporal_patch_size=2,
+            vision_in_channels=3,
+            vision_out_hidden_size=64,
+            spatial_merge_size=2,
+            vision_num_position_embeddings=16,
+            deepstack_visual_indexes=[0],
+            image_token_id=151655,
+            mrope_section=[8, 12, 12],
+        )
+        model_cls = registry.get("qwen3_vl_single")
         module = model_cls(config)
         task = Qwen3VLVisionLanguageTask()
         pkg = task.build(module, config, opset_version=23)

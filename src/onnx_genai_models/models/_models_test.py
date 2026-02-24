@@ -12,12 +12,13 @@ import torch
 from onnx_genai_models._exporter import (
     MODEL_MAP,
     ModelRegistry,
+    _default_task_for_model,
     build_from_module,
     registry,
 )
 from onnx_genai_models._testing import make_config
 from onnx_genai_models.models.base import CausalLMModel, TextModel
-from onnx_genai_models.tasks import CausalLMTask
+from onnx_genai_models.tasks import CausalLMTask, get_task
 
 
 class TestTextModel:
@@ -287,7 +288,42 @@ def test_build_gemma3_multimodal_model():
 
 
 def test_build_qwen3_vl_model():
-    """Test Qwen3-VL full VL model with vision encoder and DeepStack."""
+    """Test Qwen3-VL full VL model with 3-model split task."""
+    config = make_config(
+        attn_qk_norm=True,
+        vision_hidden_size=32,
+        vision_intermediate_size=64,
+        vision_num_hidden_layers=2,
+        vision_num_attention_heads=4,
+        vision_patch_size=16,
+        temporal_patch_size=2,
+        vision_in_channels=3,
+        vision_out_hidden_size=64,
+        spatial_merge_size=2,
+        vision_num_position_embeddings=16,
+        deepstack_visual_indexes=[0],
+        image_token_id=151655,
+        mrope_section=[8, 12, 12],
+    )
+    module = registry.get("qwen3_vl")(config)
+    task_name = _default_task_for_model("qwen3_vl")
+    task = get_task(task_name)
+    pkg = task.build(module, config)
+
+    # 3-model split: model, vision, embedding
+    assert "model" in pkg
+    assert "vision" in pkg
+    assert "embedding" in pkg
+
+    decoder = pkg["model"]
+    assert isinstance(decoder, ir.Model)
+    assert decoder.graph.num_nodes() > 0
+    assert "logits" in [v.name for v in decoder.graph.outputs]
+    assert "inputs_embeds" in [v.name for v in decoder.graph.inputs]
+
+
+def test_build_qwen3_vl_single_model():
+    """Test Qwen3-VL single-model with DeepStack vision encoder."""
     from onnx_genai_models.tasks import Qwen3VLVisionLanguageTask
 
     config = make_config(
@@ -306,7 +342,7 @@ def test_build_qwen3_vl_model():
         image_token_id=151655,
         mrope_section=[8, 12, 12],
     )
-    module = registry.get("qwen3_vl")(config)
+    module = registry.get("qwen3_vl_single")(config)
     task = Qwen3VLVisionLanguageTask()
     pkg = task.build(module, config)
     model = pkg["model"]
