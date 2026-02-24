@@ -66,6 +66,9 @@ The `engine` section is optional and only used for batched serving.
 | `pad_token_id` | int | no | Padding token |
 | `sep_token_id` | int | no | Separator token |
 | `decoder_start_token_id` | int | no | Decoder start token (encoder-decoder models) |
+| `image_token_id` | int | VLM | Token ID for image placeholders (e.g. 151655 for Qwen2.5-VL). **Required** for 3D M-RoPE position ID computation. |
+| `video_token_id` | int | no | Token ID for video placeholders (e.g. 151656) |
+| `vision_start_token_id` | int | VLM | Token ID for `<\|vision_start\|>` (e.g. 151652). Used to locate image/video regions in input_ids. |
 
 ### Model type registry
 
@@ -233,7 +236,7 @@ Required for VLM and MMM models.
 | `filename` | string | — | Vision ONNX model |
 | `config_filename` | string | `"processor_config.json"` | Processor config file |
 | `adapter_filename` | string | — | Optional adapter model |
-| `spatial_merge_size` | int | 2 | Qwen2.5-VL spatial merge |
+| `spatial_merge_size` | int | 2 | **Required for Qwen2.5-VL.** Controls how many vision patches are merged into one token. Used to compute grid dimensions for 3D M-RoPE position IDs (h/merge × w/merge). |
 | `tokens_per_second` | float | 2.0 | Video tokens/second |
 
 ### Vision inputs
@@ -646,6 +649,7 @@ def _write_genai_config(config, output_dir, model_type="qwen2_5_vl"):
             },
             "vision": {
                 "filename": "vision.onnx",
+                "spatial_merge_size": 2,
                 "inputs": {
                     "pixel_values": "pixel_values",
                     "image_grid_thw": "image_grid_thw",
@@ -656,6 +660,8 @@ def _write_genai_config(config, output_dir, model_type="qwen2_5_vl"):
             },
             "eos_token_id": config.eos_token_id or [151645, 151643],
             "pad_token_id": config.pad_token_id or 151643,
+            "image_token_id": 151655,
+            "vision_start_token_id": 151652,
             "type": model_type,
             "vocab_size": config.vocab_size,
         },
@@ -746,6 +752,32 @@ Mismatch between `num_image_tokens` (computed by the processor) and the
 actual vision model output shape. Ensure the same image processor is used
 consistently — don't mix ORT GenAI processor output with HF processor
 pixel_values.
+
+### Image not recognized despite being processed
+
+If the model generates coherent text but fails to describe image contents
+(e.g. describes "snow" but not the cat in the image):
+
+1. **Missing `image_token_id` or `spatial_merge_size`:** Without these
+   config fields, ORT GenAI cannot compute 3D M-RoPE position IDs for
+   image tokens. The model runs but has no spatial understanding. Add
+   `image_token_id`, `vision_start_token_id` at model level and
+   `spatial_merge_size` under model.vision.
+
+2. **processor_config.json resize mismatch:** The ORT GenAI processor
+   uses `width`/`height` in the Resize transform as direct target
+   dimensions (unlike HF which computes from original image size +
+   min/max pixels). If set too small, the image loses detail. Compute
+   correct dimensions per-image:
+   ```python
+   factor = patch_size * merge_size  # 28
+   new_h = max(factor, round(orig_h / factor) * factor)
+   new_w = max(factor, round(orig_w / factor) * factor)
+   ```
+
+3. **ONNX model numerical accuracy:** The ONNX model's logits may differ
+   from HF (typical max_diff ~8 for VLMs). This causes greedy decoding
+   to diverge after 3-4 tokens even though the first tokens match.
 
 ---
 
