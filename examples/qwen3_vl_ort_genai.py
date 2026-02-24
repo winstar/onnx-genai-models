@@ -110,6 +110,7 @@ def _write_genai_config(config, output_dir: str) -> None:
             },
             "vision": {
                 "filename": "vision.onnx",
+                "spatial_merge_size": 2,
                 "inputs": {
                     "pixel_values": "pixel_values",
                     "image_grid_thw": "image_grid_thw",
@@ -120,6 +121,8 @@ def _write_genai_config(config, output_dir: str) -> None:
             },
             "eos_token_id": [151645, 151643],
             "pad_token_id": 151643,
+            "image_token_id": 151655,
+            "vision_start_token_id": 151652,
             "type": "qwen2_5_vl",
             "vocab_size": config.vocab_size,
         },
@@ -156,7 +159,13 @@ def _copy_tokenizer(model_id: str, output_dir: str) -> None:
 
 
 def _write_processor_config(processor, output_dir: str) -> None:
-    """Write processor_config.json in the ort-extensions format."""
+    """Write processor_config.json in the ort-extensions format.
+
+    NOTE: The ``width`` / ``height`` in the Resize step are default hints.
+    Call ``_update_resize_for_image`` before running multimodal inference
+    so that the ORT GenAI processor resizes the image to the same
+    dimensions that HuggingFace would compute.
+    """
     ip = processor.image_processor
     processor_config = {
         "processor": {
@@ -180,8 +189,8 @@ def _write_processor_config(processor, output_dir: str) -> None:
                         "name": "resize",
                         "type": "Resize",
                         "attrs": {
-                            "width": 540,
-                            "height": 360,
+                            "width": 960,
+                            "height": 672,
                             "smart_resize": 1,
                             "min_pixels": ip.size.get("shortest_edge", 3136),
                             "max_pixels": ip.size.get("longest_edge", 12845056),
@@ -224,6 +233,51 @@ def _write_processor_config(processor, output_dir: str) -> None:
     }
     with open(os.path.join(output_dir, "processor_config.json"), "w") as f:
         json.dump(processor_config, f, indent=2)
+
+
+def _update_resize_for_image(
+    model_dir: str, image_path: str, patch_size: int = 14, merge_size: int = 2
+) -> None:
+    """Update processor_config.json resize dims to match HF smart_resize.
+
+    The ORT GenAI processor uses the configured width/height as the
+    target resize.  HuggingFace instead computes target dimensions from
+    the original image size and pixel constraints.  This helper bridges
+    that gap by computing the HF-equivalent dimensions for the given
+    image and writing them into the processor config.
+    """
+    from PIL import Image
+
+    img = Image.open(image_path)
+    w, h = img.size
+    factor = patch_size * merge_size  # 28
+
+    new_h = max(factor, round(h / factor) * factor)
+    new_w = max(factor, round(w / factor) * factor)
+
+    config_path = os.path.join(model_dir, "processor_config.json")
+    with open(config_path) as f:
+        config = json.load(f)
+
+    resize = config["processor"]["transforms"][2]["operation"]["attrs"]
+    min_pix = resize.get("min_pixels", 3136)
+    max_pix = resize.get("max_pixels", 12845056)
+
+    pixels = new_h * new_w
+    if pixels > max_pix:
+        scale = (max_pix / pixels) ** 0.5
+        new_h = max(factor, round(h * scale / factor) * factor)
+        new_w = max(factor, round(w * scale / factor) * factor)
+    elif pixels < min_pix:
+        scale = (min_pix / pixels) ** 0.5
+        new_h = max(factor, round(h * scale / factor) * factor)
+        new_w = max(factor, round(w * scale / factor) * factor)
+
+    resize["width"] = new_w
+    resize["height"] = new_h
+
+    with open(config_path, "w") as f:
+        json.dump(config, f, indent=2)
 
 
 def build_and_export(model_id: str, output_dir: str) -> None:
@@ -291,6 +345,9 @@ def generate_with_image(
     Uses the ORT GenAI multimodal processor to encode the image
     into pixel_values + image_grid_thw alongside the tokenized prompt.
     """
+    # Compute HF-equivalent resize dimensions for this image
+    _update_resize_for_image(model_dir, image_path)
+
     from transformers import AutoProcessor
 
     # The chat template encodes <|image_pad|> tokens for the image
