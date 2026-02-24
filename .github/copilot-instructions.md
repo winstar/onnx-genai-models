@@ -101,6 +101,25 @@ and wrapper modules for nesting. See the `weight-name-alignment` skill.
 - Use ONNX opset 23 `op.Attention` with `q_num_heads`/`kv_num_heads`
   attributes (not `num_heads`)
 
+### Comments and documentation
+
+- **Add inline comments that explain the model architecture**: annotate
+  tensor shapes, describe what each step of the forward pass is doing, and
+  explain non-obvious ONNX op choices. Example:
+  ```python
+  # Spatial-merge permutation: (H, W) -> (H_m, ms, W_m, ms)
+  # -> transpose to (H_m, W_m, ms, ms) -> flatten to (H*W,)
+  h_grid = op.Reshape(h_grid, shape_4d)
+  h_grid = op.Transpose(h_grid, perm=[0, 2, 1, 3])
+  ```
+- Annotate tensor shapes in comments after operations:
+  `# (N, num_heads, head_dim)`
+- Explain data flow between components, especially for multi-step
+  computations like attention preprocessing, window reordering, or
+  position embedding interpolation.
+- Module docstrings should describe inputs, outputs, and the HuggingFace
+  class being replicated.
+
 ### Adding a new model
 
 1. Create `models/<name>.py` with model class extending `CausalLMModel` or

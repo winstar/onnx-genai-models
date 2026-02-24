@@ -326,6 +326,11 @@ Embedding(num_embeddings, embedding_dim, padding_idx=0)
    different behaviour (e.g. MoE gates, projector types), create separate
    classes rather than cramming everything into one class with many branches.
 
+6. **Comment generously with architecture context.** Annotate tensor shapes
+   after ops (e.g. `# (N, num_heads, head_dim)`), explain multi-step
+   computations (window reordering, RoPE, spatial merge), and document how
+   the ONNX graph maps to the HuggingFace reference implementation.
+
 ## Common ONNX op patterns
 
 ### Scalar constants
