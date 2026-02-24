@@ -18,6 +18,7 @@ import numpy as np
 import torch
 from onnxscript import nn
 
+from onnx_genai_models.components import Linear as _Linear
 from onnx_genai_models.models.dit import (
     _AdaLayerNormOutput,
     _AdaLayerNormZero,
@@ -27,7 +28,6 @@ from onnx_genai_models.models.dit import (
     _PatchEmbed,
     _TimestepEmbedding,
 )
-from onnx_genai_models.models.unet import _Linear
 
 # ---------------------------------------------------------------------------
 # SD3 (MMDiT)

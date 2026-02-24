@@ -65,6 +65,37 @@ class LayerNorm(nn.Module):
         )
 
 
+class LayerNormNoAffine(nn.Module):
+    """Layer Normalization without learnable affine parameters.
+
+    Used in AdaLayerNorm where scale/shift come from a modulation projection,
+    matching ``nn.LayerNorm(elementwise_affine=False)`` in PyTorch.
+    """
+
+    def __init__(self, hidden_size: int, eps: float = 1e-5):
+        super().__init__()
+        self._eps = eps
+
+    def forward(self, op: builder.OpBuilder, hidden_states):
+        return op.LayerNormalization(hidden_states, axis=-1, epsilon=self._eps)
+
+
+class GroupNorm(nn.Module):
+    """Group Normalization using ONNX GroupNormalization op."""
+
+    def __init__(self, num_groups: int, num_channels: int, eps: float = 1e-6):
+        super().__init__()
+        self.weight = nn.Parameter((num_channels,))
+        self.bias = nn.Parameter((num_channels,))
+        self._num_groups = num_groups
+        self._eps = eps
+
+    def forward(self, op: builder.OpBuilder, x):
+        return op.GroupNormalization(
+            x, self.weight, self.bias, num_groups=self._num_groups, epsilon=self._eps
+        )
+
+
 def create_attention_bias(
     op: builder.OpBuilder,
     input_ids,

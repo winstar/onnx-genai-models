@@ -6,13 +6,16 @@ __all__ = [
     "BertEmbeddings",
     "ConformerEncoder",
     "Conv1d",
+    "Conv2d",
     "DecoderLayer",
     "Embedding",
     "EncoderAttention",
     "EncoderLayer",
     "Gemma3MultiModalProjector",
+    "GroupNorm",
     "InputMixer",
     "LayerNorm",
+    "LayerNormNoAffine",
     "Linear",
     "LoRALinear",
     "LinearMultiModalProjector",
@@ -29,6 +32,7 @@ __all__ = [
     "Qwen3VLVisionModel",
     "Qwen3VLVisionRotaryEmbedding",
     "RMSNorm",
+    "SiLU",
     "SparseMixerGate",
     "TopKGate",
     "VisionAttention",
@@ -44,15 +48,18 @@ __all__ = [
     "initialize_rope",
 ]
 
-from onnx_genai_models.components._activations import get_activation
+from onnx_genai_models.components._activations import SiLU, get_activation
 from onnx_genai_models.components._attention import Attention
 from onnx_genai_models.components._audio import ConformerEncoder
 from onnx_genai_models.components._common import (
     Embedding,
+    GroupNorm,
     LayerNorm,
+    LayerNormNoAffine,
     Linear,
     create_attention_bias,
 )
+from onnx_genai_models.components._conv import Conv2d
 from onnx_genai_models.components._decoder import DecoderLayer, PostNormDecoderLayer
 from onnx_genai_models.components._encoder import (
     BertEmbeddings,

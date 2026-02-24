@@ -23,7 +23,10 @@ import torch
 from onnxscript import nn
 
 from onnx_genai_models._diffusers_configs import UNet2DConfig
-from onnx_genai_models.models.vae import _Conv2d, _GroupNorm, _Linear, _SiLU
+from onnx_genai_models.components import Conv2d as _Conv2d
+from onnx_genai_models.components import GroupNorm as _GroupNorm
+from onnx_genai_models.components import Linear as _Linear
+from onnx_genai_models.components import SiLU as _SiLU
 
 # ---------------------------------------------------------------------------
 # Time Embedding

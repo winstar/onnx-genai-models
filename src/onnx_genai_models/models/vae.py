@@ -13,67 +13,10 @@ from onnxscript import nn
 from onnxscript._internal import builder
 
 from onnx_genai_models._diffusers_configs import VAEConfig
-
-# ---------------------------------------------------------------------------
-# Basic building blocks
-# ---------------------------------------------------------------------------
-
-
-class _GroupNorm(nn.Module):
-    """Group normalization."""
-
-    def __init__(self, num_groups: int, num_channels: int, eps: float = 1e-6):
-        super().__init__()
-        self.weight = nn.Parameter((num_channels,))
-        self.bias = nn.Parameter((num_channels,))
-        self._num_groups = num_groups
-        self._eps = eps
-
-    def forward(self, op: builder.OpBuilder, x):
-        return op.GroupNormalization(
-            x,
-            self.weight,
-            self.bias,
-            epsilon=self._eps,
-            num_groups=self._num_groups,
-        )
-
-
-class _Conv2d(nn.Module):
-    """2D convolution with bias."""
-
-    def __init__(
-        self,
-        in_channels: int,
-        out_channels: int,
-        kernel_size: int = 3,
-        stride: int = 1,
-        padding: int = 1,
-    ):
-        super().__init__()
-        self.weight = nn.Parameter((out_channels, in_channels, kernel_size, kernel_size))
-        self.bias = nn.Parameter((out_channels,))
-        self._kernel_size = kernel_size
-        self._stride = stride
-        self._padding = padding
-
-    def forward(self, op: builder.OpBuilder, x):
-        return op.Conv(
-            x,
-            self.weight,
-            self.bias,
-            kernel_shape=[self._kernel_size, self._kernel_size],
-            strides=[self._stride, self._stride],
-            pads=[self._padding, self._padding, self._padding, self._padding],
-        )
-
-
-class _SiLU:
-    """SiLU (Swish) activation."""
-
-    def __call__(self, op: builder.OpBuilder, x):
-        return op.Mul(x, op.Sigmoid(x))
-
+from onnx_genai_models.components import Conv2d as _Conv2d
+from onnx_genai_models.components import GroupNorm as _GroupNorm
+from onnx_genai_models.components import Linear as _Linear
+from onnx_genai_models.components import SiLU as _SiLU
 
 # ---------------------------------------------------------------------------
 # ResNet block
@@ -171,18 +114,6 @@ class _AttentionBlock(nn.Module):
         )
 
         return op.Add(hidden_states, residual)
-
-
-class _Linear(nn.Module):
-    """Linear layer for attention projections."""
-
-    def __init__(self, in_features: int, out_features: int):
-        super().__init__()
-        self.weight = nn.Parameter((out_features, in_features))
-        self.bias = nn.Parameter((out_features,))
-
-    def forward(self, op: builder.OpBuilder, x):
-        return op.Add(op.MatMul(x, op.Transpose(self.weight, perm=[1, 0])), self.bias)
 
 
 # ---------------------------------------------------------------------------

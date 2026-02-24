@@ -19,58 +19,19 @@ import torch
 from onnxscript import nn
 
 from onnx_genai_models._diffusers_configs import QwenImageConfig
+from onnx_genai_models.components import (
+    LayerNormNoAffine as _LayerNormNoAffine,
+)
+from onnx_genai_models.components import (
+    Linear as _Linear,
+)
+from onnx_genai_models.components import (
+    SiLU as _SiLU,
+)
 
 # ---------------------------------------------------------------------------
-# Local building blocks (avoid transitive imports from dit/unet/vae)
+# Model-specific building blocks
 # ---------------------------------------------------------------------------
-
-
-class _Linear(nn.Module):
-    """Linear layer with bias."""
-
-    def __init__(self, in_features: int, out_features: int):
-        super().__init__()
-        self.weight = nn.Parameter((out_features, in_features))
-        self.bias = nn.Parameter((out_features,))
-
-    def forward(self, op, x):
-        return op.Add(op.MatMul(x, op.Transpose(self.weight, perm=[1, 0])), self.bias)
-
-
-class _LayerNormNoAffine(nn.Module):
-    """Layer Normalization without learnable affine parameters.
-
-    Used in AdaLayerNorm where scale/shift come from the modulation projection,
-    matching ``nn.LayerNorm(elementwise_affine=False)`` in HF.
-    """
-
-    def __init__(self, dim: int, eps: float = 1e-5):
-        super().__init__()
-        self._eps = eps
-
-    def forward(self, op, x):
-        # LayerNormalization without scale/bias inputs normalizes and returns
-        return op.LayerNormalization(x, axis=-1, epsilon=self._eps)
-
-
-class _LayerNorm(nn.Module):
-    """Simple Layer Normalization."""
-
-    def __init__(self, dim: int, eps: float = 1e-5):
-        super().__init__()
-        self.weight = nn.Parameter((dim,))
-        self.bias = nn.Parameter((dim,))
-        self._eps = eps
-
-    def forward(self, op, x):
-        return op.LayerNormalization(x, self.weight, self.bias, axis=-1, epsilon=self._eps)
-
-
-class _SiLU(nn.Module):
-    """SiLU activation as a module (for use in nn.Sequential)."""
-
-    def forward(self, op, x):
-        return op.Mul(x, op.Sigmoid(x))
 
 
 class _TimestepMLP(nn.Module):

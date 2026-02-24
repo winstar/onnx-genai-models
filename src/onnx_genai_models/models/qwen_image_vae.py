@@ -18,6 +18,8 @@ from onnxscript import nn
 from onnxscript._internal import builder
 
 from onnx_genai_models._diffusers_configs import QwenImageVAEConfig
+from onnx_genai_models.components import Conv2d as _Conv2d
+from onnx_genai_models.components import SiLU as _SiLU
 
 # ---------------------------------------------------------------------------
 # Building blocks
@@ -112,41 +114,6 @@ class _RMSNorm3d(nn.Module):
         x_normalized = op.Div(x, norm)
         scale = op.Constant(value_float=self._scale)
         return op.Mul(op.Mul(x_normalized, scale), self.gamma)
-
-
-class _SiLU:
-    """SiLU (Swish) activation: x * sigmoid(x)."""
-
-    def __call__(self, op: builder.OpBuilder, x):
-        return op.Mul(x, op.Sigmoid(x))
-
-
-class _Conv2d(nn.Module):
-    """2D convolution with bias."""
-
-    def __init__(
-        self,
-        in_channels: int,
-        out_channels: int,
-        kernel_size: int = 3,
-        stride: int = 1,
-        padding: int = 0,
-    ):
-        super().__init__()
-        self.weight = nn.Parameter((out_channels, in_channels, kernel_size, kernel_size))
-        self.bias = nn.Parameter((out_channels,))
-        self._stride = stride
-        self._padding = padding
-
-    def forward(self, op: builder.OpBuilder, x):
-        p = self._padding
-        return op.Conv(
-            x,
-            self.weight,
-            self.bias,
-            strides=[self._stride, self._stride],
-            pads=[p, p, p, p],
-        )
 
 
 class _ResidualBlock(nn.Module):

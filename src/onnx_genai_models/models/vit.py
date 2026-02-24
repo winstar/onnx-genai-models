@@ -15,6 +15,9 @@ from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components import (
+    Conv2d as _Conv2d,
+)
+from onnx_genai_models.components import (
     EncoderAttention,
     LayerNorm,
     Linear,
@@ -111,26 +114,6 @@ class _Conv2dPatchEmbed(nn.Module):
         x = op.Reshape(x, op.Concat(batch, hidden, op.Constant(value_ints=[-1]), axis=0))
         x = op.Transpose(x, perm=[0, 2, 1])
         return x
-
-
-class _Conv2d(nn.Module):
-    """Simple Conv2d with bias."""
-
-    def __init__(self, in_channels, out_channels, kernel_size, stride):
-        super().__init__()
-        self.weight = nn.Parameter([out_channels, in_channels, kernel_size, kernel_size])
-        self.bias = nn.Parameter([out_channels])
-        self._kernel_size = kernel_size
-        self._stride = stride
-
-    def forward(self, op: builder.OpBuilder, x):
-        return op.Conv(
-            x,
-            self.weight,
-            self.bias,
-            kernel_shape=[self._kernel_size, self._kernel_size],
-            strides=[self._stride, self._stride],
-        )
 
 
 class _ViTEncoder(nn.Module):

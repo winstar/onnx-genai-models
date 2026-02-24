@@ -12,6 +12,7 @@ from onnxscript._internal import builder
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components._activations import ACT2FN
 from onnx_genai_models.components._common import Embedding, LayerNorm, Linear
+from onnx_genai_models.components._conv import Conv2d
 from onnx_genai_models.components._encoder import EncoderAttention
 
 
@@ -25,7 +26,7 @@ class _CLIPVisionEmbeddings(nn.Module):
         image_size = config.image_size
 
         self.class_embedding = nn.Parameter((hidden_size,))
-        self.patch_embedding = _Conv2d(
+        self.patch_embedding = _Conv2dPatchEmbed(
             config.num_channels,
             hidden_size,
             kernel_size=patch_size,
@@ -52,8 +53,8 @@ class _CLIPVisionEmbeddings(nn.Module):
         return embeddings
 
 
-class _Conv2d(nn.Module):
-    """Simple 2D convolution for patch embedding."""
+class _Conv2dPatchEmbed(nn.Module):
+    """Conv2d-based patch embedding with reshape and transpose."""
 
     def __init__(
         self,
@@ -63,20 +64,11 @@ class _Conv2d(nn.Module):
         stride: int,
     ):
         super().__init__()
-        self.weight = nn.Parameter((out_channels, in_channels, kernel_size, kernel_size))
-        self.bias = nn.Parameter((out_channels,))
-        self._kernel_size = kernel_size
-        self._stride = stride
+        self.projection = Conv2d(in_channels, out_channels, kernel_size, stride)
 
     def forward(self, op: builder.OpBuilder, x):
         # Conv2d: [batch, channels, H, W] -> [batch, out_channels, H', W']
-        conv_out = op.Conv(
-            x,
-            self.weight,
-            self.bias,
-            kernel_shape=[self._kernel_size, self._kernel_size],
-            strides=[self._stride, self._stride],
-        )
+        conv_out = self.projection(op, x)
         # Reshape [batch, out_channels, H', W'] -> [batch, num_patches, out_channels]
         batch_size = op.Shape(conv_out, start=0, end=1)
         out_channels = op.Shape(conv_out, start=1, end=2)

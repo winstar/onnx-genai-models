@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 from collections import OrderedDict
 
+from onnxscript import nn
 from onnxscript._internal import builder
 
 
@@ -96,3 +97,13 @@ def get_activation(activation_string: str):
     raise KeyError(
         f"function {activation_string} not found in ACT2FN mapping {list(ACT2FN.keys())}"
     )
+
+
+class SiLU(nn.Module):
+    """SiLU (Swish) activation as an nn.Module.
+
+    Useful as a child in ``nn.Sequential`` where a Module is needed.
+    """
+
+    def forward(self, op: builder.OpBuilder, x):
+        return op.Mul(x, op.Sigmoid(x))

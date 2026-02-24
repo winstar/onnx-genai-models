@@ -24,13 +24,13 @@ import numpy as np
 import torch
 from onnxscript import nn
 
+from onnx_genai_models.components import Conv2d as _BaseConv2d
+from onnx_genai_models.components import SiLU as _SiLU
 from onnx_genai_models.models.unet import (
     _DownBlock2D,
-    _SiLU,
     _TimestepEmbedding,
     _UNetMidBlock2DCrossAttn,
 )
-from onnx_genai_models.models.vae import _Conv2d as _BaseConv2d
 
 
 @dataclasses.dataclass

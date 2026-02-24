@@ -19,10 +19,8 @@ import dataclasses
 import torch
 from onnxscript import nn
 
-from onnx_genai_models.models.vae import (
-    _GroupNorm,
-    _SiLU,
-)
+from onnx_genai_models.components import GroupNorm as _GroupNorm
+from onnx_genai_models.components import SiLU as _SiLU
 
 
 @dataclasses.dataclass
