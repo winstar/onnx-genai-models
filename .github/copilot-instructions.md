@@ -124,5 +124,4 @@ See the `adding-a-new-model` skill for the full guide.
 
 ### Git commits
 
-Linear commit history. Always include trailer:
-`Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>`
+Linear commit history. Always signoff commits with --signoff.
