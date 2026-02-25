@@ -406,6 +406,16 @@ def _create_default_registry() -> ModelRegistry:
     reg.register("qwen3_asr", Qwen3ASRForConditionalGeneration)
     reg.register("qwen3_forced_aligner", Qwen3ASRForConditionalGeneration)
 
+    from onnx_genai_models.models.qwen3_tts import (
+        Qwen3TTSForConditionalGeneration,
+        Qwen3TTSTalkerCausalLMModel,
+    )
+
+    reg.register("qwen3_tts", Qwen3TTSForConditionalGeneration)
+    reg.register(
+        "qwen3_tts_talker", Qwen3TTSTalkerCausalLMModel
+    )
+
     # --- Encoder-only ---
     for name in (
         "albert",
@@ -956,7 +966,9 @@ def build(
 
     model_type = hf_config.model_type
     parent_config = hf_config
-    if hasattr(hf_config, "thinker_config"):
+    if hasattr(hf_config, "talker_config"):
+        hf_config = hf_config.talker_config
+    elif hasattr(hf_config, "thinker_config"):
         thinker = hf_config.thinker_config
         if hasattr(thinker, "text_config"):
             hf_config = thinker.text_config

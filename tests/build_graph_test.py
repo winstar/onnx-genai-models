@@ -201,6 +201,18 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
         },
     ),
     (
+        "qwen3_tts_talker",
+        {
+            "attn_qk_norm": True,
+            "hidden_act": "silu",
+            "rope_scaling": {
+                "rope_type": "default",
+                "mrope_section": [24, 20, 20],
+            },
+            "mrope_interleaved": True,
+        },
+    ),
+    (
         "qwen3_5_text",
         {
             "partial_rotary_factor": 0.5,
