@@ -294,9 +294,9 @@ BANNER = """\
 ║  Type text and press Enter to generate speech.    ║
 ║  Commands:                                        ║
 ║    /speaker <name>  — change speaker              ║
-║    /language <lang> — change language              ║
-║    /instruct <text> — set voice instruction        ║
-║    /quit            — exit                         ║
+║    /language <lang> — change language             ║
+║    /instruct <text> — set voice instruction       ║
+║    /quit            — exit                        ║
 ╚═══════════════════════════════════════════════════╝"""
 
 
