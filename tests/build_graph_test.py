@@ -1127,7 +1127,7 @@ class TestBuildGraphQwen3ASR:
                 max_source_positions=256,
                 downsample_hidden_size=32,
                 output_dim=64,
-                audio_token_id=151676,
+                audio_token_id=100,
             ),
         )
 
@@ -1214,6 +1214,75 @@ class TestBuildGraphQwen3ASR:
 
         assert model_cls is Qwen3ASRForConditionalGeneration
         assert _default_task_for_model("qwen3_asr") == "speech-language"
+
+    def test_3model_pipeline_runs_with_ort(self):
+        """Run audio_encoder → embedding with ORT.
+
+        Guards against audio token count mismatches: the number of
+        AUDIO_TOKEN_ID positions in input_ids must equal the number of
+        audio feature rows from the encoder, otherwise the embedding
+        Gather goes out of bounds.
+        """
+        import numpy as np
+
+        from onnx_genai_models.models.qwen3_asr import (
+            Qwen3ASRForConditionalGeneration,
+        )
+        from onnx_genai_models.rewrite_rules._testing_utils import (
+            fill_random_weights,
+        )
+        from onnx_genai_models.tasks import SpeechLanguageTask
+        from onnx_genai_models._testing.ort_inference import (
+            OnnxModelSession,
+        )
+
+        config = self._asr_config()
+        module = Qwen3ASRForConditionalGeneration(config)
+        pkg = build_from_module(
+            module, config, task=SpeechLanguageTask()
+        )
+
+        for model in pkg.values():
+            fill_random_weights(model)
+
+        # Step 1: Audio encoder — random mel input
+        enc_sess = OnnxModelSession(pkg["audio_encoder"])
+        mel = np.random.randn(
+            1, config.audio.num_mel_bins, 100
+        ).astype(np.float32)
+        enc_out = enc_sess.run({"input_features": mel})
+        audio_features = enc_out["audio_features"]
+        num_audio_tokens = audio_features.shape[1]
+        # Flatten to 2D: (num_audio_tokens, output_dim)
+        audio_features_2d = audio_features.reshape(
+            -1, audio_features.shape[-1]
+        )
+        enc_sess.close()
+
+        # Step 2: Embedding — mix text + audio tokens
+        # Build input_ids with exactly num_audio_tokens audio pad tokens
+        # Use the config's audio_token_id (must be within vocab_size)
+        audio_token_id = config.audio.audio_token_id
+        prefix = [1, 2, 3]  # mock system/user tokens
+        suffix = [4, 5]  # mock footer tokens
+        input_ids = np.array(
+            [prefix + [audio_token_id] * num_audio_tokens + suffix],
+            dtype=np.int64,
+        )
+
+        embed_sess = OnnxModelSession(pkg["embedding"])
+        embed_out = embed_sess.run(
+            {
+                "input_ids": input_ids,
+                "audio_features": audio_features_2d,
+            }
+        )
+        inputs_embeds = embed_out["inputs_embeds"]
+        embed_sess.close()
+
+        seq_len = inputs_embeds.shape[1]
+        assert seq_len == input_ids.shape[1]
+        assert inputs_embeds.shape[2] == config.hidden_size
 
 
 class TestBuildGraphQwen3TTS:
