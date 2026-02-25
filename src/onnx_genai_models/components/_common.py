@@ -104,6 +104,7 @@ def create_attention_bias(
     input_ids,
     attention_mask,
     sliding_window: int | None = None,
+    dtype: ir.DataType = ir.DataType.FLOAT,
 ):
     """Create causal attention bias for use in attention mechanisms.
 
@@ -112,6 +113,9 @@ def create_attention_bias(
         input_ids: Input tensor of shape (batch_size, query_length).
         attention_mask: Attention mask of shape (batch_size, total_length).
         sliding_window: Optional sliding window size for local attention.
+        dtype: Data type for the bias tensor. The masked value uses the
+            minimum representable value for this dtype (e.g. -65504 for
+            float16, -3.4e38 for float32).
 
     Returns:
         Attention bias tensor of shape (batch_size, 1, query_length, total_length).
@@ -149,13 +153,10 @@ def create_attention_bias(
     attn_mask_bool = op.Cast(op.Unsqueeze(attention_mask, [1]), to=ir.DataType.BOOL)
     full_mask = op.And(attn_mask_bool, full_mask)
 
-    # Convert to float: 0 where True, -inf where False
-    mask_float = op.Cast(full_mask, to=ir.DataType.FLOAT)
-    # Where mask is 0, fill with large negative
-    neg_inf = op.Mul(
-        op.Sub(1.0, mask_float),
-        -10000.0,
-    )
+    # Convert to float bias: 0 where attended, dtype.min where masked
+    mask_value = float(dtype.min)
+    attention_bias = op.Where(full_mask, 0.0, mask_value)
+    attention_bias = op.Cast(attention_bias, to=dtype)
 
     # Unsqueeze to (batch_size, 1, query_length, total_length)
-    return op.Unsqueeze(neg_inf, [1])
+    return op.Unsqueeze(attention_bias, [1])

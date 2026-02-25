@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import math
 from collections import OrderedDict
 
 from onnxscript import nn
@@ -22,11 +21,7 @@ def gelu(op: builder.OpBuilder, x):
 
 def gelu_tanh(op: builder.OpBuilder, x):
     """GELU activation using the tanh approximation."""
-    # 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))
-    coeff = math.sqrt(2.0 / math.pi)
-    x3 = op.Pow(x, 3)
-    inner = op.Mul(coeff, op.Add(x, op.Mul(0.044715, x3)))
-    return op.Mul(0.5, op.Mul(x, op.Add(1.0, op.Tanh(inner))))
+    return op.Gelu(x, approximate="tanh")
 
 
 def relu(op: builder.OpBuilder, x):
@@ -106,4 +101,4 @@ class SiLU(nn.Module):
     """
 
     def forward(self, op: builder.OpBuilder, x):
-        return op.Mul(x, op.Sigmoid(x))
+        return silu(op, x)

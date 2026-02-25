@@ -70,9 +70,7 @@ def build_or_load(
     model_cache = os.path.join(cache_dir, model_name)
 
     if os.path.isdir(model_cache) and any(
-        f.endswith(".onnx")
-        for root, _, files in os.walk(model_cache)
-        for f in files
+        f.endswith(".onnx") for root, _, files in os.walk(model_cache) for f in files
     ):
         print(f"Loading cached ONNX models from {model_cache} ...")
         pkg = ModelPackage.load(model_cache)
@@ -81,15 +79,14 @@ def build_or_load(
         # Config reconstruction is best-effort — not all model types
         # support it (e.g. codec tokenizers use a custom config).
         from onnx_genai_models._exporter import _config_from_hf, _try_load_config_json
+
         parent_config = _try_load_config_json(model_id)
         if parent_config is not None:
             hf_config = parent_config
             try:
                 if hasattr(hf_config, "talker_config"):
                     hf_config = hf_config.talker_config
-                    pkg.config = _config_from_hf(
-                        hf_config, parent_config=parent_config
-                    )
+                    pkg.config = _config_from_hf(hf_config, parent_config=parent_config)
                 else:
                     pkg.config = _config_from_hf(hf_config)
             except (AttributeError, TypeError):
@@ -103,6 +100,7 @@ def build_or_load(
     pkg.save(model_cache)
     return pkg
 
+
 # Codec special tokens (talker_config, not text vocab)
 CODEC_BOS_ID = 2149  # Start of codec sequence
 CODEC_EOS_ID = 2150  # End of codec sequence
@@ -113,9 +111,7 @@ CODEC_VOCAB_SIZE = 3072  # Talker vocabulary size (2048 codebook + special)
 # Only codebook tokens (0-2047) and EOS (2150) should be generated.
 # All other special tokens (2048-3071) are only used in prefill.
 SUPPRESS_TOKENS = [
-    i
-    for i in range(CODEC_VOCAB_SIZE - 1024, CODEC_VOCAB_SIZE)
-    if i != CODEC_EOS_ID
+    i for i in range(CODEC_VOCAB_SIZE - 1024, CODEC_VOCAB_SIZE) if i != CODEC_EOS_ID
 ]
 
 # Sampling parameters (from generation_config.json)
@@ -189,7 +185,7 @@ def apply_repetition_penalty(
       - If logits[token] < 0, multiply by penalty
     This reduces the probability of repeating tokens.
     """
-    if penalty == 1.0 or not generated_ids:
+    if penalty == 1.0 or not generated_ids:  # noqa: RUF069
         return logits
     logits = logits.copy()
     unique_ids = set(generated_ids)
@@ -266,7 +262,7 @@ def generate_codes(
     instruct: str = "",
     max_frames: int = MAX_AUDIO_FRAMES,
 ) -> list[list[int]]:
-    """Generate multi-group audio codes using the 4-model TTS pipeline.
+    r"""Generate multi-group audio codes using the 4-model TTS pipeline.
 
     Follows the HuggingFace Qwen3-TTS generation flow:
       1. **Prefill**: [instruct] + role prefix (3 text tokens)
@@ -294,7 +290,7 @@ def generate_codes(
         List of frames, each a list of ``num_code_groups`` codec IDs.
     """
     batch_size = 1
-    hidden_size = config.hidden_size
+    hidden_size = config.hidden_size  # noqa: F841
     num_layers = config.num_hidden_layers
     num_kv_heads = config.num_key_value_heads
     head_dim = config.head_dim
@@ -306,27 +302,39 @@ def generate_codes(
     cp_head_dim = cp.head_dim if cp else 128
 
     # --- Codec think/language token IDs (from talker_config) ---
-    CODEC_NOTHINK_ID = 2155
-    CODEC_THINK_ID = 2154
-    CODEC_THINK_BOS_ID = 2156
-    CODEC_THINK_EOS_ID = 2157
+    CODEC_NOTHINK_ID = 2155  # noqa: N806
+    CODEC_THINK_ID = 2154  # noqa: N806
+    CODEC_THINK_BOS_ID = 2156  # noqa: N806
+    CODEC_THINK_EOS_ID = 2157  # noqa: N806
     # Language IDs from talker_config.codec_language_id
-    LANGUAGE_IDS = {
-        "chinese": 2055, "english": 2050, "german": 2053,
-        "italian": 2070, "portuguese": 2071, "spanish": 2054,
-        "japanese": 2058, "korean": 2064, "french": 2061,
+    LANGUAGE_IDS = {  # noqa: N806
+        "chinese": 2055,
+        "english": 2050,
+        "german": 2053,
+        "italian": 2070,
+        "portuguese": 2071,
+        "spanish": 2054,
+        "japanese": 2058,
+        "korean": 2064,
+        "french": 2061,
         "russian": 2069,
     }
     # Speaker IDs from talker_config.spk_id (CustomVoice model)
-    SPEAKER_IDS = {
-        "serena": 3066, "vivian": 3065, "uncle_fu": 3010,
-        "ryan": 3061, "aiden": 2861, "ono_anna": 2873,
-        "sohee": 2864, "eric": 2875, "dylan": 2878,
+    SPEAKER_IDS = {  # noqa: N806
+        "serena": 3066,
+        "vivian": 3065,
+        "uncle_fu": 3010,
+        "ryan": 3061,
+        "aiden": 2861,
+        "ono_anna": 2873,
+        "sohee": 2864,
+        "eric": 2875,
+        "dylan": 2878,
     }
     # Text-side special tokens
-    TTS_BOS_TOKEN_ID = 151672
-    TTS_EOS_TOKEN_ID = 151673
-    TTS_PAD_TOKEN_ID = 151671
+    TTS_BOS_TOKEN_ID = 151672  # noqa: N806
+    TTS_EOS_TOKEN_ID = 151673  # noqa: N806
+    TTS_PAD_TOKEN_ID = 151671  # noqa: N806
 
     # --- Step 1: Tokenize text in HF format ---
     # Format: <|im_start|>assistant\n{text}<|im_end|>\n<|im_start|>assistant\n
@@ -341,20 +349,24 @@ def generate_codes(
 
     # --- Step 2: Precompute embeddings ---
     # Text embeds for all tokens (projected through text_projection)
-    embed_out = sessions["embedding"].run({
-        "text_ids": text_ids,
-        "codec_ids": np.array([[0]], dtype=np.int64),  # dummy
-    })
+    embed_out = sessions["embedding"].run(
+        {
+            "text_ids": text_ids,
+            "codec_ids": np.array([[0]], dtype=np.int64),  # dummy
+        }
+    )
     all_text_embeds = embed_out["text_embeds"]  # (1, text_len, hidden)
 
     # TTS special token embeds (bos, eos, pad — projected text embeddings)
     tts_special_ids = np.array(
         [[TTS_BOS_TOKEN_ID, TTS_EOS_TOKEN_ID, TTS_PAD_TOKEN_ID]], dtype=np.int64
     )
-    special_out = sessions["embedding"].run({
-        "text_ids": tts_special_ids,
-        "codec_ids": np.array([[0]], dtype=np.int64),
-    })
+    special_out = sessions["embedding"].run(
+        {
+            "text_ids": tts_special_ids,
+            "codec_ids": np.array([[0]], dtype=np.int64),
+        }
+    )
     special_embeds = special_out["text_embeds"]  # (1, 3, hidden)
     tts_bos_embed = special_embeds[:, 0:1, :]  # (1, 1, hidden)
     tts_eos_embed = special_embeds[:, 1:2, :]
@@ -365,16 +377,16 @@ def generate_codes(
     # Its projected text embedding is prepended before the role prefix.
     instruct_embed = None
     if instruct:
-        instruct_prompt = (
-            f"<|im_start|>user\n{instruct}<|im_end|>\n"
+        instruct_prompt = f"<|im_start|>user\n{instruct}<|im_end|>\n"
+        instruct_ids = tokenizer(instruct_prompt, return_tensors="np")["input_ids"].astype(
+            np.int64
         )
-        instruct_ids = tokenizer(
-            instruct_prompt, return_tensors="np"
-        )["input_ids"].astype(np.int64)
-        instruct_out = sessions["embedding"].run({
-            "text_ids": instruct_ids,
-            "codec_ids": np.array([[0]], dtype=np.int64),
-        })
+        instruct_out = sessions["embedding"].run(
+            {
+                "text_ids": instruct_ids,
+                "codec_ids": np.array([[0]], dtype=np.int64),
+            }
+        )
         instruct_embed = instruct_out["text_embeds"]  # (1, I, hidden)
 
     # Role prefix: first 3 text tokens (pure text, no codec overlay)
@@ -389,11 +401,15 @@ def generate_codes(
     lang_lower = language.lower()
     if lang_lower == "auto" or lang_lower not in LANGUAGE_IDS:
         codec_prefill_ids = [
-            CODEC_NOTHINK_ID, CODEC_THINK_BOS_ID, CODEC_THINK_EOS_ID,
+            CODEC_NOTHINK_ID,
+            CODEC_THINK_BOS_ID,
+            CODEC_THINK_EOS_ID,
         ]
     else:
         codec_prefill_ids = [
-            CODEC_THINK_ID, CODEC_THINK_BOS_ID, LANGUAGE_IDS[lang_lower],
+            CODEC_THINK_ID,
+            CODEC_THINK_BOS_ID,
+            LANGUAGE_IDS[lang_lower],
             CODEC_THINK_EOS_ID,
         ]
 
@@ -402,20 +418,24 @@ def generate_codes(
     spk_lower = speaker.lower() if speaker else ""
     if spk_lower and spk_lower in SPEAKER_IDS:
         spk_id = SPEAKER_IDS[spk_lower]
-        spk_out = sessions["embedding"].run({
-            "text_ids": np.array([[0]], dtype=np.int64),
-            "codec_ids": np.array([[spk_id]], dtype=np.int64),
-        })
+        spk_out = sessions["embedding"].run(
+            {
+                "text_ids": np.array([[0]], dtype=np.int64),
+                "codec_ids": np.array([[spk_id]], dtype=np.int64),
+            }
+        )
         speaker_embed = spk_out["codec_embeds"]  # (1, 1, hidden)
 
     codec_prefill_ids.extend([CODEC_PAD_ID, CODEC_BOS_ID])
 
     # Embed codec prefill tokens
     codec_prefill_np = np.array([codec_prefill_ids], dtype=np.int64)
-    codec_out = sessions["embedding"].run({
-        "text_ids": np.array([[0]], dtype=np.int64),
-        "codec_ids": codec_prefill_np,
-    })
+    codec_out = sessions["embedding"].run(
+        {
+            "text_ids": np.array([[0]], dtype=np.int64),
+            "codec_ids": codec_prefill_np,
+        }
+    )
     codec_prefill_embeds = codec_out["codec_embeds"]  # (1, N, hidden)
 
     # Insert speaker embedding between think tokens and [pad, bos]
@@ -423,9 +443,7 @@ def generate_codes(
         # Split: [think...think_eos] + [speaker] + [pad, bos]
         think_part = codec_prefill_embeds[:, :-2, :]
         tail_part = codec_prefill_embeds[:, -2:, :]
-        codec_prefill_embeds = np.concatenate(
-            [think_part, speaker_embed, tail_part], axis=1
-        )
+        codec_prefill_embeds = np.concatenate([think_part, speaker_embed, tail_part], axis=1)
 
     num_codec_prefill = codec_prefill_embeds.shape[1]
 
@@ -434,9 +452,7 @@ def generate_codes(
     text_pad_repeated = np.tile(
         tts_pad_embed, (1, num_codec_prefill - 2, 1)
     )  # (1, N-2, hidden)
-    text_side = np.concatenate(
-        [text_pad_repeated, tts_bos_embed], axis=1
-    )  # (1, N-1, hidden)
+    text_side = np.concatenate([text_pad_repeated, tts_bos_embed], axis=1)  # (1, N-1, hidden)
     codec_side = codec_prefill_embeds[:, :-1, :]  # (1, N-1, hidden)
     codec_text_pairs = text_side + codec_side  # (1, N-1, hidden)
 
@@ -457,9 +473,7 @@ def generate_codes(
     # Trailing text: remaining text tokens + tts_eos
     # Tokens [4:-5] = remaining text after first character
     remaining_text = all_text_embeds[:, 4:-5, :]  # (1, M, hidden)
-    trailing_text = np.concatenate(
-        [remaining_text, tts_eos_embed], axis=1
-    )  # (1, M+1, hidden)
+    trailing_text = np.concatenate([remaining_text, tts_eos_embed], axis=1)  # (1, M+1, hidden)
     trailing_len = trailing_text.shape[1]
 
     # --- Step 4: Prefill the talker with the full prefill sequence ---
@@ -499,15 +513,11 @@ def generate_codes(
 
     for frame_idx in range(max_frames):
         # 5a. Sample code_0 from talker logits
-        code0_logits = apply_suppress_tokens(
-            talker_logits[0, -1, :], SUPPRESS_TOKENS
-        )
+        code0_logits = apply_suppress_tokens(talker_logits[0, -1, :], SUPPRESS_TOKENS)
         code0_logits = apply_repetition_penalty(
             code0_logits, generated_code0s, REPETITION_PENALTY
         )
-        code_0 = sample_top_k(
-            code0_logits, temperature=TEMPERATURE, top_k=TOP_K
-        )
+        code_0 = sample_top_k(code0_logits, temperature=TEMPERATURE, top_k=TOP_K)
 
         if code_0 == CODEC_EOS_ID:
             break
@@ -553,17 +563,13 @@ def generate_codes(
                 cp_input_len = 1
 
             cp_total_seq = cp_seq + cp_input_len
-            cp_pos = np.arange(
-                cp_seq, cp_total_seq, dtype=np.int64
-            ).reshape(1, -1)
+            cp_pos = np.arange(cp_seq, cp_total_seq, dtype=np.int64).reshape(1, -1)
 
             cp_out = sessions["code_predictor"].run(
                 {
                     "inputs_embeds": cp_inputs_embeds.astype(np.float32),
                     "step_index": np.int64(step),
-                    "attention_mask": np.ones(
-                        (batch_size, cp_total_seq), dtype=np.int64
-                    ),
+                    "attention_mask": np.ones((batch_size, cp_total_seq), dtype=np.int64),
                     "position_ids": cp_pos,
                     **cp_past_kv,
                 }
@@ -577,12 +583,8 @@ def generate_codes(
             codes.append(next_code)
 
             for i in range(cp_num_layers):
-                cp_past_kv[f"past_key_values.{i}.key"] = cp_out[
-                    f"present.{i}.key"
-                ]
-                cp_past_kv[f"past_key_values.{i}.value"] = cp_out[
-                    f"present.{i}.value"
-                ]
+                cp_past_kv[f"past_key_values.{i}.key"] = cp_out[f"present.{i}.key"]
+                cp_past_kv[f"past_key_values.{i}.value"] = cp_out[f"present.{i}.value"]
             cp_seq = cp_total_seq
 
         all_frames.append(codes)
@@ -626,9 +628,7 @@ def generate_codes(
         talker_out = sessions["talker"].run(
             {
                 "inputs_embeds": inputs_embeds,
-                "attention_mask": np.ones(
-                    (batch_size, total_seq), dtype=np.int64
-                ),
+                "attention_mask": np.ones((batch_size, total_seq), dtype=np.int64),
                 "position_ids": position_ids,
                 **talker_past_kv,
             }
@@ -637,18 +637,11 @@ def generate_codes(
         talker_logits = talker_out["logits"]
         last_hidden = talker_out["last_hidden_state"]
         for i in range(num_layers):
-            talker_past_kv[f"past_key_values.{i}.key"] = talker_out[
-                f"present.{i}.key"
-            ]
-            talker_past_kv[f"past_key_values.{i}.value"] = talker_out[
-                f"present.{i}.value"
-            ]
+            talker_past_kv[f"past_key_values.{i}.key"] = talker_out[f"present.{i}.key"]
+            talker_past_kv[f"past_key_values.{i}.value"] = talker_out[f"present.{i}.value"]
         talker_seq = total_seq
 
-    print(
-        f"  Generated {len(all_frames)} audio frames"
-        f" ({num_code_groups} codes each).    "
-    )
+    print(f"  Generated {len(all_frames)} audio frames ({num_code_groups} codes each).    ")
     return all_frames
 
 
@@ -845,9 +838,9 @@ def main():
     # Extract CP codec embedding weights for generation loop lookups.
     # The stacked_codec_embedding is exposed as a graph output via Identity;
     # we only need the weight once (it's constant).
-    cp_codec_weights = sessions["code_predictor"].run(
-        _make_dummy_cp_inputs(config)
-    )["codec_embeddings"]  # (15, vocab, talker_hidden)
+    cp_codec_weights = sessions["code_predictor"].run(_make_dummy_cp_inputs(config))[
+        "codec_embeddings"
+    ]  # (15, vocab, talker_hidden)
 
     tokenizer = transformers.AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
 

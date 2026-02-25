@@ -62,6 +62,7 @@ class _GPT2TextModel(nn.Module):
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
+        self._dtype = config.dtype
         self.embed_tokens = Embedding(
             config.vocab_size, config.hidden_size, config.pad_token_id
         )
@@ -92,6 +93,7 @@ class _GPT2TextModel(nn.Module):
             op,
             input_ids=input_ids,
             attention_mask=attention_mask,
+            dtype=self._dtype,
         )
 
         present_key_values = []

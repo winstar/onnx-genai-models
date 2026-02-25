@@ -36,25 +36,19 @@ from __future__ import annotations
 
 import argparse
 import os
-import sys
-import tempfile
 
 import numpy as np
 import transformers
 
-from onnx_genai_models import build
-from onnx_genai_models._testing.ort_inference import OnnxModelSession
-
 # Import the TTS generation pipeline from the main example
 from qwen3_tts import (
-    BANNER,
-    CODEC_BOS_ID,
-    CODEC_EOS_ID,
-    MAX_AUDIO_FRAMES,
     decode_codes_to_audio,
     generate_codes,
     play_audio,
 )
+
+from onnx_genai_models import build
+from onnx_genai_models._testing.ort_inference import OnnxModelSession
 
 # Speaker encoder mel spectrogram settings
 SAMPLE_RATE = 24000
@@ -164,7 +158,7 @@ def extract_speaker_embedding(
         Speaker embedding of shape ``(1, enc_dim)``.
     """
     mel = compute_mel_spectrogram(audio)
-    print(f"  Mel spectrogram: {mel.shape} (frames × {MEL_BINS} bins)")
+    print(f"  Mel spectrogram: {mel.shape} (frames x {MEL_BINS} bins)")
     out = speaker_session.run({"mel_input": mel})
     embedding = out["speaker_embedding"]
     print(f"  Speaker embedding: {embedding.shape}")
@@ -298,7 +292,7 @@ def main():
                 break
             elif cmd == "/record":
                 audio = record_audio(args.record_seconds)
-                speaker_embedding = extract_speaker_embedding(
+                speaker_embedding = extract_speaker_embedding(  # noqa: F841
                     sessions["speaker_encoder"], audio
                 )
                 print("  Voice sample updated.")

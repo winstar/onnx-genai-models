@@ -60,9 +60,7 @@ class Seq2SeqTask(ModelTask):
             type=ir.TensorType(ir.DataType.INT64),
         )
 
-        graph, builder = _make_graph(
-            [input_ids, attention_mask], name="encoder"
-        )
+        graph, builder = _make_graph([input_ids, attention_mask], name="encoder")
         op = builder.op
 
         encoder_hidden_states = module.encoder(

@@ -54,25 +54,35 @@ def _make_kv_cache_inputs(
     past_seq_len: ir.SymbolicDim,
     *,
     prefix: str = "past_key_values",
+    key_head_dim: int | None = None,
+    value_head_dim: int | None = None,
 ) -> tuple[list[ir.Value], list[tuple[ir.Value, ir.Value]]]:
     """Create KV cache input values for ``num_layers`` layers.
+
+    Args:
+        key_head_dim: Head dim for keys. Defaults to ``head_dim``.
+            For MLA attention, this is ``qk_nope_head_dim + qk_rope_head_dim``.
+        value_head_dim: Head dim for values. Defaults to ``head_dim``.
+            For MLA attention, this is ``v_head_dim``.
 
     Returns:
         ``(flat_inputs, kv_pairs)`` where *flat_inputs* is a flat list
         suitable for extending ``graph_inputs`` and *kv_pairs* is a list
         of ``(key, value)`` tuples for passing to the module.
     """
+    k_dim = key_head_dim if key_head_dim is not None else head_dim
+    v_dim = value_head_dim if value_head_dim is not None else head_dim
     flat: list[ir.Value] = []
     pairs: list[tuple[ir.Value, ir.Value]] = []
     for i in range(num_layers):
         past_key = ir.Value(
             name=f"{prefix}.{i}.key",
-            shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
+            shape=ir.Shape([batch, num_kv_heads, past_seq_len, k_dim]),
             type=ir.TensorType(dtype),
         )
         past_value = ir.Value(
             name=f"{prefix}.{i}.value",
-            shape=ir.Shape([batch, num_kv_heads, past_seq_len, head_dim]),
+            shape=ir.Shape([batch, num_kv_heads, past_seq_len, v_dim]),
             type=ir.TensorType(dtype),
         )
         flat.extend([past_key, past_value])

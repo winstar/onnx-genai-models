@@ -50,9 +50,7 @@ class TTSTask(ModelTask):
         models: dict[str, ir.Model] = {}
 
         models["talker"] = self._build_talker(module.talker, config)
-        models["code_predictor"] = self._build_code_predictor(
-            module.code_predictor, config
-        )
+        models["code_predictor"] = self._build_code_predictor(module.code_predictor, config)
         models["embedding"] = self._build_embedding(module.embedding, config)
         if module.speaker_encoder is not None:
             models["speaker_encoder"] = self._build_speaker_encoder(

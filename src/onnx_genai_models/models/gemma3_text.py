@@ -93,6 +93,7 @@ class Gemma3TextModel(nn.Module):
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
+        self._dtype = config.dtype
 
         embed_scale = float(np.float16(config.hidden_size**0.5))
         self.embed_tokens = Gemma3TextScaledWordEmbedding(
@@ -141,12 +142,14 @@ class Gemma3TextModel(nn.Module):
                 op,
                 input_ids=input_ids,
                 attention_mask=attention_mask,
+                dtype=self._dtype,
             ),
             "sliding_attention": create_attention_bias(
                 op,
                 input_ids=input_ids,
                 attention_mask=attention_mask,
                 sliding_window=self.sliding_window,
+                dtype=self._dtype,
             ),
         }
 

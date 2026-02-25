@@ -9,11 +9,11 @@ ONNX package (decoder + encoder).
 HuggingFace model: ``Qwen/Qwen3-TTS-Tokenizer-12Hz``
 HuggingFace class: ``Qwen3TTSTokenizerV2Model`` in ``qwen_tts``
 
-Decoder (codes → waveform):
-    VQ decode → causal conv → transformer → upsample → decoder blocks → clamp
+Decoder (codes -> waveform):
+    VQ decode -> causal conv -> transformer -> upsample -> decoder blocks -> clamp
 
-Encoder (waveform → codes):
-    Conv encoder → transformer → downsample → quantize (argmin)
+Encoder (waveform -> codes):
+    Conv encoder -> transformer -> downsample -> quantize (argmin)
 """
 
 from __future__ import annotations
@@ -47,19 +47,19 @@ if TYPE_CHECKING:
 
 
 # ---------------------------------------------------------------------------
-# Codec Decoder: codes → waveform
+# Codec Decoder: codes -> waveform
 # ---------------------------------------------------------------------------
 
 
 class Qwen3TTSCodecDecoderModel(nn.Module):
-    """Qwen3-TTS codec decoder: 16-group audio codes → waveform.
+    """Qwen3-TTS codec decoder: 16-group audio codes -> waveform.
 
     Architecture:
-        1. VQ decode: SplitRVQ codebook lookup → (B, codebook_dim, T)
-        2. Pre-conv: CausalConv1d → (B, latent_dim, T)
-        3. Transformer: input_proj → 8 layers → norm → output_proj
-        4. Upsample: N×(CausalTransConv + ConvNeXt)
-        5. Decoder: InitConv → N×DecoderBlock → SnakeBeta → FinalConv
+        1. VQ decode: SplitRVQ codebook lookup -> (B, codebook_dim, T)
+        2. Pre-conv: CausalConv1d -> (B, latent_dim, T)
+        3. Transformer: input_proj -> 8 layers -> norm -> output_proj
+        4. Upsample: Nx(CausalTransConv + ConvNeXt)
+        5. Decoder: InitConv -> NxDecoderBlock -> SnakeBeta -> FinalConv
         6. Clamp: [-1, 1]
 
     HF class: ``Qwen3TTSTokenizerV2Decoder``.
@@ -93,7 +93,7 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
             codebook_dim=codebook_dim,
         )
 
-        # 2. Pre-conv: codebook_dim → latent_dim
+        # 2. Pre-conv: codebook_dim -> latent_dim
         self.pre_conv = CausalConv1d(codebook_dim, latent_dim, kernel_size=3)
 
         # 3. Transformer
@@ -138,7 +138,7 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
             in_dim = decoder_dim // (2**i)
             out_dim = decoder_dim // (2 ** (i + 1))
             decoder_modules.append(DecoderBlock(in_dim, out_dim, rate))
-        # Final: SnakeBeta → Conv1d(out_dim → 1, k=7)
+        # Final: SnakeBeta -> Conv1d(out_dim -> 1, k=7)
         final_dim = decoder_dim // (2 ** len(upsample_rates))
         decoder_modules.append(SnakeBeta(final_dim))
         decoder_modules.append(
@@ -155,14 +155,14 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
         Returns:
             waveform: (B, 1, T * total_upsample) float32, clamped to [-1, 1].
         """
-        # 1. VQ decode: (B, 16, T) → (B, codebook_dim, T)
+        # 1. VQ decode: (B, 16, T) -> (B, codebook_dim, T)
         hidden = self.quantizer(op, codes)
 
-        # 2. Pre-conv: (B, codebook_dim, T) → (B, latent_dim, T)
+        # 2. Pre-conv: (B, codebook_dim, T) -> (B, latent_dim, T)
         hidden = self.pre_conv(op, hidden)
 
-        # 3. Transformer: channels-last → transform → channels-first
-        # (B, latent_dim, T) → (B, T, latent_dim)
+        # 3. Transformer: channels-last -> transform -> channels-first
+        # (B, latent_dim, T) -> (B, T, latent_dim)
         hidden = op.Transpose(hidden, perm=[0, 2, 1])
         # Generate position IDs: 0..T-1
         seq_len = op.Shape(hidden, start=1, end=2)
@@ -175,7 +175,7 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
             [0],
         )
         hidden = self.pre_transformer(op, hidden, position_ids)
-        # (B, T, latent_dim) → (B, latent_dim, T)
+        # (B, T, latent_dim) -> (B, latent_dim, T)
         hidden = op.Transpose(hidden, perm=[0, 2, 1])
 
         # 4. Upsample blocks (Sequential handles iteration)
@@ -196,12 +196,12 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
 
 
 # ---------------------------------------------------------------------------
-# Codec Encoder: waveform → codes
+# Codec Encoder: waveform -> codes
 # ---------------------------------------------------------------------------
 
 
 class Qwen3TTSCodecEncoderModel(nn.Module):
-    """Qwen3-TTS codec encoder: waveform → 16-group audio codes.
+    """Qwen3-TTS codec encoder: waveform -> 16-group audio codes.
 
     Architecture (based on MimiModel encoder):
         1. Conv encoder: progressive downsampling + channel increase
@@ -228,16 +228,16 @@ class Qwen3TTSCodecEncoderModel(nn.Module):
         # Conv encoder: series of Conv1d + optional residual blocks
         # Based on MimiModel encoder with num_filters=64, ratios=[8,6,5,4]
         # Layer structure from actual weights:
-        #   0: Conv1d(1→64, k=7)
+        #   0: Conv1d(1->64, k=7)
         #   1: ResBlock(64) [conv1d k=3 + conv1d k=1]
-        #   3: Conv1d(64→128, k=8, stride=4)
+        #   3: Conv1d(64->128, k=8, stride=4)
         #   4: ResBlock(128)
-        #   6: Conv1d(128→256, k=10, stride=5)
+        #   6: Conv1d(128->256, k=10, stride=5)
         #   7: ResBlock(256)
-        #   9: Conv1d(256→512, k=12, stride=6)
+        #   9: Conv1d(256->512, k=12, stride=6)
         #  10: ResBlock(512)
-        #  12: Conv1d(512→1024, k=16, stride=8)
-        #  14: Conv1d(1024→512, k=3)
+        #  12: Conv1d(512->1024, k=16, stride=8)
+        #  14: Conv1d(1024->512, k=3)
         self.encoder = _MimiConvEncoder()
 
         # Transformer
@@ -250,7 +250,7 @@ class Qwen3TTSCodecEncoderModel(nn.Module):
             head_dim=head_dim,
         )
 
-        # Downsample: Conv1d(512→512, k=4, stride=2)
+        # Downsample: Conv1d(512->512, k=4, stride=2)
         self.downsample = _DownsampleConv(hidden_size, hidden_size, 4, 2)
 
         # Quantizer (encoder-side): uses argmin for encoding
@@ -266,11 +266,11 @@ class Qwen3TTSCodecEncoderModel(nn.Module):
         Returns:
             codes: (B, 16, T) int64 audio codes.
         """
-        # 1. Conv encoder: (B, 1, samples) → (B, 512, T')
+        # 1. Conv encoder: (B, 1, samples) -> (B, 512, T')
         hidden = self.encoder(op, waveform)
 
         # 2. Transformer: channels-last
-        # (B, 512, T') → (B, T', 512)
+        # (B, 512, T') -> (B, T', 512)
         hidden = op.Transpose(hidden, perm=[0, 2, 1])
         seq_len = op.Shape(hidden, start=1, end=2)
         position_ids = op.Unsqueeze(
@@ -282,13 +282,13 @@ class Qwen3TTSCodecEncoderModel(nn.Module):
             [0],
         )
         hidden = self.encoder_transformer(op, hidden, position_ids)
-        # (B, T', 512) → (B, 512, T')
+        # (B, T', 512) -> (B, 512, T')
         hidden = op.Transpose(hidden, perm=[0, 2, 1])
 
-        # 3. Downsample: (B, 512, T') → (B, 512, T'/2)
+        # 3. Downsample: (B, 512, T') -> (B, 512, T'/2)
         hidden = self.downsample(op, hidden)
 
-        # 4. Quantize: (B, 512, T) → (B, 16, T)
+        # 4. Quantize: (B, 512, T) -> (B, 16, T)
         codes = self.quantizer(op, hidden)
 
         return codes
@@ -298,19 +298,19 @@ class _MimiConvEncoder(nn.Module):
     """Mimi-style convolutional encoder.
 
     Progressively downsamples and increases channels:
-    1→64→128→256→512→1024→512
+    1->64->128->256->512->1024->512
 
     Weight structure from HF (encoder.encoder.layers.*):
-        0: Conv1d(1→64, k=7)
-        1: ResBlock(64): block.1 Conv1d(64→32,k=3), block.3 Conv1d(32→64,k=1)
-        3: Conv1d(64→128, k=8, stride=4)
+        0: Conv1d(1->64, k=7)
+        1: ResBlock(64): block.1 Conv1d(64->32,k=3), block.3 Conv1d(32->64,k=1)
+        3: Conv1d(64->128, k=8, stride=4)
         4: ResBlock(128)
-        6: Conv1d(128→256, k=10, stride=5)
+        6: Conv1d(128->256, k=10, stride=5)
         7: ResBlock(256)
-        9: Conv1d(256→512, k=12, stride=6)
+        9: Conv1d(256->512, k=12, stride=6)
        10: ResBlock(512)
-       12: Conv1d(512→1024, k=16, stride=8)
-       14: Conv1d(1024→512, k=3)
+       12: Conv1d(512->1024, k=16, stride=8)
+       14: Conv1d(1024->512, k=3)
     """
 
     def __init__(self):
@@ -397,7 +397,7 @@ class _EncoderConvLayer(nn.Module):
 
 
 class _EncoderResBlock(nn.Module):
-    """Encoder residual block: ELU → Conv(k=3) → ELU → Conv(k=1) + skip.
+    """Encoder residual block: ELU -> Conv(k=3) -> ELU -> Conv(k=1) + skip.
 
     HF weight structure: block.1.conv (dilated), block.3.conv (pointwise).
     block.0 and block.2 are ELU activations.
@@ -439,7 +439,7 @@ class _DownsampleConv(nn.Module):
         )
 
     def forward(self, op: builder.OpBuilder, x):
-        # Causal left-pad: (B, C, T) → (B, C, T + kernel-1)
+        # Causal left-pad: (B, C, T) -> (B, C, T + kernel-1)
         pad_left = self._kernel - 1
         if pad_left > 0:
             x = op.Pad(
@@ -456,7 +456,7 @@ class _EncoderSplitRVQ(nn.Module):
     Uses argmin to find the nearest codebook entry for each frame.
     Split into semantic (1 quantizer) + acoustic (N-1 quantizers).
 
-    The encode path is: input_proj → for each layer: find nearest → subtract.
+    The encode path is: input_proj -> for each layer: find nearest -> subtract.
     """
 
     def __init__(self, config: ArchitectureConfig):
@@ -501,7 +501,7 @@ class _EncoderSplitRVQ(nn.Module):
         sem_codes, sem_residual = self.semantic_residual_vector_quantizer(op, hidden)
         # Acoustic codes (from residual)
         acou_codes, _ = self.acoustic_residual_vector_quantizer(op, sem_residual)
-        # Concatenate: (B, 1, T) + (B, N-1, T) → (B, N, T)
+        # Concatenate: (B, 1, T) + (B, N-1, T) -> (B, N, T)
         codes = op.Concat(sem_codes, acou_codes, axis=1)
         # Only return first num_valid quantizers
         codes = op.Slice(
@@ -516,7 +516,7 @@ class _EncoderSplitRVQ(nn.Module):
 class _EncoderRVQ(nn.Module):
     """Encoder-side RVQ with input/output projections.
 
-    For each quantizer layer: project → find nearest (argmin) → subtract.
+    For each quantizer layer: project -> find nearest (argmin) -> subtract.
     """
 
     def __init__(
@@ -545,7 +545,7 @@ class _EncoderRVQ(nn.Module):
             codes: (B, num_quantizers, T) int64.
             residual: (B, input_dim, T) remaining after quantization.
         """
-        # Input projection: (B, input_dim, T) → (B, dim, T)
+        # Input projection: (B, input_dim, T) -> (B, dim, T)
         projected = self.input_proj(op, hidden)
 
         # Residual quantization
@@ -577,7 +577,7 @@ class _EncoderVQ(nn.Module):
 
     def __init__(self, codebook_size: int, dim: int):
         super().__init__()
-        # codebook.embed_sum → precomputed to codebook.embedding
+        # codebook.embed_sum -> precomputed to codebook.embedding
         self.codebook = _EncoderCodebook(codebook_size, dim)
 
     def forward(self, op: builder.OpBuilder, x):
@@ -663,9 +663,9 @@ class Qwen3TTSTokenizerV2Model(nn.Module):
         """Route HF weights and precompute VQ codebook embeddings.
 
         Key transformations:
-        1. ``embedding_sum / cluster_usage`` → ``embedding.weight``
+        1. ``embedding_sum / cluster_usage`` -> ``embedding.weight``
            for all codebook entries (decoder + encoder).
-        2. Rename ``embed_sum`` → ``embedding`` for encoder codebooks.
+        2. Rename ``embed_sum`` -> ``embedding`` for encoder codebooks.
         3. Route ``decoder.*`` and ``encoder.*`` weights.
         """
         cleaned: dict[str, torch.Tensor] = {}

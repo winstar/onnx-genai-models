@@ -233,9 +233,97 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
     ("baichuan", {}),
     ("codegen2", {}),
     ("command_r", {}),
-    ("deepseek_v2", {}),
-    ("deepseek_v3", {}),
+    # === DeepSeek (MLA + MoE) ===
+    (
+        "deepseek_v3",
+        {
+            "q_lora_rank": 32,
+            "kv_lora_rank": 16,
+            "qk_nope_head_dim": 16,
+            "qk_rope_head_dim": 8,
+            "v_head_dim": 16,
+            "num_local_experts": 4,
+            "num_experts_per_tok": 2,
+            "moe_intermediate_size": 32,
+            "n_group": 2,
+            "topk_group": 1,
+            "routed_scaling_factor": 2.5,
+            "scoring_func": "sigmoid",
+            "topk_method": "noaux_tc",
+            "first_k_dense_replace": 1,
+            "n_shared_experts": 1,
+            "rope_interleave": True,
+            "rope_type": "yarn",
+            "rope_scaling": {
+                "factor": 4.0,
+                "beta_fast": 32,
+                "beta_slow": 1,
+                "mscale": 1.0,
+                "mscale_all_dim": 1.0,
+                "original_max_position_embeddings": 128,
+            },
+        },
+    ),
+    (
+        "deepseek_v2",
+        {
+            "q_lora_rank": 32,
+            "kv_lora_rank": 16,
+            "qk_nope_head_dim": 16,
+            "qk_rope_head_dim": 8,
+            "v_head_dim": 16,
+            "num_local_experts": 4,
+            "num_experts_per_tok": 2,
+            "moe_intermediate_size": 32,
+            "n_group": 2,
+            "topk_group": 1,
+            "routed_scaling_factor": 1.0,
+            "scoring_func": "softmax",
+            "topk_method": "group_limited_greedy",
+            "first_k_dense_replace": 1,
+            "n_shared_experts": 1,
+        },
+    ),
+    (
+        "deepseek_v2_moe",
+        {
+            "q_lora_rank": 32,
+            "kv_lora_rank": 16,
+            "qk_nope_head_dim": 16,
+            "qk_rope_head_dim": 8,
+            "v_head_dim": 16,
+            "num_local_experts": 4,
+            "num_experts_per_tok": 2,
+            "moe_intermediate_size": 32,
+            "n_group": 2,
+            "topk_group": 1,
+            "routed_scaling_factor": 1.0,
+            "scoring_func": "softmax",
+            "topk_method": "group_limited_greedy",
+            "first_k_dense_replace": 1,
+            "n_shared_experts": 1,
+        },
+    ),
     ("exaone", {}),
+    # DeepSeek-V2 without MLA (standard attention + MoE, like OCR-2 LLM)
+    (
+        "deepseek_v2",
+        {
+            "qk_nope_head_dim": 0,
+            "qk_rope_head_dim": 0,
+            "v_head_dim": 0,
+            "num_local_experts": 4,
+            "num_experts_per_tok": 2,
+            "moe_intermediate_size": 32,
+            "n_group": 1,
+            "topk_group": 1,
+            "routed_scaling_factor": 1.0,
+            "scoring_func": "softmax",
+            "topk_method": "greedy",
+            "first_k_dense_replace": 1,
+            "n_shared_experts": 2,
+        },
+    ),
     ("minicpm", {}),
     ("minicpm3", {}),
     ("mistral3", {}),
@@ -272,7 +360,6 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
     # === MoE aliases ===
     ("arctic", {"num_local_experts": 4, "num_experts_per_tok": 2}),
     ("dbrx", {"num_local_experts": 4, "num_experts_per_tok": 2}),
-    ("deepseek_v2_moe", {"num_local_experts": 4, "num_experts_per_tok": 2}),
     ("gptoss", {"num_local_experts": 4, "num_experts_per_tok": 2}),
     ("jamba", {"num_local_experts": 4, "num_experts_per_tok": 2}),
     ("jetmoe", {"num_local_experts": 4, "num_experts_per_tok": 2}),
@@ -908,6 +995,45 @@ class TestBuildGraphVisionLanguage:
             assert "pixel_values" in {i.name for i in pkg["vision"].graph.inputs}, (
                 f"{model_type} vision missing pixel_values"
             )
+
+    def test_deepseek_ocr2_graph(self):
+        """Build DeepSeek-OCR-2 with 3-model VL split."""
+        config = _base_config(
+            # LLM decoder: DeepSeek-V2 non-MLA + MoE
+            qk_nope_head_dim=0,
+            qk_rope_head_dim=0,
+            v_head_dim=0,
+            num_local_experts=4,
+            num_experts_per_tok=2,
+            moe_intermediate_size=32,
+            n_group=1,
+            topk_group=1,
+            routed_scaling_factor=1.0,
+            scoring_func="softmax",
+            topk_method="greedy",
+            first_k_dense_replace=1,
+            n_shared_experts=2,
+            image_token_id=100015,
+        )
+        model_cls = registry.get("deepseek_vl_v2")
+        module = model_cls(config)
+        task_name = _default_task_for_model("deepseek_vl_v2")
+        task = get_task(task_name)
+        pkg = task.build(module, config)
+
+        assert set(pkg.keys()) == {"decoder", "vision", "embedding"}
+
+        decoder = pkg["decoder"]
+        assert "inputs_embeds" in {i.name for i in decoder.graph.inputs}
+        assert "logits" in {o.name for o in decoder.graph.outputs}
+
+        vision = pkg["vision"]
+        assert "pixel_values" in {i.name for i in vision.graph.inputs}
+        assert "image_features" in {o.name for o in vision.graph.outputs}
+
+        embed = pkg["embedding"]
+        assert "input_ids" in {i.name for i in embed.graph.inputs}
+        assert "inputs_embeds" in {o.name for o in embed.graph.outputs}
 
 
 class TestBuildGraphDtype:

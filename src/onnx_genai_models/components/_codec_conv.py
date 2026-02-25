@@ -14,10 +14,9 @@ sample depends only on current and past inputs.
 from __future__ import annotations
 
 from onnxscript import nn
-
 from onnxscript._internal import builder
-from onnx_genai_models.components._common import LayerNorm, Linear
 
+from onnx_genai_models.components._common import LayerNorm, Linear
 
 # ---------------------------------------------------------------------------
 # Utility: Causal Convolutions
@@ -228,9 +227,9 @@ class _TransConv1dParams(nn.Module):
 
 
 class SnakeBeta(nn.Module):
-    """SnakeBeta activation: ``x + (1/β) * sin²(α * x)``.
+    """SnakeBeta activation: ``x + (1/b) * sin^2(a * x)``.
 
-    ``α`` and ``β`` are per-channel learnable parameters (stored as log
+    ``a`` and ``b`` are per-channel learnable parameters (stored as log
     values and exponentiated at forward time).
 
     HF class: ``SnakeBeta`` in qwen_tts.
@@ -253,17 +252,16 @@ class SnakeBeta(nn.Module):
         Returns:
             (B, C, T) activated output.
         """
-        # Reshape params to (1, C, 1) for broadcasting
-        alpha = op.Exp(op.Unsqueeze(op.Unsqueeze(self.alpha, [0]), [-1]))
-        beta = op.Exp(op.Unsqueeze(op.Unsqueeze(self.beta, [0]), [-1]))
+        # Reshape params from (C,) to (1, C, 1) for broadcasting
+        alpha = op.Exp(op.Unsqueeze(self.alpha, [0, 2]))
+        beta = op.Exp(op.Unsqueeze(self.beta, [0, 2]))
 
-        # sin²(α * x)
+        # sin^2(alpha * x)
         sin_val = op.Sin(op.Mul(x, alpha))
         sin_sq = op.Mul(sin_val, sin_val)
 
-        # x + (1 / (β + ε)) * sin²(α * x)
-        eps = op.Constant(value_float=1e-9)
-        inv_beta = op.Div(op.Constant(value_float=1.0), op.Add(beta, eps))
+        # x + (1 / (beta + eps)) * sin^2(alpha * x)
+        inv_beta = op.Reciprocal(op.Add(beta, 1e-9))
         return op.Add(x, op.Mul(inv_beta, sin_sq))
 
 
@@ -430,7 +428,7 @@ class DecoderResidualUnit(nn.Module):
 
 
 class DecoderBlock(nn.Module):
-    """Decoder block: SnakeBeta → CausalTransConv → 3× ResidualUnit.
+    """Decoder block: SnakeBeta -> CausalTransConv -> 3x ResidualUnit.
 
     Each block halves the channel dimension and upsamples the time
     dimension by ``upsample_rate``.

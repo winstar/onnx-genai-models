@@ -15,9 +15,9 @@ so no runtime division is needed.
 from __future__ import annotations
 
 from onnxscript import nn
-
 from onnxscript._internal import builder
-from onnx_genai_models.components._common import INT64_MAX, Embedding, Linear
+
+from onnx_genai_models.components._common import INT64_MAX, Embedding
 
 
 class EuclideanCodebook(nn.Module):
@@ -122,7 +122,7 @@ class ResidualVectorQuantization(nn.Module):
 
 
 class ResidualVectorQuantizer(nn.Module):
-    """RVQ with input/output 1×1 convolution projections.
+    """RVQ with input/output 1x1 convolution projections.
 
     HF class: ``ResidualVectorQuantizer`` in qwen_tts.
 
@@ -143,7 +143,7 @@ class ResidualVectorQuantizer(nn.Module):
         output_dim: int,
     ):
         super().__init__()
-        # 1×1 conv projections — use _Conv1dParams to get .weight suffix
+        # 1x1 conv projections — use _Conv1dParams to get .weight suffix
         # matching HF names: rvq_first.input_proj.weight
         self.input_proj = _Conv1dProjParams(input_dim, dim)
         self.output_proj = _Conv1dProjParams(dim, output_dim)
@@ -160,13 +160,13 @@ class ResidualVectorQuantizer(nn.Module):
         """
         # Decode: (B, K, T) → (B, dim, T)
         quantized = self.vq(op, codes)
-        # Output projection: 1×1 conv (B, dim, T) → (B, output_dim, T)
+        # Output projection: 1x1 conv (B, dim, T) → (B, output_dim, T)
         quantized = self.output_proj(op, quantized)
         return quantized
 
 
 class _Conv1dProjParams(nn.Module):
-    """1×1 convolution projection — called to register parameters.
+    """1x1 convolution projection — called to register parameters.
 
     Produces HF-compatible weight names like
     ``input_proj.weight`` and ``output_proj.weight``.

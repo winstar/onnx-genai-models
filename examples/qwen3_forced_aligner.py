@@ -102,7 +102,7 @@ def tokenize_text(text: str) -> list[str]:
         if ch == "'":
             return True
         cat = unicodedata.category(ch)
-        return cat.startswith("L") or cat.startswith("N")
+        return cat.startswith(("L", "N"))
 
     tokens: list[str] = []
     current: list[str] = []

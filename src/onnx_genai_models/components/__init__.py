@@ -72,6 +72,7 @@ __all__ = [
     "create_attention_bias",
     "get_activation",
     "initialize_rope",
+    "DeepSeekMLA",
 ]
 
 from onnx_genai_models.components._activations import SiLU, get_activation
@@ -102,6 +103,7 @@ from onnx_genai_models.components._common import (
 )
 from onnx_genai_models.components._conv import Conv2d
 from onnx_genai_models.components._decoder import DecoderLayer, PostNormDecoderLayer
+from onnx_genai_models.components._deepseek_mla import DeepSeekMLA
 from onnx_genai_models.components._ecapa_tdnn import SpeakerEncoder
 from onnx_genai_models.components._encoder import (
     BertEmbeddings,

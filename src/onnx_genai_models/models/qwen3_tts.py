@@ -59,6 +59,7 @@ class Qwen3TTSTalkerDecoderModel(nn.Module):
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
+        self._dtype = config.dtype
         self.layers = nn.ModuleList(
             [DecoderLayer(config) for _ in range(config.num_hidden_layers)]
         )
@@ -82,6 +83,7 @@ class Qwen3TTSTalkerDecoderModel(nn.Module):
             op,
             input_ids=inputs_embeds,
             attention_mask=attention_mask,
+            dtype=self._dtype,
         )
 
         present_key_values = []
@@ -147,6 +149,7 @@ class Qwen3TTSCodePredictorModel(nn.Module):
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
+        self._dtype = config.dtype
         tts = config.tts
         cp = tts.code_predictor if tts else None
 
@@ -250,6 +253,7 @@ class Qwen3TTSCodePredictorModel(nn.Module):
             op,
             input_ids=inputs_embeds,
             attention_mask=attention_mask,
+            dtype=self._dtype,
         )
 
         present_key_values = []

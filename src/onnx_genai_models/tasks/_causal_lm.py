@@ -75,6 +75,10 @@ class CausalLMTask(ModelTask):
             config.dtype,
             batch,
             past_seq_len,
+            # MLA attention has separate key/value head dims
+            key_head_dim=((config.qk_nope_head_dim or 0) + (config.qk_rope_head_dim or 0))
+            or None,
+            value_head_dim=config.v_head_dim or None,
         )
         graph_inputs.extend(kv_inputs)
 

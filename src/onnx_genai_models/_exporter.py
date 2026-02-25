@@ -232,6 +232,8 @@ def _create_default_registry() -> ModelRegistry:
     from onnx_genai_models.models import (
         CausalLMModel,
         ChatGLMCausalLMModel,
+        DeepSeekOCR2CausalLMModel,
+        DeepSeekV3CausalLMModel,
         ErnieCausalLMModel,
         Gemma2CausalLMModel,
         Gemma3CausalLMModel,
@@ -288,8 +290,6 @@ def _create_default_registry() -> ModelRegistry:
         "cohere",
         "cohere2",
         "command_r",
-        "deepseek_v2",
-        "deepseek_v3",
         "diffllama",
         "doge",
         "dots1",
@@ -346,7 +346,6 @@ def _create_default_registry() -> ModelRegistry:
     for name in (
         "arctic",
         "dbrx",
-        "deepseek_v2_moe",
         "jamba",
         "jetmoe",
         "granitemoe",
@@ -360,6 +359,17 @@ def _create_default_registry() -> ModelRegistry:
     reg.register("phimoe", Phi3MoECausalLMModel)
     reg.register("qwen3_5_moe", Qwen35MoECausalLMModel)
     reg.register("qwen3_next", Qwen3NextCausalLMModel)
+
+    # --- DeepSeek (MLA + MoE) ---
+    for name in (
+        "deepseek_v2",
+        "deepseek_v2_moe",
+        "deepseek_v3",
+    ):
+        reg.register(name, DeepSeekV3CausalLMModel)
+
+    # --- DeepSeek-OCR-2 (VL) ---
+    reg.register("deepseek_vl_v2", DeepSeekOCR2CausalLMModel)
 
     # --- Multimodal ---
     for name in (

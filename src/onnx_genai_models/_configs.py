@@ -35,6 +35,7 @@ SUPPORTED_ARCHITECTURES = {
     "deepseek_v2",
     "deepseek_v2_moe",
     "deepseek_v3",
+    "deepseek_vl_v2",
     "deit",
     "diffllama",
     "dinov2",
@@ -431,6 +432,21 @@ class ArchitectureConfig(BaseModelConfig):
     shared_expert_intermediate_size: int | None = None
     norm_topk_prob: bool = True
     decoder_sparse_step: int | None = None
+    n_group: int = 1
+    topk_group: int = 1
+    routed_scaling_factor: float = 1.0
+    scoring_func: str = "softmax"
+    topk_method: str = "greedy"
+    first_k_dense_replace: int = 0
+    n_shared_experts: int | None = None
+
+    # Multi-head Latent Attention (MLA) config — DeepSeek-V2/V3
+    q_lora_rank: int | None = None
+    kv_lora_rank: int | None = None
+    qk_nope_head_dim: int | None = None
+    qk_rope_head_dim: int | None = None
+    v_head_dim: int | None = None
+    rope_interleave: bool = False
 
     # Vision config (for multimodal models)
     vision_hidden_size: int | None = None
@@ -616,6 +632,7 @@ class ArchitectureConfig(BaseModelConfig):
             num_local_experts=(
                 getattr(config, "num_local_experts", None)
                 or getattr(config, "num_experts", None)
+                or getattr(config, "n_routed_experts", None)
             ),
             num_experts_per_tok=(getattr(config, "num_experts_per_tok", None)),
             moe_intermediate_size=(getattr(config, "moe_intermediate_size", None)),
@@ -624,6 +641,26 @@ class ArchitectureConfig(BaseModelConfig):
             ),
             norm_topk_prob=(getattr(config, "norm_topk_prob", True)),
             decoder_sparse_step=(getattr(config, "decoder_sparse_step", None)),
+            n_group=getattr(config, "n_group", 1),
+            topk_group=getattr(config, "topk_group", 1),
+            routed_scaling_factor=getattr(config, "routed_scaling_factor", 1.0),
+            scoring_func=getattr(config, "scoring_func", "softmax"),
+            topk_method=getattr(config, "topk_method", "greedy"),
+            first_k_dense_replace=getattr(config, "first_k_dense_replace", 0),
+            n_shared_experts=getattr(config, "n_shared_experts", None),
+            # Multi-head Latent Attention (MLA)
+            q_lora_rank=getattr(config, "q_lora_rank", None),
+            kv_lora_rank=getattr(config, "kv_lora_rank", None),
+            qk_nope_head_dim=getattr(config, "qk_nope_head_dim", None),
+            qk_rope_head_dim=getattr(config, "qk_rope_head_dim", None),
+            v_head_dim=getattr(config, "v_head_dim", None),
+            rope_interleave=getattr(
+                config,
+                "rope_interleave",
+                # DeepSeek MLA models use interleaved RoPE by default
+                # (only when qk_rope_head_dim > 0, i.e. actual MLA)
+                (getattr(config, "qk_rope_head_dim", None) or 0) > 0,
+            ),
             # Encoder-specific
             type_vocab_size=getattr(config, "type_vocab_size", 0),
             # Encoder-decoder
@@ -711,16 +748,14 @@ class ArchitectureConfig(BaseModelConfig):
                 vision_fields["mrope_section"] = mrope_section
 
         # MRoPE interleaved (e.g. Qwen3.5 via rope_parameters, Qwen3-ASR via rope_scaling)
-        mrope_interleaved = (
-            rope_scaling.get("mrope_interleaved", False)
-            or rope_parameters.get("mrope_interleaved", False)
-        )
+        mrope_interleaved = rope_scaling.get(
+            "mrope_interleaved", False
+        ) or rope_parameters.get("mrope_interleaved", False)
         if mrope_interleaved:
             options["mrope_interleaved"] = True
             # Also extract mrope_section for non-VL models
-            rp_mrope_section = (
-                rope_scaling.get("mrope_section", None)
-                or rope_parameters.get("mrope_section", None)
+            rp_mrope_section = rope_scaling.get("mrope_section", None) or rope_parameters.get(
+                "mrope_section", None
             )
             if rp_mrope_section is not None and "mrope_section" not in options:
                 options["mrope_section"] = rp_mrope_section
@@ -1016,6 +1051,8 @@ class ArchitectureConfig(BaseModelConfig):
             parent_config = config
         if hasattr(config, "text_config"):
             hf_config = config.text_config
+        elif hasattr(config, "language_config"):
+            hf_config = config.language_config
         return cls.from_transformers(hf_config, parent_config=parent_config)
 
     def validate(self) -> None:

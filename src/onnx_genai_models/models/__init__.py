@@ -13,6 +13,8 @@ __all__ = [
     "DiTTransformer2DModel",
     "DistilBertModel",
     "ChatGLMCausalLMModel",
+    "DeepSeekOCR2CausalLMModel",
+    "DeepSeekV3CausalLMModel",
     "ErnieCausalLMModel",
     "FalconCausalLMModel",
     "FluxTransformer2DModel",
@@ -45,7 +47,6 @@ __all__ = [
     "Qwen3CausalLMModel",
     "Qwen3ASRForConditionalGeneration",
     "Qwen3TTSForConditionalGeneration",
-    "Qwen3TTSTalkerCausalLMModel",
     "Qwen35CausalLMModel",
     "Qwen35MoECausalLMModel",
     "Qwen35VL3ModelCausalLMModel",
@@ -74,6 +75,9 @@ __all__ = [
     "Qwen3TTSEmbeddingModel",
     "Qwen3TTSSpeakerEncoderModel",
     "Qwen3TTSTalkerDecoderModel",
+    "Qwen3TTSCodecDecoderModel",
+    "Qwen3TTSCodecEncoderModel",
+    "Qwen3TTSTokenizerV2Model",
 ]
 
 from onnx_genai_models.models.adapters import IPAdapterModel, T2IAdapterModel
@@ -83,6 +87,8 @@ from onnx_genai_models.models.bert import BertModel
 from onnx_genai_models.models.chatglm import ChatGLMCausalLMModel
 from onnx_genai_models.models.clip import CLIPVisionModel
 from onnx_genai_models.models.controlnet import ControlNetModel
+from onnx_genai_models.models.deepseek import DeepSeekV3CausalLMModel
+from onnx_genai_models.models.deepseek_ocr2 import DeepSeekOCR2CausalLMModel
 from onnx_genai_models.models.distilbert import DistilBertModel
 from onnx_genai_models.models.dit import DiTTransformer2DModel
 from onnx_genai_models.models.ernie import ErnieCausalLMModel

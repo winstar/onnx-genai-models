@@ -21,6 +21,8 @@ from onnxscript import nn
 from onnx_genai_models._diffusers_configs import QwenImageConfig
 from onnx_genai_models.components import (
     INT64_MAX,
+)
+from onnx_genai_models.components import (
     LayerNormNoAffine as _LayerNormNoAffine,
 )
 from onnx_genai_models.components import (

@@ -223,8 +223,7 @@ class GatedDeltaNet(nn.Module):
         # g = -exp(A_log) * softplus(a + dt_bias)
         # A_log, dt_bias: (num_v_heads,)
         a_plus_dt = op.Add(a, self.dt_bias)
-        # softplus(x) = log(1 + exp(x))
-        softplus_val = op.Log(op.Add(op.Exp(a_plus_dt), 1.0))
+        softplus_val = op.Softplus(a_plus_dt)
         neg_a = op.Neg(op.Exp(op.Cast(self.A_log, to=1)))  # float32
         g = op.Mul(neg_a, softplus_val)
 
@@ -250,7 +249,7 @@ class GatedDeltaNet(nn.Module):
 
         # Decay the recurrent state: state * exp(g)
         # g: (batch, num_v_heads) → (batch, num_v_heads, 1, 1)
-        g_exp = op.Exp(op.Unsqueeze(op.Unsqueeze(g_t, [-1]), [-1]))
+        g_exp = op.Exp(op.Unsqueeze(g_t, [2, 3]))
         decayed_state = op.Mul(recurrent_state, g_exp)
 
         # Retrieve from state: state · k → (batch, num_v_heads, v_dim)

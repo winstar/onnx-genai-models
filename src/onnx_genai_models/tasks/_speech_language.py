@@ -46,9 +46,7 @@ class SpeechLanguageTask(ModelTask):
     ) -> ModelPackage:
         models: dict[str, ir.Model] = {}
 
-        models["audio_encoder"] = self._build_audio_encoder(
-            module.audio_tower, config
-        )
+        models["audio_encoder"] = self._build_audio_encoder(module.audio_tower, config)
         models["embedding"] = self._build_embedding(module.embedding, config)
         models["decoder"] = self._build_decoder(module.decoder, config)
 
@@ -103,9 +101,7 @@ class SpeechLanguageTask(ModelTask):
             type=ir.TensorType(config.dtype),
         )
 
-        graph, builder = _make_graph(
-            [input_ids, audio_features], name="embedding"
-        )
+        graph, builder = _make_graph([input_ids, audio_features], name="embedding")
         inputs_embeds = embedding(
             builder.op,
             input_ids=input_ids,

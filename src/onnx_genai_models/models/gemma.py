@@ -82,6 +82,7 @@ class GemmaTextModel(nn.Module):
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
+        self._dtype = config.dtype
         embed_scale = float(np.round(np.sqrt(config.hidden_size), decimals=2))
         self.embed_tokens = GemmaScaledWordEmbedding(
             config.vocab_size,
@@ -106,7 +107,10 @@ class GemmaTextModel(nn.Module):
         hidden_states = self.embed_tokens(op, input_ids)
         position_embeddings = self.rotary_emb(op, position_ids)
         attention_bias = create_attention_bias(
-            op, input_ids=input_ids, attention_mask=attention_mask
+            op,
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            dtype=self._dtype,
         )
 
         present_key_values = []
@@ -186,6 +190,7 @@ class Gemma2TextModel(nn.Module):
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
+        self._dtype = config.dtype
         embed_scale = float(np.round(np.sqrt(config.hidden_size), decimals=2))
         self.embed_tokens = GemmaScaledWordEmbedding(
             config.vocab_size,
@@ -216,13 +221,17 @@ class Gemma2TextModel(nn.Module):
         position_embeddings = self.rotary_emb(op, position_ids)
 
         full_attn_bias = create_attention_bias(
-            op, input_ids=input_ids, attention_mask=attention_mask
+            op,
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            dtype=self._dtype,
         )
         sliding_attn_bias = create_attention_bias(
             op,
             input_ids=input_ids,
             attention_mask=attention_mask,
             sliding_window=self.sliding_window,
+            dtype=self._dtype,
         )
 
         present_key_values = []

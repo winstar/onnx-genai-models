@@ -45,4 +45,4 @@ from onnx_genai_models._exporter import (
     registry,
 )
 from onnx_genai_models._model_package import ModelPackage
-from onnx_genai_models.tasks import CausalLMTask, ModelTask, OPSET_VERSION
+from onnx_genai_models.tasks import OPSET_VERSION, CausalLMTask, ModelTask

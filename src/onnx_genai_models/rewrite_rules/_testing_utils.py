@@ -23,19 +23,13 @@ def fill_random_weights(model: ir.Model) -> None:
     for init in model.graph.initializers.values():
         if init.const_value is None:
             shape = list(init.shape)
-            init.const_value = ir.Tensor(
-                np.random.randn(*shape).astype(np.float32)
-            )
+            init.const_value = ir.Tensor(np.random.randn(*shape).astype(np.float32))
 
 
-def make_prefill_feeds(
-    session: OnnxModelSession, seq_len: int = 3
-) -> dict[str, np.ndarray]:
+def make_prefill_feeds(session: OnnxModelSession, seq_len: int = 3) -> dict[str, np.ndarray]:
     """Create dummy prefill feeds with past_seq_len=0."""
     feeds: dict[str, np.ndarray] = {
-        "input_ids": np.array(
-            [list(range(1, seq_len + 1))], dtype=np.int64
-        ),
+        "input_ids": np.array([list(range(1, seq_len + 1))], dtype=np.int64),
         "attention_mask": np.ones((1, seq_len), dtype=np.int64),
         "position_ids": np.arange(seq_len, dtype=np.int64).reshape(1, -1),
     }

@@ -57,6 +57,7 @@ def apply_rotary_pos_emb(
     position_embeddings: tuple,
     num_heads: int,
     rotary_embedding_dim: int = 0,
+    interleaved: bool = False,
 ):
     """Apply Rotary Positional Embedding (RoPE) to the input.
 
@@ -70,6 +71,9 @@ def apply_rotary_pos_emb(
             ``(batch_size, seq_length, rotary_dim)``.
         num_heads: Number of attention heads.
         rotary_embedding_dim: Dimension for partial RoPE (0 = full embedding).
+        interleaved: If True, use interleaved RoPE layout where real/imag
+            pairs are adjacent (d0_re, d0_im, d1_re, d1_im, ...) instead
+            of the default half-split layout (d0_re, d1_re, ..., d0_im, d1_im, ...).
 
     Returns:
         Tensor with RoPE applied, same shape as input.
@@ -81,6 +85,7 @@ def apply_rotary_pos_emb(
         sin,
         num_heads=num_heads,
         rotary_embedding_dim=rotary_embedding_dim,
+        interleaved=1 if interleaved else 0,
     )
 
 
@@ -193,6 +198,78 @@ class LongRope(BaseRope):
             offset = op.Mul(use_long, self.original_max_position_embeddings)
             position_ids = op.Add(position_ids, offset)
         return get_rotary_pos_emb(op, position_ids, self.cos_cache, self.sin_cache)
+
+
+class YarnRope(BaseRope):
+    """YaRN (Yet another RoPE extensioN) rotary embeddings.
+
+    Used by DeepSeek-V2/V3. Blends interpolated and extrapolated
+    frequencies with a linear ramp, and applies mscale attention factor.
+
+    Reference: https://huggingface.co/papers/2309.00071
+    """
+
+    def __init__(self, config: ArchitectureConfig):
+        rope_scaling = config.rope_scaling or {}
+        factor = rope_scaling.get("factor", 1.0)
+        beta_fast = rope_scaling.get("beta_fast", 32.0)
+        beta_slow = rope_scaling.get("beta_slow", 1.0)
+        mscale = rope_scaling.get("mscale", 1.0)
+        mscale_all_dim = rope_scaling.get("mscale_all_dim", 0.0)
+        original_max_pos = (
+            rope_scaling.get("original_max_position_embeddings")
+            or config.max_position_embeddings
+        )
+
+        dim = int(config.head_dim * config.partial_rotary_factor)
+        base = config.rope_theta
+
+        # Compute attention scaling from mscale
+        def get_mscale(scale, ms=1.0):
+            if scale <= 1:
+                return 1.0
+            return 0.1 * ms * math.log(scale) + 1.0
+
+        if mscale and mscale_all_dim:
+            attention_factor = float(
+                get_mscale(factor, mscale) / get_mscale(factor, mscale_all_dim)
+            )
+        else:
+            attention_factor = get_mscale(factor)
+
+        # Compute correction range for frequency interpolation
+        def find_correction_dim(num_rotations):
+            return (
+                dim
+                * math.log(original_max_pos / (num_rotations * 2 * math.pi))
+                / (2 * math.log(base))
+            )
+
+        low = max(math.floor(find_correction_dim(beta_fast)), 0)
+        high = min(math.ceil(find_correction_dim(beta_slow)), dim - 1)
+
+        # Linear ramp between interpolation and extrapolation
+        # ramp=0 → extrapolation (use base freq), ramp=1 → interpolation
+        if low == high:
+            high += 0.001
+        t = np.arange(dim // 2, dtype=np.float32)
+        ramp = np.clip((t - low) / (high - low), 0.0, 1.0)
+
+        inv_freq_base = 1.0 / (base ** (np.arange(0, dim, 2, dtype=np.float32) / dim))
+        inv_freq_interpolation = inv_freq_base / factor
+        # extrapolation_factor = 1 - ramp:
+        # - ramp=0 (below low) → extrapolation_factor=1 → use base freq
+        # - ramp=1 (above high) → extrapolation_factor=0 → use interp freq
+        extrapolation_factor = 1.0 - ramp
+        inv_freq = (
+            inv_freq_interpolation * (1 - extrapolation_factor)
+            + inv_freq_base * extrapolation_factor
+        )
+
+        cos_cache, sin_cache = _get_cos_sin_cache(
+            config.max_position_embeddings, inv_freq, attention_factor
+        )
+        super().__init__(cos_cache, sin_cache)
 
 
 class _MRopeBase(BaseRope):
@@ -359,5 +436,7 @@ def initialize_rope(config: ArchitectureConfig) -> nn.Module:
         return Llama3Rope(config)
     if config.rope_type == "longrope":
         return LongRope(config)
+    if config.rope_type == "yarn":
+        return YarnRope(config)
 
     raise ValueError(f"Unsupported rope type: {config.rope_type}")

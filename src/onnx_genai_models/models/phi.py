@@ -391,6 +391,7 @@ class _Phi4MMMultiModalTextModel(nn.Module):
         lora_adapters: list[tuple[str, int, float]],
     ):
         super().__init__()
+        self._dtype = config.dtype
         self.embed_tokens = Embedding(
             config.vocab_size, config.hidden_size, config.pad_token_id
         )
@@ -433,7 +434,10 @@ class _Phi4MMMultiModalTextModel(nn.Module):
 
         position_embeddings = self.rotary_emb(op, position_ids)
         attention_bias = create_attention_bias(
-            op, input_ids=input_ids, attention_mask=attention_mask
+            op,
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            dtype=self._dtype,
         )
 
         present_key_values = []

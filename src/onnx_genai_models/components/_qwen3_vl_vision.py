@@ -518,9 +518,9 @@ class Qwen3VLVisionModel(nn.Module):
         body_graph, body_builder = create_body_graph([], [body_thw])
         body_op = body_builder.op
 
-        bT = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=0)))
-        bH = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=1)))
-        bW = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=2)))
+        bT = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=0)))  # noqa: N806
+        bH = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=1)))  # noqa: N806
+        bW = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=2)))  # noqa: N806
 
         # linspace(0, n-1, H) and linspace(0, n-1, W)
         H_f = body_op.Cast(bH, to=1)  # noqa: N806
@@ -680,9 +680,9 @@ class Qwen3VLVisionModel(nn.Module):
         body_graph, body_builder = create_body_graph([], [body_thw])
         body_op = body_builder.op
 
-        bT = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=0)))
-        bH = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=1)))
-        bW = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=2)))
+        bT = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=0)))  # noqa: N806
+        bH = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=1)))  # noqa: N806
+        bW = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=2)))  # noqa: N806
 
         pos_ids = _qwen3_rotary_pos_ids_one_image(body_op, bT, bH, bW, ms)
 
@@ -729,9 +729,9 @@ class Qwen3VLVisionModel(nn.Module):
         body_graph, body_builder = create_body_graph([], [body_thw])
         body_op = body_builder.op
 
-        bT = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=0)))
-        bH = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=1)))
-        bW = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=2)))
+        bT = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=0)))  # noqa: N806
+        bH = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=1)))  # noqa: N806
+        bW = body_op.Squeeze(body_op.Gather(body_thw, body_op.Constant(value_int=2)))  # noqa: N806
 
         hw = body_op.Mul(bH, bW)
         ones = body_op.Expand(
