@@ -48,15 +48,15 @@ from onnx_genai_models.tasks._denoising import DenoisingTask
 from onnx_genai_models.tasks._feature_extraction import FeatureExtractionTask
 from onnx_genai_models.tasks._image_classification import ImageClassificationTask
 from onnx_genai_models.tasks._multimodal import MultiModalTask
-from onnx_genai_models.tasks._qwen25_vl import (
-    QwenVLTask,
-    VisionLanguageTask,
-)
 from onnx_genai_models.tasks._qwen_image_vae import QwenImageVAETask
 from onnx_genai_models.tasks._seq2seq import Seq2SeqTask
 from onnx_genai_models.tasks._speech_to_text import SpeechToTextTask
 from onnx_genai_models.tasks._vae import VAETask
 from onnx_genai_models.tasks._vision_language import Qwen3VLVisionLanguageTask
+from onnx_genai_models.tasks._vision_language_3model import (
+    QwenVLTask,
+    VisionLanguageTask,
+)
 
 # ---------------------------------------------------------------------------
 # Task registry
