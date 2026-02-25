@@ -259,7 +259,7 @@ def interactive_loop(
         # Generate audio codes
         print("  🔄 Generating...", flush=True)
         try:
-            all_ids, audio_codes = generate_codes(
+            _all_ids, audio_codes = generate_codes(
                 session,
                 tokenizer,
                 text,

@@ -58,6 +58,7 @@ MAX_NEW_TOKENS = 256
 AUDIO_START_TOKEN_ID = 151669
 AUDIO_TOKEN_ID = 151676  # <|audio_pad|>
 AUDIO_END_TOKEN_ID = 151670
+ASR_TEXT_TOKEN = 151704  # <asr_text>
 
 # Chat template token IDs (Qwen-style)
 IM_START = 151644  # <|im_start|>
@@ -265,7 +266,6 @@ def transcribe(
 
     # Decode loop: feed each new token back through embedding + decoder
     eos_ids = {151643, 151645}  # <|endoftext|>, <|im_end|>
-    ASR_TEXT_TOKEN = 151704  # <asr_text>
     streaming = False  # Start streaming after <asr_text>
     for _ in range(max_new_tokens - 1):
         if next_token in eos_ids:

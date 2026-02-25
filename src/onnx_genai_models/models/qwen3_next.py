@@ -4,7 +4,7 @@
 """Qwen3-Coder-Next: Hybrid DeltaNet + Gated Attention with MoE.
 
 Architecture: 48 layers in a repeating pattern:
-  3 × (GatedDeltaNet → MoE) + 1 × (GatedAttention → MoE)
+  3 x (GatedDeltaNet → MoE) + 1 x (GatedAttention → MoE)
 
 Key features:
 - All layers use Mixture-of-Experts FFN (512 experts, top-10)

@@ -21,8 +21,7 @@ Usage::
     python examples/qwen3_forced_aligner.py --text "Hello, how are you?"
 
     # Align an audio file
-    python examples/qwen3_forced_aligner.py \\
-        --audio speech.wav --text "The quick brown fox."
+    python examples/qwen3_forced_aligner.py --audio speech.wav --text "The quick brown fox."
 
     # Save ONNX models to disk
     python examples/qwen3_forced_aligner.py --save-to output/aligner/
