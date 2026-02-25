@@ -1296,7 +1296,7 @@ class TestBuildGraphQwen3TTS:
         assert "present.0.key" in output_names
 
     def test_code_predictor_io(self):
-        """Verify code predictor has 1D RoPE and KV cache."""
+        """Verify code predictor takes talker_hidden, codec_ids, step_index."""
         from onnx_genai_models.models.qwen3_tts import (
             Qwen3TTSForConditionalGeneration,
         )
@@ -1308,11 +1308,14 @@ class TestBuildGraphQwen3TTS:
         cp = pkg["code_predictor"]
 
         input_names = {inp.name for inp in cp.graph.inputs}
-        assert "inputs_embeds" in input_names
+        assert "talker_hidden" in input_names
+        assert "codec_ids" in input_names
+        assert "step_index" in input_names
         assert "position_ids" in input_names
+        assert "attention_mask" in input_names
 
         output_names = {out.name for out in cp.graph.outputs}
-        assert "hidden_states" in output_names
+        assert "logits" in output_names
 
         # Verify 2D position_ids (1D RoPE, not 3D MRoPE)
         pos_input = next(i for i in cp.graph.inputs if i.name == "position_ids")

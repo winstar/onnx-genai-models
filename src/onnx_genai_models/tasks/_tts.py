@@ -126,10 +126,10 @@ class TTSTask(ModelTask):
         config: ArchitectureConfig,
         opset_version: int,
     ) -> ir.Model:
-        """Build code predictor: inputs_embeds → hidden_states + KV cache.
+        """Build code predictor: talker_hidden + codec_ids → logits + KV cache.
 
         Uses standard 1D RoPE (2D position_ids).
-        The lm_head selection by step_index is done externally.
+        Internally handles projection, codec embedding lookup, and lm_head.
         """
         cp_config = Qwen3TTSCodePredictorModel._make_cp_config(config)
 
@@ -137,12 +137,23 @@ class TTSTask(ModelTask):
         seq_len = ir.SymbolicDim("sequence_len")
         past_seq_len = ir.SymbolicDim("past_sequence_len")
 
-        # Code predictor takes inputs_embeds (from projection or embedding)
-        # The input dim is cp_hidden_size (after projection)
-        inputs_embeds = ir.Value(
-            name="inputs_embeds",
-            shape=ir.Shape([batch, seq_len, cp_config.hidden_size]),
+        # Talker's last hidden state (zeros for step > 0)
+        talker_hidden = ir.Value(
+            name="talker_hidden",
+            shape=ir.Shape([batch, seq_len, config.hidden_size]),
             type=ir.TensorType(config.dtype),
+        )
+        # Codec token from previous step
+        codec_ids = ir.Value(
+            name="codec_ids",
+            shape=ir.Shape([batch, seq_len]),
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+        # Step index: selects which codec embedding and lm_head to use
+        step_index = ir.Value(
+            name="step_index",
+            shape=ir.Shape([]),
+            type=ir.TensorType(ir.DataType.INT64),
         )
         attention_mask = ir.Value(
             name="attention_mask",
@@ -156,7 +167,13 @@ class TTSTask(ModelTask):
             type=ir.TensorType(ir.DataType.INT64),
         )
 
-        graph_inputs = [inputs_embeds, attention_mask, position_ids]
+        graph_inputs = [
+            talker_hidden,
+            codec_ids,
+            step_index,
+            attention_mask,
+            position_ids,
+        ]
 
         kv_inputs, past_key_values = _make_kv_cache_inputs(
             cp_config.num_hidden_layers,
@@ -169,16 +186,18 @@ class TTSTask(ModelTask):
         graph_inputs.extend(kv_inputs)
 
         graph, builder = _make_graph(graph_inputs, opset_version, name="code_predictor")
-        hidden_states, present_key_values = code_predictor(
+        logits, present_key_values = code_predictor(
             builder.op,
-            inputs_embeds=inputs_embeds,
+            talker_hidden=talker_hidden,
+            codec_ids=codec_ids,
+            step_index=step_index,
             attention_mask=attention_mask,
             position_ids=position_ids,
             past_key_values=past_key_values,
         )
 
-        hidden_states.name = "hidden_states"
-        graph.outputs.append(hidden_states)
+        logits.name = "logits"
+        graph.outputs.append(logits)
         _register_kv_cache_outputs(graph, present_key_values)
         return _make_model(graph)
 

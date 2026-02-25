@@ -2,18 +2,19 @@
 # Copyright (c) ONNX Project Contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Qwen3-TTS interactive text-to-speech with ONNX models.
+"""Qwen3-TTS full multi-head text-to-speech with 4 ONNX models.
 
-Builds the Qwen3-TTS talker as an ONNX model and runs autoregressive
-generation to produce audio code tokens. The talker is a causal LM
-that generates discrete audio codes from text tokens.
+Builds four ONNX models (embedding, talker, code predictor, speaker encoder)
+and runs the full multi-head TTS pipeline:
 
-The full TTS pipeline is:
-    text → tokenizer → talker (ONNX) → audio codes → codec decoder → waveform
+    text → embedding → talker (code group 0) → code predictor (groups 1-15)
+    → 16-group audio codes → codec decoder → waveform
 
-This example handles the talker (ONNX model) and tokenizer steps.
-Audio playback requires the Qwen3-TTS-Tokenizer-12Hz codec model for
-decoding audio codes to waveforms.
+Architecture:
+    1. **Embedding**: text_ids → text_embeds, codec_ids → codec_embeds
+    2. **Talker**: inputs_embeds → logits (first code group) + last_hidden_state
+    3. **Code Predictor**: talker_hidden + codec_ids → logits (code groups 1-15)
+    4. **Speaker Encoder**: mel spectrogram → speaker embedding (voice cloning)
 
 Prerequisites::
 
@@ -25,9 +26,9 @@ Usage::
     python examples/qwen3_tts.py
 
     # Use a specific model
-    python examples/qwen3_tts.py --model Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
+    python examples/qwen3_tts.py --model Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
 
-    # Save the ONNX model
+    # Save the ONNX models
     python examples/qwen3_tts.py --save-to output/qwen3-tts/
 
     # With codec for audio playback (when available)
@@ -50,9 +51,12 @@ from onnx_genai_models._testing.ort_inference import OnnxModelSession
 # Configuration
 # ---------------------------------------------------------------------------
 
-MODEL_ID = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
-MAX_NEW_TOKENS = 2048
-AUDIO_CODE_OFFSET = 151936  # Audio codes start after text vocab
+MODEL_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+MAX_AUDIO_FRAMES = 2000
+
+# Codec special tokens (talker_config, not text vocab)
+CODEC_BOS_ID = 2149  # Start of codec sequence
+CODEC_EOS_ID = 2150  # End of codec sequence
 
 
 # ---------------------------------------------------------------------------
@@ -69,12 +73,12 @@ def play_audio(audio: np.ndarray, sample_rate: int) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Generation
+# TTS Generation (4-model pipeline)
 # ---------------------------------------------------------------------------
 
 
 def generate_codes(
-    session: OnnxModelSession,
+    sessions: dict[str, OnnxModelSession],
     tokenizer,
     text: str,
     config,
@@ -82,102 +86,198 @@ def generate_codes(
     speaker: str = "Vivian",
     language: str = "Auto",
     instruct: str = "",
-    max_new_tokens: int = MAX_NEW_TOKENS,
-) -> tuple[list[int], list[int]]:
-    """Generate audio code tokens from text using the talker model.
+    max_frames: int = MAX_AUDIO_FRAMES,
+) -> list[list[int]]:
+    """Generate multi-group audio codes using the 4-model TTS pipeline.
 
-    The talker model generates discrete audio codes autoregressively.
-    These codes can be decoded to waveform using a codec model.
+    Pipeline per audio frame:
+        1. Talker: inputs_embeds → logits (code group 0) + last_hidden
+        2. Code predictor: for each of groups 1..15, generate one code
+        3. Sum codec embeddings of all 16 codes for next talker input
+
+    Args:
+        sessions: Dict of ORT sessions for the 4 models.
+        tokenizer: HuggingFace tokenizer.
+        text: Text to synthesize.
+        config: ArchitectureConfig from the model package.
+        speaker: Speaker name tag.
+        language: Language tag.
+        instruct: Optional voice instruction.
+        max_frames: Maximum number of audio frames to generate.
 
     Returns:
-        (all_generated_ids, audio_code_ids) where audio_code_ids are
-        the raw audio codes (with vocab offset subtracted).
+        List of frames, each a list of ``num_code_groups`` codec IDs.
     """
     batch_size = 1
+    hidden_size = config.hidden_size
     num_layers = config.num_hidden_layers
     num_kv_heads = config.num_key_value_heads
     head_dim = config.head_dim
+    tts = config.tts
+    num_code_groups = tts.num_code_groups if tts else 16
+    cp = tts.code_predictor if tts else None
+    cp_num_layers = cp.num_hidden_layers if cp else 5
+    cp_kv_heads = cp.num_key_value_heads if cp else 8
+    cp_head_dim = cp.head_dim if cp else 128
 
-    # Format prompt with speaker/language tags
-    # Qwen3-TTS uses a chat-like format with special tokens
+    # --- Step 1: Tokenize text prompt with speaker/language tags ---
     prompt = f"<|speaker|>{speaker}<|language|>{language}"
     if instruct:
         prompt += f"<|instruct|>{instruct}"
     prompt += f"<|text|>{text}<|audio|>"
+    text_ids = tokenizer(prompt, return_tensors="np")["input_ids"].astype(np.int64)
+    text_len = text_ids.shape[1]
 
-    tokens = tokenizer(prompt, return_tensors="np")
-    input_ids = tokens["input_ids"].astype(np.int64)
-    cur_input_ids = input_ids
+    # --- Step 2: Precompute text embeddings (one-time) ---
+    # text_embeds: (1, text_len, hidden_size) — "trailing text hidden states"
+    # bos_embed: (1, 1, hidden_size) — initial codec embedding
+    bos_ids = np.array([[CODEC_BOS_ID]], dtype=np.int64)
+    embed_out = sessions["embedding"].run({"text_ids": text_ids, "codec_ids": bos_ids})
+    text_embeds = embed_out["text_embeds"]
+    bos_embed = embed_out["codec_embeds"]
 
-    # Initialize empty KV cache
-    past_kv: dict[str, np.ndarray] = {}
+    # --- Step 3: Initialize talker KV cache ---
+    talker_past_kv: dict[str, np.ndarray] = {}
     for i in range(num_layers):
-        past_kv[f"past_key_values.{i}.key"] = np.zeros(
+        talker_past_kv[f"past_key_values.{i}.key"] = np.zeros(
             (batch_size, num_kv_heads, 0, head_dim), dtype=np.float32
         )
-        past_kv[f"past_key_values.{i}.value"] = np.zeros(
+        talker_past_kv[f"past_key_values.{i}.value"] = np.zeros(
             (batch_size, num_kv_heads, 0, head_dim), dtype=np.float32
         )
 
-    past_seq_len = 0
-    generated_ids: list[int] = []
-    eos_token_id = tokenizer.eos_token_id
+    # --- Step 4: Generation loop ---
+    all_frames: list[list[int]] = []
+    talker_seq = 0
+    # First talker input = text_embed[0] + bos codec embedding
+    inputs_embeds = text_embeds[:, 0:1, :] + bos_embed
 
-    for step in range(max_new_tokens):
-        cur_seq_len = cur_input_ids.shape[1]
-        total_seq_len = past_seq_len + cur_seq_len
+    for frame_idx in range(max_frames):
+        # 4a. Run talker — produces first code group logits + hidden state
+        total_seq = talker_seq + 1
+        pos = np.array([[talker_seq]], dtype=np.int64)
+        # MRoPE 3D: all 3 dims get same positions for TTS
+        position_ids = np.stack([pos, pos, pos])  # (3, 1, 1)
 
-        # Standard 2D position_ids (CausalLM task)
-        pos = np.arange(past_seq_len, total_seq_len, dtype=np.int64)[np.newaxis, :]
+        talker_out = sessions["talker"].run(
+            {
+                "inputs_embeds": inputs_embeds,
+                "attention_mask": np.ones((batch_size, total_seq), dtype=np.int64),
+                "position_ids": position_ids,
+                **talker_past_kv,
+            }
+        )
 
-        feeds = {
-            "input_ids": cur_input_ids,
-            "attention_mask": np.ones((batch_size, total_seq_len), dtype=np.int64),
-            "position_ids": pos,
-            **past_kv,
-        }
+        # Talker outputs: logits (1, 1, 3072), last_hidden_state (1, 1, h)
+        talker_logits = talker_out["logits"]
+        last_hidden = talker_out["last_hidden_state"]
 
-        outputs = session.run(feeds)
+        # Greedy sample first code group
+        code_0 = int(np.argmax(talker_logits[:, -1, :]))
 
-        logits = outputs["logits"]
-        next_token = int(np.argmax(logits[:, -1, :], axis=-1))
-        generated_ids.append(next_token)
-
-        if next_token == eos_token_id:
+        if code_0 == CODEC_EOS_ID:
             break
 
-        # Progress indicator
-        if step % 50 == 0:
-            print(f"  Generated {step} tokens...", end="\r", flush=True)
-
-        # Update KV cache
+        # Update talker KV cache
         for i in range(num_layers):
-            past_kv[f"past_key_values.{i}.key"] = outputs[f"present.{i}.key"]
-            past_kv[f"past_key_values.{i}.value"] = outputs[f"present.{i}.value"]
+            talker_past_kv[f"past_key_values.{i}.key"] = talker_out[f"present.{i}.key"]
+            talker_past_kv[f"past_key_values.{i}.value"] = talker_out[f"present.{i}.value"]
+        talker_seq = total_seq
 
-        cur_input_ids = np.array([[next_token]], dtype=np.int64)
-        past_seq_len = total_seq_len
+        # 4b. Run code predictor for remaining code groups (1 to 15)
+        # Code predictor has its own KV cache, reset each frame
+        codes = [code_0]
+        cp_past_kv: dict[str, np.ndarray] = {}
+        for i in range(cp_num_layers):
+            cp_past_kv[f"past_key_values.{i}.key"] = np.zeros(
+                (batch_size, cp_kv_heads, 0, cp_head_dim),
+                dtype=np.float32,
+            )
+            cp_past_kv[f"past_key_values.{i}.value"] = np.zeros(
+                (batch_size, cp_kv_heads, 0, cp_head_dim),
+                dtype=np.float32,
+            )
 
-    # Extract audio codes (tokens above AUDIO_CODE_OFFSET are audio codes)
-    audio_codes = [t - AUDIO_CODE_OFFSET for t in generated_ids if t >= AUDIO_CODE_OFFSET]
+        cp_seq = 0
+        for step in range(num_code_groups - 1):
+            # Step 0: pass talker's last hidden state (for projection)
+            # Step > 0: pass zeros (projection is masked internally)
+            if step == 0:
+                talker_hidden_input = last_hidden
+            else:
+                talker_hidden_input = np.zeros((batch_size, 1, hidden_size), dtype=np.float32)
 
-    print(f"  Generated {len(generated_ids)} tokens ({len(audio_codes)} audio codes).    ")
-    return generated_ids, audio_codes
+            cp_total_seq = cp_seq + 1
+            cp_pos = np.array([[cp_seq]], dtype=np.int64)
+
+            cp_out = sessions["code_predictor"].run(
+                {
+                    "talker_hidden": talker_hidden_input,
+                    "codec_ids": np.array([[codes[-1]]], dtype=np.int64),
+                    "step_index": np.int64(step),
+                    "attention_mask": np.ones((batch_size, cp_total_seq), dtype=np.int64),
+                    "position_ids": cp_pos,
+                    **cp_past_kv,
+                }
+            )
+
+            cp_logits = cp_out["logits"]
+            next_code = int(np.argmax(cp_logits[:, -1, :]))
+            codes.append(next_code)
+
+            # Update code predictor KV cache
+            for i in range(cp_num_layers):
+                cp_past_kv[f"past_key_values.{i}.key"] = cp_out[f"present.{i}.key"]
+                cp_past_kv[f"past_key_values.{i}.value"] = cp_out[f"present.{i}.value"]
+            cp_seq = cp_total_seq
+
+        all_frames.append(codes)
+
+        # Progress indicator
+        if frame_idx % 20 == 0:
+            print(
+                f"  Generated {frame_idx} frames...",
+                end="\r",
+                flush=True,
+            )
+
+        # 4c. Prepare next talker input
+        # Sum codec embeddings of all code groups for the next step
+        all_codec_ids = np.array([codes], dtype=np.int64)  # (1, 16)
+        embed_codec = sessions["embedding"].run(
+            {
+                "text_ids": np.array([[0]], dtype=np.int64),  # dummy
+                "codec_ids": all_codec_ids,
+            }
+        )
+        codec_embeds = embed_codec["codec_embeds"]  # (1, 16, hidden)
+        # Sum across code groups → (1, 1, hidden)
+        codec_sum = codec_embeds.sum(axis=1, keepdims=True)
+
+        # Next text position (repeat last text embed if text runs out)
+        text_idx = min(frame_idx + 1, text_len - 1)
+        text_embed = text_embeds[:, text_idx : text_idx + 1, :]
+        inputs_embeds = text_embed + codec_sum
+
+    print(f"  Generated {len(all_frames)} audio frames ({num_code_groups} codes each).    ")
+    return all_frames
 
 
-def decode_codes_to_audio(codec_model, audio_codes: list[int]) -> tuple[np.ndarray, int]:
-    """Decode audio codes to waveform using the codec model.
+def decode_codes_to_audio(codec_model, frames: list[list[int]]) -> tuple[np.ndarray, int]:
+    """Decode multi-group audio codes to waveform using the codec model.
 
     Args:
         codec_model: Loaded codec model with a decode() method.
-        audio_codes: List of audio code indices.
+        frames: List of frames, each containing 16 codec IDs.
 
     Returns:
         (waveform, sample_rate)
     """
     import torch
 
-    codes = torch.tensor([audio_codes], dtype=torch.long)
+    # Reshape to (1, num_code_groups, num_frames) for codec decoder
+    codes_array = np.array(frames).T  # (num_groups, num_frames)
+    codes = torch.tensor(codes_array, dtype=torch.long).unsqueeze(0)
     with torch.no_grad():
         waveform = codec_model.decode(codes)
     return waveform.squeeze().numpy(), codec_model.sample_rate
@@ -187,10 +287,9 @@ def decode_codes_to_audio(codec_model, audio_codes: list[int]) -> tuple[np.ndarr
 # Interactive CLI
 # ---------------------------------------------------------------------------
 
-
 BANNER = """\
 ╔═══════════════════════════════════════════════════╗
-║           🔊 Qwen3-TTS Interactive CLI            ║
+║         🔊 Qwen3-TTS Multi-Head CLI               ║
 ╠═══════════════════════════════════════════════════╣
 ║  Type text and press Enter to generate speech.    ║
 ║  Commands:                                        ║
@@ -202,7 +301,7 @@ BANNER = """\
 
 
 def interactive_loop(
-    session: OnnxModelSession,
+    sessions: dict[str, OnnxModelSession],
     tokenizer,
     config,
     *,
@@ -259,8 +358,8 @@ def interactive_loop(
         # Generate audio codes
         print("  🔄 Generating...", flush=True)
         try:
-            _all_ids, audio_codes = generate_codes(
-                session,
+            frames = generate_codes(
+                sessions,
                 tokenizer,
                 text,
                 config,
@@ -272,13 +371,13 @@ def interactive_loop(
             print(f"  ❌ Error: {e}")
             continue
 
-        if not audio_codes:
-            print("  ⚠ No audio codes generated.")
+        if not frames:
+            print("  ⚠ No audio frames generated.")
             continue
 
         if has_codec:
             # Decode to audio and play
-            audio, sr = decode_codes_to_audio(codec_model, audio_codes)
+            audio, sr = decode_codes_to_audio(codec_model, frames)
             duration = len(audio) / sr
             print(f"  ✅ Playing {duration:.1f}s of audio...")
             if save_dir:
@@ -291,14 +390,16 @@ def interactive_loop(
             play_audio(audio, sr)
         else:
             # Print audio codes summary
-            print(f"  Audio codes ({len(audio_codes)}): ", end="")
-            if len(audio_codes) <= 20:
-                print(audio_codes)
+            num_groups = len(frames[0]) if frames else 0
+            print(f"  Audio codes: {len(frames)} frames x {num_groups} groups")
+            if len(frames) <= 5:
+                for i, f in enumerate(frames):
+                    print(f"    Frame {i}: {f}")
             else:
-                print(
-                    f"[{audio_codes[0]}, {audio_codes[1]}, ..., "
-                    f"{audio_codes[-2]}, {audio_codes[-1]}]"
-                )
+                print(f"    Frame 0: {frames[0]}")
+                print(f"    Frame 1: {frames[1]}")
+                print("    ...")
+                print(f"    Frame {len(frames) - 1}: {frames[-1]}")
 
 
 # ---------------------------------------------------------------------------
@@ -308,7 +409,7 @@ def interactive_loop(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Qwen3-TTS interactive text-to-speech with ONNX.",
+        description="Qwen3-TTS multi-head text-to-speech with ONNX.",
     )
     parser.add_argument(
         "--model",
@@ -339,7 +440,7 @@ def main():
         "--save-to",
         metavar="DIR",
         default=None,
-        help="Save the ONNX model to DIR and exit.",
+        help="Save the ONNX models to DIR and exit.",
     )
     parser.add_argument(
         "--codec",
@@ -348,8 +449,8 @@ def main():
     )
     args = parser.parse_args()
 
-    # Build the talker ONNX model
-    print(f"Building ONNX model from {args.model!r} ...")
+    # Build the 4 ONNX models
+    print(f"Building ONNX models from {args.model!r} ...")
     pkg = build(
         args.model,
         dtype="f32",
@@ -362,7 +463,9 @@ def main():
         print(f"Saved to {args.save_to}")
         return
 
-    session = OnnxModelSession(pkg["model"])
+    # Create ORT sessions for each model
+    print("Creating inference sessions ...")
+    sessions = {name: OnnxModelSession(model) for name, model in pkg.items()}
 
     tokenizer = transformers.AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
 
@@ -388,7 +491,7 @@ def main():
     print("Ready.\n")
 
     interactive_loop(
-        session,
+        sessions,
         tokenizer,
         config,
         speaker=args.speaker,
