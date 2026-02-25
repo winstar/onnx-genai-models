@@ -122,6 +122,9 @@ SUPPORTED_ARCHITECTURES = {
     "qwen2_5_vl_text",
     "qwen3_5_vl",
     "qwen3_5_vl_text",
+    "qwen3_asr",
+    "qwen3_forced_aligner",
+    "Qwen3ASRForConditionalGeneration",
     "qwen3_vl",
     "qwen3_vl_text",
     "roberta",
@@ -236,6 +239,20 @@ class AudioConfig:
     t5_bias_max_distance: int | None = None
     projection_hidden_size: int | None = None
     token_id: int | None = None
+    # Qwen3-ASR encoder config
+    d_model: int | None = None
+    encoder_layers: int | None = None
+    encoder_attention_heads: int | None = None
+    encoder_ffn_dim: int | None = None
+    num_mel_bins: int | None = None
+    max_source_positions: int | None = None
+    downsample_hidden_size: int | None = None
+    output_dim: int | None = None
+    activation_function: str = "gelu"
+    audio_token_id: int | None = None
+    audio_start_token_id: int | None = None
+    audio_end_token_id: int | None = None
+    classify_num: int | None = None
     # LoRA config
     lora: dict | None = None
 
@@ -698,6 +715,39 @@ class ArchitectureConfig(BaseModelConfig):
             audio_fields["lora"] = (
                 speech_lora if isinstance(speech_lora, dict) else vars(speech_lora)
             )
+
+        # Qwen3-ASR audio config (from thinker_config)
+        thinker_config_source = parent_config or config
+        hf_thinker_config = getattr(thinker_config_source, "thinker_config", None)
+        if hf_thinker_config is not None:
+            tc = (
+                hf_thinker_config
+                if not isinstance(hf_thinker_config, dict)
+                else type("TC", (), hf_thinker_config)()
+            )
+            hf_audio_config = getattr(tc, "audio_config", None)
+            if hf_audio_config is not None:
+                ac = (
+                    hf_audio_config
+                    if not isinstance(hf_audio_config, dict)
+                    else type("AC", (), hf_audio_config)()
+                )
+                audio_fields.update(
+                    d_model=getattr(ac, "d_model", None),
+                    encoder_layers=getattr(ac, "encoder_layers", None),
+                    encoder_attention_heads=getattr(ac, "encoder_attention_heads", None),
+                    encoder_ffn_dim=getattr(ac, "encoder_ffn_dim", None),
+                    num_mel_bins=getattr(ac, "num_mel_bins", None),
+                    max_source_positions=getattr(ac, "max_source_positions", None),
+                    downsample_hidden_size=getattr(ac, "downsample_hidden_size", None),
+                    output_dim=getattr(ac, "output_dim", None),
+                    activation_function=getattr(ac, "activation_function", "gelu"),
+                )
+            # Special tokens from thinker config
+            audio_fields["audio_token_id"] = getattr(tc, "audio_token_id", None)
+            audio_fields["audio_start_token_id"] = getattr(tc, "audio_start_token_id", None)
+            audio_fields["audio_end_token_id"] = getattr(tc, "audio_end_token_id", None)
+            audio_fields["classify_num"] = getattr(tc, "classify_num", None)
 
         # Build AudioConfig sub-config if any audio fields are set
         has_audio = any(v is not None for v in audio_fields.values())

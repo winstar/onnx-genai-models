@@ -73,9 +73,7 @@ class Qwen3NextMoEBlock(nn.Module):
         expert_config = dataclasses.replace(
             config, intermediate_size=config.moe_intermediate_size
         )
-        self.experts = nn.ModuleList(
-            [MLP(expert_config) for _ in range(num_experts)]
-        )
+        self.experts = nn.ModuleList([MLP(expert_config) for _ in range(num_experts)])
 
         shared_config = dataclasses.replace(
             config,
@@ -127,9 +125,7 @@ class Qwen3NextDecoderLayer(nn.Module):
         super().__init__()
         layer_types = config.layer_types or []
         self.layer_type: str = (
-            layer_types[layer_idx]
-            if layer_idx < len(layer_types)
-            else "full_attention"
+            layer_types[layer_idx] if layer_idx < len(layer_types) else "full_attention"
         )
 
         if self.layer_type == "linear_attention":
@@ -138,9 +134,7 @@ class Qwen3NextDecoderLayer(nn.Module):
             self.self_attn = Qwen35Attention(config)
 
         self.mlp = Qwen3NextMoEBlock(config)
-        self.input_layernorm = OffsetRMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
+        self.input_layernorm = OffsetRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.post_attention_layernorm = OffsetRMSNorm(
             config.hidden_size, eps=config.rms_norm_eps
         )
@@ -335,12 +329,8 @@ class Qwen3NextCausalLMModel(nn.Module):
                 n_exp = value.shape[0]
                 half = value.shape[1] // 2
                 for i in range(n_exp):
-                    cleaned[f"{prefix}experts.{i}.gate_proj.weight"] = (
-                        value[i, :half]
-                    )
-                    cleaned[f"{prefix}experts.{i}.up_proj.weight"] = (
-                        value[i, half:]
-                    )
+                    cleaned[f"{prefix}experts.{i}.gate_proj.weight"] = value[i, :half]
+                    cleaned[f"{prefix}experts.{i}.up_proj.weight"] = value[i, half:]
                 continue
             if key.endswith(".mlp.experts.down_proj"):
                 prefix = key[: -len("experts.down_proj")]
@@ -385,24 +375,16 @@ class Qwen3NextCausalLMModel(nn.Module):
                 w = value.reshape(num_k_heads, per_group_ba, -1)
                 b_parts = w[:, :ratio]
                 a_parts = w[:, ratio:]
-                cleaned[f"{prefix}in_proj_b.weight"] = b_parts.reshape(
-                    -1, value.shape[-1]
-                )
-                cleaned[f"{prefix}in_proj_a.weight"] = a_parts.reshape(
-                    -1, value.shape[-1]
-                )
+                cleaned[f"{prefix}in_proj_b.weight"] = b_parts.reshape(-1, value.shape[-1])
+                cleaned[f"{prefix}in_proj_a.weight"] = a_parts.reshape(-1, value.shape[-1])
                 continue
 
             cleaned[key] = value
 
         if self.config.tie_word_embeddings:
             if "lm_head.weight" in cleaned:
-                cleaned["model.embed_tokens.weight"] = cleaned[
-                    "lm_head.weight"
-                ]
+                cleaned["model.embed_tokens.weight"] = cleaned["lm_head.weight"]
             elif "model.embed_tokens.weight" in cleaned:
-                cleaned["lm_head.weight"] = cleaned[
-                    "model.embed_tokens.weight"
-                ]
+                cleaned["lm_head.weight"] = cleaned["model.embed_tokens.weight"]
 
         return cleaned

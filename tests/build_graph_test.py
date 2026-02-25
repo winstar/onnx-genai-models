@@ -19,7 +19,7 @@ from __future__ import annotations
 import onnx_ir as ir
 import pytest
 
-from onnx_genai_models._configs import ArchitectureConfig
+from onnx_genai_models._configs import ArchitectureConfig, AudioConfig
 from onnx_genai_models._exporter import (
     DTYPE_MAP,
     _default_task_for_model,
@@ -177,6 +177,29 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
         },
     ),
     ("qwen3", {"attn_qk_norm": True}),
+    (
+        "qwen3_asr",
+        {
+            "attn_qk_norm": True,
+            "hidden_act": "silu",
+            "rope_scaling": {
+                "rope_type": "default",
+                "mrope_section": [24, 20, 20],
+            },
+            "mrope_interleaved": True,
+            "audio": AudioConfig(
+                d_model=64,
+                encoder_layers=2,
+                encoder_attention_heads=4,
+                encoder_ffn_dim=128,
+                num_mel_bins=128,
+                max_source_positions=256,
+                downsample_hidden_size=32,
+                output_dim=64,
+                audio_token_id=151676,
+            ),
+        },
+    ),
     (
         "qwen3_5_text",
         {

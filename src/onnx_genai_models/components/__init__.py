@@ -31,6 +31,8 @@ __all__ = [
     "Qwen25VLVisionMLP",
     "Qwen25VLVisionModel",
     "Qwen25VLVisionRotaryEmbedding",
+    "Qwen3ASRAudioAttention",
+    "Qwen3ASRAudioEncoderLayer",
     "Qwen35Attention",
     "Qwen3VLPatchEmbed",
     "Qwen3VLPatchMerger",
@@ -92,6 +94,10 @@ from onnx_genai_models.components._multimodal import (
     InputMixer,
     LinearMultiModalProjector,
     MLPMultiModalProjector,
+)
+from onnx_genai_models.components._qwen3_asr_audio import (
+    Qwen3ASRAudioAttention,
+    Qwen3ASRAudioEncoderLayer,
 )
 from onnx_genai_models.components._qwen3_vl_vision import (
     Qwen3VLPatchEmbed,

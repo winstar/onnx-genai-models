@@ -399,6 +399,13 @@ def _create_default_registry() -> ModelRegistry:
         config_class=WhisperConfig,
     )
 
+    from onnx_genai_models.models.qwen3_asr import (
+        Qwen3ASRForConditionalGeneration,
+    )
+
+    reg.register("qwen3_asr", Qwen3ASRForConditionalGeneration)
+    reg.register("qwen3_forced_aligner", Qwen3ASRForConditionalGeneration)
+
     # --- Encoder-only ---
     for name in (
         "albert",
@@ -949,7 +956,11 @@ def build(
 
     model_type = hf_config.model_type
     parent_config = hf_config
-    if hasattr(hf_config, "text_config"):
+    if hasattr(hf_config, "thinker_config"):
+        thinker = hf_config.thinker_config
+        if hasattr(thinker, "text_config"):
+            hf_config = thinker.text_config
+    elif hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
 
     if module_class is None:

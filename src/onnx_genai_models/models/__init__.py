@@ -43,6 +43,7 @@ __all__ = [
     "Qwen25VLTextModel",
     "Qwen25VLVisionEncoderModel",
     "Qwen3CausalLMModel",
+    "Qwen3ASRForConditionalGeneration",
     "Qwen35CausalLMModel",
     "Qwen35MoECausalLMModel",
     "Qwen35VL3ModelCausalLMModel",
@@ -106,6 +107,9 @@ from onnx_genai_models.models.phi3 import Phi3CausalLMModel
 from onnx_genai_models.models.qwen import (
     Qwen3CausalLMModel,
     QwenCausalLMModel,
+)
+from onnx_genai_models.models.qwen3_asr import (
+    Qwen3ASRForConditionalGeneration,
 )
 from onnx_genai_models.models.qwen3_next import Qwen3NextCausalLMModel
 from onnx_genai_models.models.qwen35 import (
