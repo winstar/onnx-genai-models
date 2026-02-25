@@ -381,13 +381,13 @@ def _create_default_registry() -> ModelRegistry:
     reg.register("gemma3", Gemma3CausalLMModel)
     reg.register("gemma3_multimodal", Gemma3MultiModalModel, task="vision-language")
     reg.register("phi4mm", Phi4MMMultiModalModel, task="multimodal")
-    reg.register("qwen2_5_vl", Qwen25VLCausalLMModel, task="qwen25-vl")
+    reg.register("qwen2_5_vl", Qwen25VLCausalLMModel, task="qwen-vl")
     reg.register("qwen2_5_vl_text", Qwen25VLTextModel)
-    reg.register("qwen3_vl", Qwen3VL3ModelCausalLMModel, task="qwen3-vl")
+    reg.register("qwen3_vl", Qwen3VL3ModelCausalLMModel, task="qwen-vl")
     reg.register("qwen3_vl_single", Qwen3VLCausalLMModel, task="qwen3-vl-vision-language")
     reg.register("qwen3_vl_text", Qwen3VLTextModel)
-    reg.register("qwen3_5", Qwen35VL3ModelCausalLMModel, task="qwen35-vl")
-    reg.register("qwen3_5_vl", Qwen35VL3ModelCausalLMModel, task="qwen35-vl")
+    reg.register("qwen3_5", Qwen35VL3ModelCausalLMModel, task="qwen-vl")
+    reg.register("qwen3_5_vl", Qwen35VL3ModelCausalLMModel, task="qwen-vl")
     reg.register("qwen3_5_vl_text", Qwen35VLTextModel)
 
     # --- Speech ---

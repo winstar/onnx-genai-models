@@ -97,7 +97,7 @@ class Qwen25VLCausalLMModel(nn.Module):
     sub-module separately to produce 3 ONNX graphs.
     """
 
-    default_task: str = "qwen25-vl"
+    default_task: str = "qwen-vl"
     category: str = "Multimodal"
     config_class: type = ArchitectureConfig
 
@@ -650,7 +650,7 @@ class Qwen3VL3ModelCausalLMModel(nn.Module):
        to the embedding model.
     """
 
-    default_task: str = "qwen3-vl"
+    default_task: str = "qwen-vl"
     category: str = "Multimodal"
     config_class: type = ArchitectureConfig
 
@@ -663,7 +663,7 @@ class Qwen3VL3ModelCausalLMModel(nn.Module):
 
     def forward(self, op, **kwargs):
         raise NotImplementedError(
-            "Qwen3VL3ModelCausalLMModel uses Qwen3VLVisionLanguage3ModelTask "
+            "Qwen3VL3ModelCausalLMModel uses QwenVLTask "
             "which calls each sub-module separately."
         )
 
@@ -1387,7 +1387,7 @@ class Qwen35VL3ModelCausalLMModel(nn.Module):
     :class:`Qwen35TextModel` (hybrid linear/full attention).
     """
 
-    default_task: str = "qwen35-vl"
+    default_task: str = "qwen-vl"
     category: str = "Multimodal"
     config_class: type = ArchitectureConfig
 
@@ -1400,7 +1400,7 @@ class Qwen35VL3ModelCausalLMModel(nn.Module):
 
     def forward(self, op, **kwargs):
         raise NotImplementedError(
-            "Qwen35VL3ModelCausalLMModel uses Qwen3VLVisionLanguage3ModelTask "
+            "Qwen35VL3ModelCausalLMModel uses QwenVLTask "
             "which calls each sub-module separately."
         )
 
