@@ -59,11 +59,12 @@ class TestPackedAttentionRules:
         """Vision encoder Attention ops are replaced with PackedMultiHeadAttention."""
         config = _make_tiny_qwen3_vl_config()
         model = Qwen3VLCausalLMModel(config)
-        onnx_model = build_from_module(
+        onnx_pkg = build_from_module(
             model,
             config,
             task="qwen3-vl-vision-language",
         )
+        onnx_model = onnx_pkg["model"]
 
         counts_before = _count_ops(onnx_model)
         assert counts_before["Attention"] == 4  # 2 vision + 2 text decoder
@@ -98,7 +99,8 @@ class TestPackedAttentionRules:
         )
 
         model = CausalLMModel(config)
-        onnx_model = build_from_module(model, config, task="text-generation")
+        onnx_pkg = build_from_module(model, config, task="text-generation")
+        onnx_model = onnx_pkg["model"]
 
         counts_before = _count_ops(onnx_model)
         attention_before = counts_before["Attention"]
