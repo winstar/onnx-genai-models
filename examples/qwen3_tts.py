@@ -263,24 +263,27 @@ def generate_codes(
     return all_frames
 
 
-def decode_codes_to_audio(codec_model, frames: list[list[int]]) -> tuple[np.ndarray, int]:
-    """Decode multi-group audio codes to waveform using the codec model.
+def decode_codes_to_audio(
+    codec_session: OnnxModelSession,
+    frames: list[list[int]],
+    sample_rate: int = 24000,
+) -> tuple[np.ndarray, int]:
+    """Decode multi-group audio codes to waveform using the ONNX codec.
 
     Args:
-        codec_model: Loaded codec model with a decode() method.
+        codec_session: ORT session for the ONNX codec decoder.
         frames: List of frames, each containing 16 codec IDs.
+        sample_rate: Output sample rate (default: 24000).
 
     Returns:
         (waveform, sample_rate)
     """
-    import torch
-
     # Reshape to (1, num_code_groups, num_frames) for codec decoder
     codes_array = np.array(frames).T  # (num_groups, num_frames)
-    codes = torch.tensor(codes_array, dtype=torch.long).unsqueeze(0)
-    with torch.no_grad():
-        waveform = codec_model.decode(codes)
-    return waveform.squeeze().numpy(), codec_model.sample_rate
+    codes = codes_array[np.newaxis, :, :].astype(np.int64)
+    out = codec_session.run({"codes": codes})
+    waveform = out["waveform"].squeeze()
+    return waveform, sample_rate
 
 
 # ---------------------------------------------------------------------------
@@ -309,14 +312,14 @@ def interactive_loop(
     language: str,
     instruct: str,
     save_dir: str | None,
-    codec_model=None,
+    codec_session: OnnxModelSession | None = None,
 ):
     """Run the interactive TTS loop."""
     print(BANNER)
     print(f"  Speaker: {speaker} | Language: {language}")
     if instruct:
         print(f"  Instruct: {instruct}")
-    has_codec = codec_model is not None
+    has_codec = codec_session is not None
     if not has_codec:
         print("  ⚠ No codec model — audio codes will be printed, not played.")
         print("    Pass --codec Qwen/Qwen3-TTS-Tokenizer-12Hz for playback.")
@@ -377,7 +380,7 @@ def interactive_loop(
 
         if has_codec:
             # Decode to audio and play
-            audio, sr = decode_codes_to_audio(codec_model, frames)
+            audio, sr = decode_codes_to_audio(codec_session, frames)
             duration = len(audio) / sr
             print(f"  ✅ Playing {duration:.1f}s of audio...")
             if save_dir:
@@ -470,20 +473,12 @@ def main():
     tokenizer = transformers.AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
 
     # Optional codec model for audio playback
-    codec_model = None
+    codec_session = None
     if args.codec:
-        print(f"Loading codec: {args.codec}")
-        try:
-            from qwen_tts import Qwen3TTSTokenizer
-
-            codec_model = Qwen3TTSTokenizer.from_pretrained(args.codec)
-            print("Codec loaded.")
-        except ImportError:
-            print(
-                "  ⚠ qwen-tts not installed. Codec decoding disabled.\n"
-                "    Install with: pip install qwen-tts",
-                file=sys.stderr,
-            )
+        print(f"Building ONNX codec from {args.codec!r} ...")
+        codec_pkg = build(args.codec, dtype="f32", load_weights=True)
+        codec_session = OnnxModelSession(codec_pkg["decoder"])
+        print("Codec decoder loaded.")
 
     if args.save_dir:
         os.makedirs(args.save_dir, exist_ok=True)
@@ -498,7 +493,7 @@ def main():
         language=args.language,
         instruct=args.instruct,
         save_dir=args.save_dir,
-        codec_model=codec_model,
+        codec_session=codec_session,
     )
 
 
