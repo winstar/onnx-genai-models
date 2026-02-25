@@ -75,14 +75,24 @@ def build_or_load(
     ):
         print(f"Loading cached ONNX models from {model_cache} ...")
         pkg = ModelPackage.load(model_cache)
-        # Reconstruct config from HF (fast, only downloads config.json)
+        # Reconstruct config from HF (fast, only downloads config.json).
+        # TTS models have nested talker_config; codec models don't.
+        # Config reconstruction is best-effort — not all model types
+        # support it (e.g. codec tokenizers use a custom config).
         from onnx_genai_models._exporter import _config_from_hf, _try_load_config_json
         parent_config = _try_load_config_json(model_id)
         if parent_config is not None:
             hf_config = parent_config
-            if hasattr(hf_config, "talker_config"):
-                hf_config = hf_config.talker_config
-            pkg.config = _config_from_hf(hf_config, parent_config=parent_config)
+            try:
+                if hasattr(hf_config, "talker_config"):
+                    hf_config = hf_config.talker_config
+                    pkg.config = _config_from_hf(
+                        hf_config, parent_config=parent_config
+                    )
+                else:
+                    pkg.config = _config_from_hf(hf_config)
+            except (AttributeError, TypeError):
+                pass  # Config not reconstructable from cache
         return pkg
 
     # Build from scratch and save to cache
