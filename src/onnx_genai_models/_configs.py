@@ -126,6 +126,7 @@ SUPPORTED_ARCHITECTURES = {
     "qwen3_forced_aligner",
     "Qwen3ASRForConditionalGeneration",
     "qwen3_tts",
+    "qwen3_tts_talker",
     "qwen3_tts_talker_code_predictor",
     "qwen3_vl",
     "qwen3_vl_text",
