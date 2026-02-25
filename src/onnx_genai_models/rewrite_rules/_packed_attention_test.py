@@ -11,7 +11,7 @@ from onnxscript.rewriter import rewrite
 
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._exporter import build_from_module
-from onnx_genai_models.models.qwen import Qwen3VLCausalLMModel
+from onnx_genai_models.models.qwen_vl import Qwen3VLCausalLMModel
 from onnx_genai_models.rewrite_rules import packed_attention_rules
 
 

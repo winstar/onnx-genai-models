@@ -104,6 +104,18 @@ from onnx_genai_models.models.phi import (
 from onnx_genai_models.models.phi3 import Phi3CausalLMModel
 from onnx_genai_models.models.qwen import (
     Qwen3CausalLMModel,
+    QwenCausalLMModel,
+)
+from onnx_genai_models.models.qwen35 import (
+    Qwen35CausalLMModel,
+    Qwen35MoECausalLMModel,
+    Qwen35VL3ModelCausalLMModel,
+    Qwen35VLDecoderModel,
+    Qwen35VLTextModel,
+)
+from onnx_genai_models.models.qwen_image import QwenImageTransformer2DModel
+from onnx_genai_models.models.qwen_image_vae import AutoencoderKLQwenImageModel
+from onnx_genai_models.models.qwen_vl import (
     Qwen3VL3ModelCausalLMModel,
     Qwen3VLCausalLMModel,
     Qwen3VLDecoderModel,
@@ -115,15 +127,7 @@ from onnx_genai_models.models.qwen import (
     Qwen25VLEmbeddingModel,
     Qwen25VLTextModel,
     Qwen25VLVisionEncoderModel,
-    Qwen35CausalLMModel,
-    Qwen35MoECausalLMModel,
-    Qwen35VL3ModelCausalLMModel,
-    Qwen35VLDecoderModel,
-    Qwen35VLTextModel,
-    QwenCausalLMModel,
 )
-from onnx_genai_models.models.qwen_image import QwenImageTransformer2DModel
-from onnx_genai_models.models.qwen_image_vae import AutoencoderKLQwenImageModel
 from onnx_genai_models.models.smollm import SmolLM3CausalLMModel
 from onnx_genai_models.models.t5 import T5ForConditionalGeneration
 from onnx_genai_models.models.unet import UNet2DConditionModel
