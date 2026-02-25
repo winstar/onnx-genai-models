@@ -49,10 +49,12 @@ class Qwen3ASRAudioAttention(nn.Module):
 
         # Use ONNX Attention op (bidirectional: no causal mask)
         attn_output = op.Attention(
-            q, k, v,
+            q,
+            k,
+            v,
             q_num_heads=self._num_heads,
             kv_num_heads=self._num_heads,
-            scale=float(self._head_dim ** -0.5),
+            scale=float(self._head_dim**-0.5),
         )
         return self.out_proj(op, attn_output)
 

@@ -94,8 +94,10 @@ def compute_mel_spectrogram(
         sampling_rate=sample_rate,
     )
     out = fe(
-        audio, sampling_rate=sample_rate,
-        return_tensors="np", padding=False,
+        audio,
+        sampling_rate=sample_rate,
+        return_tensors="np",
+        padding=False,
     )
     return out["input_features"].astype(np.float32)
 
@@ -131,9 +133,7 @@ def record_until_enter(
     print("🎤 Recording... Press Enter to stop.")
     stream.start()
 
-    input_thread = threading.Thread(
-        target=lambda: (input(), stop_event.set())
-    )
+    input_thread = threading.Thread(target=lambda: (input(), stop_event.set()))
     input_thread.daemon = True
     input_thread.start()
     input_thread.join(timeout=max_seconds)
@@ -193,21 +193,26 @@ def transcribe(
     num_audio_tokens = audio_features.shape[1]
 
     # Flatten to (num_audio_tokens, output_dim) for the embedding model
-    audio_features_2d = audio_features.reshape(
-        -1, audio_features.shape[-1]
-    )
+    audio_features_2d = audio_features.reshape(-1, audio_features.shape[-1])
 
     # Step 3: Build chat-template prompt with audio token placeholders
     # Format: <|im_start|>system\n<|im_end|>\n
     #         <|im_start|>user\n<|audio_start|><|audio_pad|>*N<|audio_end|>
     #         <|im_end|>\n<|im_start|>assistant\n
     prompt_ids = (
-        [IM_START, SYSTEM_ID, NEWLINE_ID, IM_END, NEWLINE_ID,
-         IM_START, USER_ID, NEWLINE_ID,
-         AUDIO_START_TOKEN_ID]
+        [
+            IM_START,
+            SYSTEM_ID,
+            NEWLINE_ID,
+            IM_END,
+            NEWLINE_ID,
+            IM_START,
+            USER_ID,
+            NEWLINE_ID,
+            AUDIO_START_TOKEN_ID,
+        ]
         + [AUDIO_TOKEN_ID] * num_audio_tokens
-        + [AUDIO_END_TOKEN_ID, IM_END, NEWLINE_ID,
-           IM_START, ASSISTANT_ID, NEWLINE_ID]
+        + [AUDIO_END_TOKEN_ID, IM_END, NEWLINE_ID, IM_START, ASSISTANT_ID, NEWLINE_ID]
     )
     input_ids = np.array([prompt_ids], dtype=np.int64)
 
@@ -240,9 +245,7 @@ def transcribe(
 
     decoder_feeds = {
         "inputs_embeds": inputs_embeds,
-        "attention_mask": np.ones(
-            (batch_size, prefill_len), dtype=np.int64
-        ),
+        "attention_mask": np.ones((batch_size, prefill_len), dtype=np.int64),
         "position_ids": position_ids,
         **past_kv,
     }
@@ -255,12 +258,8 @@ def transcribe(
 
     # Update KV cache
     for i in range(num_layers):
-        past_kv[f"past_key_values.{i}.key"] = out[
-            f"present.{i}.key"
-        ]
-        past_kv[f"past_key_values.{i}.value"] = out[
-            f"present.{i}.value"
-        ]
+        past_kv[f"past_key_values.{i}.key"] = out[f"present.{i}.key"]
+        past_kv[f"past_key_values.{i}.value"] = out[f"present.{i}.value"]
 
     past_seq_len = prefill_len
 
@@ -275,9 +274,7 @@ def transcribe(
         # For decode steps, use embedding with single token
         # (no audio features — zeros since there are no audio tokens)
         cur_ids = np.array([[next_token]], dtype=np.int64)
-        dummy_audio = np.zeros(
-            (0, audio_features_2d.shape[-1]), dtype=np.float32
-        )
+        dummy_audio = np.zeros((0, audio_features_2d.shape[-1]), dtype=np.float32)
         embed_out = sessions["embedding"].run(
             {"input_ids": cur_ids, "audio_features": dummy_audio}
         )
@@ -289,9 +286,7 @@ def transcribe(
 
         decoder_feeds = {
             "inputs_embeds": cur_embeds,
-            "attention_mask": np.ones(
-                (batch_size, total_seq_len), dtype=np.int64
-            ),
+            "attention_mask": np.ones((batch_size, total_seq_len), dtype=np.int64),
             "position_ids": position_ids,
             **past_kv,
         }
@@ -305,18 +300,12 @@ def transcribe(
         if next_token == ASR_TEXT_TOKEN:
             streaming = True
         elif streaming:
-            text = tokenizer.decode(
-                [next_token], skip_special_tokens=True
-            )
+            text = tokenizer.decode([next_token], skip_special_tokens=True)
             print(text, end="", flush=True)
 
         for i in range(num_layers):
-            past_kv[f"past_key_values.{i}.key"] = out[
-                f"present.{i}.key"
-            ]
-            past_kv[f"past_key_values.{i}.value"] = out[
-                f"present.{i}.value"
-            ]
+            past_kv[f"past_key_values.{i}.key"] = out[f"present.{i}.key"]
+            past_kv[f"past_key_values.{i}.value"] = out[f"present.{i}.value"]
         past_seq_len = total_seq_len
 
     print()
@@ -330,7 +319,7 @@ def parse_asr_output(raw: str) -> str:
 
     m = re.match(r"language\s+\w+<asr_text>", raw)
     if m:
-        return raw[m.end():]
+        return raw[m.end() :]
     return raw
 
 
@@ -384,14 +373,10 @@ def main():
 
     # Create ORT sessions for each model
     print("Creating inference sessions ...")
-    sessions = {
-        name: OnnxModelSession(model) for name, model in pkg.items()
-    }
+    sessions = {name: OnnxModelSession(model) for name, model in pkg.items()}
 
     # Load tokenizer
-    tokenizer = transformers.AutoTokenizer.from_pretrained(
-        args.model, trust_remote_code=True
-    )
+    tokenizer = transformers.AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
 
     print("Ready.\n")
 
@@ -407,7 +392,7 @@ def main():
     if args.audio:
         print(f"Loading audio: {args.audio}")
         audio = load_audio_file(args.audio)
-        print(f"Audio: {len(audio)/SAMPLE_RATE:.1f}s\n")
+        print(f"Audio: {len(audio) / SAMPLE_RATE:.1f}s\n")
         text = do_transcribe(audio)
         print(f"\n📝 Result: {text}")
     elif args.continuous:

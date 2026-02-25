@@ -128,15 +128,11 @@ def generate_codes(
         total_seq_len = past_seq_len + cur_seq_len
 
         # Standard 2D position_ids (CausalLM task)
-        pos = np.arange(
-            past_seq_len, total_seq_len, dtype=np.int64
-        )[np.newaxis, :]
+        pos = np.arange(past_seq_len, total_seq_len, dtype=np.int64)[np.newaxis, :]
 
         feeds = {
             "input_ids": cur_input_ids,
-            "attention_mask": np.ones(
-                (batch_size, total_seq_len), dtype=np.int64
-            ),
+            "attention_mask": np.ones((batch_size, total_seq_len), dtype=np.int64),
             "position_ids": pos,
             **past_kv,
         }
@@ -157,30 +153,19 @@ def generate_codes(
         # Update KV cache
         for i in range(num_layers):
             past_kv[f"past_key_values.{i}.key"] = outputs[f"present.{i}.key"]
-            past_kv[f"past_key_values.{i}.value"] = outputs[
-                f"present.{i}.value"
-            ]
+            past_kv[f"past_key_values.{i}.value"] = outputs[f"present.{i}.value"]
 
         cur_input_ids = np.array([[next_token]], dtype=np.int64)
         past_seq_len = total_seq_len
 
     # Extract audio codes (tokens above AUDIO_CODE_OFFSET are audio codes)
-    audio_codes = [
-        t - AUDIO_CODE_OFFSET
-        for t in generated_ids
-        if t >= AUDIO_CODE_OFFSET
-    ]
+    audio_codes = [t - AUDIO_CODE_OFFSET for t in generated_ids if t >= AUDIO_CODE_OFFSET]
 
-    print(
-        f"  Generated {len(generated_ids)} tokens "
-        f"({len(audio_codes)} audio codes).    "
-    )
+    print(f"  Generated {len(generated_ids)} tokens ({len(audio_codes)} audio codes).    ")
     return generated_ids, audio_codes
 
 
-def decode_codes_to_audio(
-    codec_model, audio_codes: list[int]
-) -> tuple[np.ndarray, int]:
+def decode_codes_to_audio(codec_model, audio_codes: list[int]) -> tuple[np.ndarray, int]:
     """Decode audio codes to waveform using the codec model.
 
     Args:
@@ -235,9 +220,7 @@ def interactive_loop(
     has_codec = codec_model is not None
     if not has_codec:
         print("  ⚠ No codec model — audio codes will be printed, not played.")
-        print(
-            "    Pass --codec Qwen/Qwen3-TTS-Tokenizer-12Hz for playback."
-        )
+        print("    Pass --codec Qwen/Qwen3-TTS-Tokenizer-12Hz for playback.")
     print()
 
     utterance_count = 0
@@ -302,9 +285,7 @@ def interactive_loop(
                 import soundfile as sf
 
                 utterance_count += 1
-                path = os.path.join(
-                    save_dir, f"utterance_{utterance_count:03d}.wav"
-                )
+                path = os.path.join(save_dir, f"utterance_{utterance_count:03d}.wav")
                 sf.write(path, audio, sr)
                 print(f"  📁 Saved to {path}")
             play_audio(audio, sr)
@@ -383,9 +364,7 @@ def main():
 
     session = OnnxModelSession(pkg["model"])
 
-    tokenizer = transformers.AutoTokenizer.from_pretrained(
-        args.model, trust_remote_code=True
-    )
+    tokenizer = transformers.AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
 
     # Optional codec model for audio playback
     codec_model = None

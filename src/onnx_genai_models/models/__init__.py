@@ -113,11 +113,11 @@ from onnx_genai_models.models.qwen import (
 from onnx_genai_models.models.qwen3_asr import (
     Qwen3ASRForConditionalGeneration,
 )
+from onnx_genai_models.models.qwen3_next import Qwen3NextCausalLMModel
 from onnx_genai_models.models.qwen3_tts import (
     Qwen3TTSForConditionalGeneration,
     Qwen3TTSTalkerCausalLMModel,
 )
-from onnx_genai_models.models.qwen3_next import Qwen3NextCausalLMModel
 from onnx_genai_models.models.qwen35 import (
     Qwen35CausalLMModel,
     Qwen35MoECausalLMModel,

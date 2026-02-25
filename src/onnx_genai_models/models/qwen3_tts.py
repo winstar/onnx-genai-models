@@ -71,9 +71,7 @@ class Qwen3TTSTalkerCausalLMModel(CausalLMModel):
 
             # Drop text embedding weights (used for combined embedding
             # in full TTS pipeline, not needed for decoder-only export)
-            if key.startswith(
-                "text_embed_tokens."
-            ) or key.startswith("text_projection."):
+            if key.startswith("text_embed_tokens.") or key.startswith("text_projection."):
                 continue
 
             cleaned[key] = value

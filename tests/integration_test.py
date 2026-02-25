@@ -1831,6 +1831,4 @@ def test_qwen3_next_prefill_logits_match():
     hf_model = Qwen3NextForCausalLM._from_config(c, dtype=torch.float32)
     hf_model.eval()
 
-    _build_and_compare_qwen3_next(
-        hf_model, c, models.Qwen3NextCausalLMModel
-    )
+    _build_and_compare_qwen3_next(hf_model, c, models.Qwen3NextCausalLMModel)
