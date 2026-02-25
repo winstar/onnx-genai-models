@@ -344,18 +344,18 @@ class _MimiConvEncoder(nn.Module):
         self.layers = nn.ModuleList([
             _EncoderConvLayer(1, 64, 7, 1),       # 0
             _EncoderResBlock(64),                   # 1
-            _PlaceholderModule(),                   # 2 (ELU in HF, skip)
+            _ELUModule(),                   # 2: ELU before downsample
             _EncoderConvLayer(64, 128, 8, 4),      # 3
             _EncoderResBlock(128),                  # 4
-            _PlaceholderModule(),                   # 5
+            _ELUModule(),                   # 5
             _EncoderConvLayer(128, 256, 10, 5),    # 6
             _EncoderResBlock(256),                  # 7
-            _PlaceholderModule(),                   # 8
+            _ELUModule(),                   # 8
             _EncoderConvLayer(256, 512, 12, 6),    # 9
             _EncoderResBlock(512),                  # 10
-            _PlaceholderModule(),                   # 11
+            _ELUModule(),                   # 11
             _EncoderConvLayer(512, 1024, 16, 8),   # 12
-            _PlaceholderModule(),                   # 13
+            _ELUModule(),                   # 13
             _EncoderConvLayer(1024, 512, 3, 1),    # 14
         ])
 
@@ -373,15 +373,16 @@ class _MimiConvEncoder(nn.Module):
         return x
 
 
-class _PlaceholderModule(nn.Module):
-    """Placeholder for ELU activations — identity pass-through.
+class _ELUModule(nn.Module):
+    """ELU activation layer.
 
-    The Mimi encoder uses ELU between some layers but we can
-    absorb this into the subsequent layer or skip it.
+    The Mimi encoder places ELU activations between ResBlocks and
+    strided downsampling convolutions. These are essential nonlinearities
+    that must be computed (not skipped).
     """
 
     def forward(self, op: builder.OpBuilder, x):
-        return x
+        return op.Elu(x, alpha=1.0)
 
 
 class _EncoderConvLayer(nn.Module):
@@ -413,19 +414,19 @@ class _EncoderConvLayer(nn.Module):
 
 
 class _EncoderResBlock(nn.Module):
-    """Encoder residual block: Conv(k=3, dilation=1) → Conv(k=1) + skip.
+    """Encoder residual block: ELU → Conv(k=3) → ELU → Conv(k=1) + skip.
 
     HF weight structure: block.1.conv (dilated), block.3.conv (pointwise).
-    block.0 and block.2 are ELU activations (absorbed).
+    block.0 and block.2 are ELU activations.
     """
 
     def __init__(self, dim: int):
         super().__init__()
         half = dim // 2
         self.block = nn.ModuleList([
-            _PlaceholderModule(),      # 0: ELU
+            _ELUModule(),      # 0: ELU
             _EncoderConvLayer(dim, half, 3, 1),  # 1: dilated conv
-            _PlaceholderModule(),      # 2: ELU
+            _ELUModule(),      # 2: ELU
             _EncoderConvLayer(half, dim, 1, 1),  # 3: pointwise conv
         ])
 
