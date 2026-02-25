@@ -254,7 +254,7 @@ class QwenVLTask(VisionLanguageTask):
         total_patches = ir.SymbolicDim("total_patches")
         num_images = ir.SymbolicDim("num_images")
 
-        patch_size = config.vision_patch_size or 14
+        patch_size = config.vision_patch_size or 14  # vision_patch_size=16 for Qwen3-VL
         temporal_patch_size = config.temporal_patch_size
         in_channels = config.vision_in_channels
         pixel_dim = in_channels * temporal_patch_size * patch_size * patch_size
