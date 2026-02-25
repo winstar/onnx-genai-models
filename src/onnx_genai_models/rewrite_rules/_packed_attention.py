@@ -25,6 +25,8 @@ import onnx_ir as ir
 from onnxscript.rewriter._basics import MatchResult
 from onnxscript.rewriter._rewrite_rule import RewriteRuleClassBase, RewriteRuleSet
 
+from onnx_genai_models.components._common import INT64_MAX
+
 
 class BlockDiagonalToPackedMHA(RewriteRuleClassBase):
     """Replace block-diagonal masked Attention with PackedMultiHeadAttention.
@@ -163,7 +165,7 @@ class BlockDiagonalToPackedMHA(RewriteRuleClassBase):
         axes_0 = op.Constant(value_ints=[0])
         axes_1 = op.Constant(value_ints=[1])
         neg_one = op.Constant(value_ints=[-1])
-        int_max = op.Constant(value_ints=[2147483647])
+        int_max = op.Constant(value_ints=[INT64_MAX])
         slice_start_0 = op.Constant(value_ints=[0])
         slice_start_1 = op.Constant(value_ints=[1])
 

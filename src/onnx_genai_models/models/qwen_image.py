@@ -20,6 +20,7 @@ from onnxscript import nn
 
 from onnx_genai_models._diffusers_configs import QwenImageConfig
 from onnx_genai_models.components import (
+    INT64_MAX,
     LayerNormNoAffine as _LayerNormNoAffine,
 )
 from onnx_genai_models.components import (
@@ -253,7 +254,7 @@ class _QwenImageJointAttention(nn.Module):
         txt_attn = op.Slice(
             attn_out,
             img_seq_len,
-            op.Constant(value_ints=[2147483647]),
+            op.Constant(value_ints=[INT64_MAX]),
             op.Constant(value_ints=[1]),
         )
 

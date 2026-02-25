@@ -20,6 +20,7 @@ __all__ = [
     "EncoderLayer",
     "Gemma3MultiModalProjector",
     "GroupNorm",
+    "INT64_MAX",
     "InputMixer",
     "LayerNorm",
     "LayerNormNoAffine",
@@ -91,6 +92,7 @@ from onnx_genai_models.components._codec_transformer import (
 )
 from onnx_genai_models.components._codec_vq import SplitResidualVectorQuantizer
 from onnx_genai_models.components._common import (
+    INT64_MAX,
     Embedding,
     GroupNorm,
     LayerNorm,

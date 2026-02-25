@@ -17,7 +17,7 @@ from __future__ import annotations
 from onnxscript import nn
 
 from onnxscript._internal import builder
-from onnx_genai_models.components._common import Embedding, Linear
+from onnx_genai_models.components._common import INT64_MAX, Embedding, Linear
 
 
 class EuclideanCodebook(nn.Module):
@@ -242,11 +242,11 @@ class SplitResidualVectorQuantizer(nn.Module):
             op.Constant(value_ints=[1]),
         )
         # codes[:, 1:, :] → (B, num_quantizers-1, T)
-        # 2147483647 = INT32_MAX, used as "end" in ONNX Slice to mean "all"
+        # INT64_MAX as Slice end to mean "all remaining elements"
         rest_codes = op.Slice(
             codes,
             op.Constant(value_ints=[1]),
-            op.Constant(value_ints=[2147483647]),
+            op.Constant(value_ints=[INT64_MAX]),
             op.Constant(value_ints=[1]),
         )
 

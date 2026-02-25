@@ -11,6 +11,7 @@ from onnxscript import nn
 from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
+from onnx_genai_models.components._common import INT64_MAX
 
 
 def _get_default_inv_freq(config: ArchitectureConfig) -> np.ndarray:
@@ -247,7 +248,7 @@ class _MRopeBase(BaseRope):
         # Reshape to (3, batch, seq) — works for both 2D and 3D:
         # 2D (batch, seq): Unsqueeze → (1, batch, seq) → Expand → (3, batch, seq)
         # 3D (3, batch, seq): passes through directly
-        batch_seq = op.Slice(pos_shape, [-2], [9223372036854775807], [0])
+        batch_seq = op.Slice(pos_shape, [-2], [INT64_MAX], [0])
         target_shape = op.Concat(op.Constant(value_ints=[3]), batch_seq, axis=0)
         position_ids = op.Expand(op.Unsqueeze(position_ids, [0]), target_shape)
         # Ensure exactly (3, batch, seq) — remove extra leading dims from 3D input

@@ -29,7 +29,7 @@ from onnxscript import nn
 from onnxscript._internal import builder
 
 from onnx_genai_models._configs import ArchitectureConfig
-from onnx_genai_models.components._common import Linear
+from onnx_genai_models.components._common import INT64_MAX, Linear
 from onnx_genai_models.components._rms_norm import GatedRMSNorm
 
 
@@ -157,7 +157,7 @@ class GatedDeltaNet(nn.Module):
         new_conv_state = op.Slice(
             conv_input,
             op.Constant(value_ints=[1]),
-            op.Constant(value_ints=[2147483647]),
+            op.Constant(value_ints=[INT64_MAX]),
             op.Constant(value_ints=[2]),
         )
 
