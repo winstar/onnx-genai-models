@@ -142,10 +142,14 @@ class Qwen3TTSCodePredictorModel(nn.Module):
         tts = config.tts
         cp = tts.code_predictor if tts else None
 
-        # Talker hidden → code predictor hidden projection (only for step 0)
+        # Talker hidden → code predictor hidden projection (only when dims differ)
         talker_hidden = config.hidden_size  # from parent talker config
         cp_hidden = cp.hidden_size if cp else 1024
-        self.small_to_mtp_projection = Linear(talker_hidden, cp_hidden, bias=True)
+        self._needs_projection = talker_hidden != cp_hidden
+        if self._needs_projection:
+            self.small_to_mtp_projection = Linear(
+                talker_hidden, cp_hidden, bias=True
+            )
 
         # Build a sub-config for the code predictor decoder layers
         cp_config = self._make_cp_config(config)
@@ -217,9 +221,13 @@ class Qwen3TTSCodePredictorModel(nn.Module):
             logits: (batch, 1, cp_vocab_size).
             present_key_values: updated KV cache.
         """
-        # 1. Project talker hidden → cp space: (B, 1, talker_h) → (B, 1, cp_h)
-        projected = self.small_to_mtp_projection(op, talker_hidden)
-        # Zero out projection for step > 0 (bias would leak otherwise)
+        # 1. Optionally project talker hidden → cp space
+        # When dims match (e.g. 0.6B), skip the projection entirely
+        if self._needs_projection:
+            projected = self.small_to_mtp_projection(op, talker_hidden)
+        else:
+            projected = talker_hidden
+        # Zero out for step > 0 (only step 0 uses the talker hidden)
         is_step_zero = op.Equal(step_index, op.Constant(value_ints=[0]))
         is_step_zero_f = op.CastLike(is_step_zero, projected)
         projected = op.Mul(projected, is_step_zero_f)
@@ -301,10 +309,11 @@ class Qwen3TTSEmbeddingModel(nn.Module):
 
         # Text embedding + projection
         self.text_embedding = Embedding(text_vocab, text_hidden)
-        # ResizeMLP: text_hidden → intermediate → hidden, with bias
-        # HF uses SiLU activation with the same intermediate size as hidden
-        self.text_projection_fc1 = Linear(text_hidden, hidden, bias=True)
-        self.text_projection_fc2 = Linear(hidden, hidden, bias=True)
+        # ResizeMLP: text_hidden → SiLU → hidden, with bias
+        # fc1: text_hidden → text_hidden (pre-activation)
+        # fc2: text_hidden → hidden (final projection)
+        self.text_projection_fc1 = Linear(text_hidden, text_hidden, bias=True)
+        self.text_projection_fc2 = Linear(text_hidden, hidden, bias=True)
 
         # Codec embedding (audio codes → hidden)
         self.codec_embedding = Embedding(config.vocab_size, hidden)
@@ -421,7 +430,6 @@ class Qwen3TTSForConditionalGeneration(nn.Module):
           - ``talker.model.layers.*`` → ``talker.layers.*``
           - ``talker.model.norm.*`` → ``talker.norm.*``
           - ``talker.codec_head.*`` → ``talker.lm_head.*``
-          - ``talker.model.embed_tokens.*`` → ``talker.embed_tokens.*`` (codec)
           - ``talker.model.text_embedding.*`` → ``embedding.text_embedding.*``
           - ``talker.text_projection.*`` → ``embedding.text_projection_fc*``
           - ``talker.model.codec_embedding.*`` → ``embedding.codec_embedding.*``
@@ -461,9 +469,9 @@ class Qwen3TTSForConditionalGeneration(nn.Module):
                 cleaned[f"embedding.{proj_key}"] = value
                 continue
 
-            # Codec embedding (model.embed_tokens in HF = codec_embedding)
-            if inner.startswith("model.embed_tokens."):
-                emb_key = inner.replace("model.embed_tokens.", "codec_embedding.")
+            # Codec embedding: talker.model.codec_embedding.weight
+            if inner.startswith("model.codec_embedding."):
+                emb_key = inner.replace("model.codec_embedding.", "codec_embedding.")
                 cleaned[f"embedding.{emb_key}"] = value
                 continue
 
@@ -484,7 +492,7 @@ class Qwen3TTSForConditionalGeneration(nn.Module):
                 cleaned[f"talker.{inner[len('model.') :]}"] = value
                 continue
 
-        return cleaned
+        return self.finalize_stacked_weights(cleaned)
 
     def _route_code_predictor_weight(
         self,
@@ -536,8 +544,9 @@ class Qwen3TTSForConditionalGeneration(nn.Module):
     ) -> dict[str, torch.Tensor]:
         """Stack per-step code predictor embeddings and lm_heads.
 
-        Called after preprocess_weights to merge individual per-step
-        weights into stacked tensors.
+        Called by preprocess_weights to merge individual per-step
+        weights into stacked tensors. Also initializes missing
+        small_to_mtp_projection as identity when dims match.
         """
         # Collect per-step codec embeddings
         codec_emb_weights: dict[int, torch.Tensor] = {}
@@ -560,7 +569,7 @@ class Qwen3TTSForConditionalGeneration(nn.Module):
             else:
                 remaining[key] = value
 
-        # Stack codec embeddings: (num_groups-1, codec_vocab, talker_hidden)
+        # Stack codec embeddings: (num_groups-1, cp_vocab, cp_hidden)
         if codec_emb_weights:
             num_groups = max(codec_emb_weights.keys()) + 1
             stacked = torch.stack([codec_emb_weights[i] for i in range(num_groups)])

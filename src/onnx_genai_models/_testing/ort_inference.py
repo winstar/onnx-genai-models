@@ -35,12 +35,13 @@ class OnnxModelSession:
     def __init__(
         self,
         model: ir.Model,
+        **load_kwargs,
     ):
         self._tmpdir = tempfile.TemporaryDirectory()
         self._model_path = str(Path(self._tmpdir.name) / "model.onnx")
         ir.save(model, self._model_path, external_data="model.onnx.data")
 
-        self._session = ort_easy.load(self._model_path)
+        self._session = ort_easy.load(self._model_path, **load_kwargs)
         self._input_names = [inp.name for inp in self._session.get_inputs()]
         self._output_names = [out.name for out in self._session.get_outputs()]
 
@@ -67,14 +68,7 @@ class OnnxModelSession:
         for k, v in feeds.items():
             if k not in self._input_names:
                 continue
-            arr = np.ascontiguousarray(v)
-            try:
-                ort_feeds[k] = ort_easy.ort_value(arr)
-            except RuntimeError:
-                # Fall back for zero-size dims where DLPack fails
-                import onnxruntime as ort
-
-                ort_feeds[k] = ort.OrtValue.ortvalue_from_numpy(arr)
+            ort_feeds[k] = ort_easy.ort_value(v)
         raw_outputs = self._session(**ort_feeds)
         return dict(zip(self._output_names, (o.numpy() for o in raw_outputs)))
 
