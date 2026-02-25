@@ -72,14 +72,6 @@ class TestCausalLMTask:
         assert "present.0.key" in output_names
         assert "present.0.value" in output_names
 
-    def test_build_custom_opset(self):
-        config = make_config()
-        module = CausalLMModel(config)
-        task = CausalLMTask()
-        pkg = task.build(module, config, opset_version=21)
-        model = pkg["model"]
-        assert model.graph.opset_imports[""] == 21
-
     def test_build_producer_info(self):
         config = make_config()
         module = CausalLMModel(config)
@@ -94,7 +86,7 @@ class TestCustomTask:
 
     def test_subclass_model_task(self):
         class MyTask(ModelTask):
-            def build(self, module, config, opset_version=23):
+            def build(self, module, config):
                 # Minimal: just create an empty model
                 graph = ir.Graph([], [], nodes=[], name="custom")
                 model = ir.Model(graph, ir_version=10)

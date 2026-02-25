@@ -623,7 +623,6 @@ def build_diffusers_pipeline(
     model_id: str,
     *,
     dtype: str | ir.DataType | None = None,
-    opset_version: int = 23,
     load_weights: bool = True,
 ) -> ModelPackage:
     """Build ONNX models for all supported components in a diffusers pipeline.
@@ -638,7 +637,6 @@ def build_diffusers_pipeline(
     Args:
         model_id: HuggingFace model repository ID for a diffusers pipeline.
         dtype: Override the model dtype.
-        opset_version: ONNX opset version.
         load_weights: Whether to download and apply weights.
 
     Returns:
@@ -695,7 +693,7 @@ def build_diffusers_pipeline(
         model_module = module_class(config)
 
         sub_pkg = build_from_module(
-            model_module, config, task_name, opset_version=opset_version
+            model_module, config, task_name
         )
 
         # Flatten sub-package into the top-level package
@@ -845,8 +843,6 @@ def build_from_module(
     module: nn.Module,
     config: BaseModelConfig,
     task: str | ModelTask = "text-generation",
-    *,
-    opset_version: int = 23,
 ) -> ModelPackage:
     """Build an ONNX :class:`ModelPackage` from a module instance and config.
 
@@ -861,7 +857,6 @@ def build_from_module(
             the target precision for model weights.
         task: The model task. Either a task name string
             (e.g. ``"text-generation"``) or a :class:`ModelTask` instance.
-        opset_version: ONNX opset version.
 
     Returns:
         A :class:`ModelPackage` containing the built model(s).
@@ -886,7 +881,7 @@ def build_from_module(
     """
     _cast_module_dtype(module, getattr(config, "dtype", ir.DataType.FLOAT))
     resolved_task = get_task(task)
-    pkg = resolved_task.build(module, config, opset_version)
+    pkg = resolved_task.build(module, config)
     for model in pkg.values():
         _optimize(model)
     return pkg
@@ -898,7 +893,6 @@ def build(
     *,
     module_class: type[nn.Module] | None = None,
     dtype: str | ir.DataType | None = None,
-    opset_version: int = 23,
     load_weights: bool = True,
     trust_remote_code: bool = False,
 ) -> ModelPackage:
@@ -930,7 +924,6 @@ def build(
             ``"f16"``, ``"bf16"``) or :class:`ir.DataType` values.
             When ``None``, the dtype is auto-detected from the HuggingFace
             config.
-        opset_version: ONNX opset version.
         load_weights: Whether to download and apply weights from HuggingFace.
         trust_remote_code: Whether to trust remote code when loading the
             HuggingFace config.
@@ -968,7 +961,6 @@ def build(
             return build_diffusers_pipeline(
                 model_id,
                 dtype=dtype,
-                opset_version=opset_version,
                 load_weights=load_weights,
             )
 
@@ -1004,7 +996,7 @@ def build(
         task = _default_task_for_model(model_type)
 
     model_module = module_class(config)
-    pkg = build_from_module(model_module, config, task, opset_version=opset_version)
+    pkg = build_from_module(model_module, config, task)
 
     # Set graph names
     for name, model in pkg.items():

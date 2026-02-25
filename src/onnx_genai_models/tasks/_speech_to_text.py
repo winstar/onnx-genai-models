@@ -37,15 +37,14 @@ class SpeechToTextTask(ModelTask):
         self,
         module: nn.Module,
         config: BaseModelConfig,
-        opset_version: int = 23,
     ) -> ModelPackage:
         if not isinstance(config, WhisperConfig):
             raise TypeError(
                 f"SpeechToTextTask requires WhisperConfig, got {type(config).__name__}"
             )
 
-        encoder_model = self._build_encoder(module.model.encoder, config, opset_version)
-        decoder_model = self._build_decoder(module.model.decoder, config, opset_version)
+        encoder_model = self._build_encoder(module.model.encoder, config)
+        decoder_model = self._build_decoder(module.model.decoder, config)
         return ModelPackage(
             {"encoder": encoder_model, "decoder": decoder_model},
             config=config,
@@ -55,7 +54,6 @@ class SpeechToTextTask(ModelTask):
         self,
         encoder: nn.Module,
         config: WhisperConfig,
-        opset_version: int,
     ) -> ir.Model:
         batch = ir.SymbolicDim("batch")
         audio_seq_len = ir.SymbolicDim("audio_seq_len")
@@ -66,7 +64,7 @@ class SpeechToTextTask(ModelTask):
             type=ir.TensorType(ir.DataType.FLOAT),
         )
 
-        graph, builder = _make_graph([input_features], opset_version, name="encoder")
+        graph, builder = _make_graph([input_features], name="encoder")
         op = builder.op
 
         encoder_hidden_states = encoder(op, input_features=input_features)
@@ -80,7 +78,6 @@ class SpeechToTextTask(ModelTask):
         self,
         decoder: nn.Module,
         config: WhisperConfig,
-        opset_version: int,
     ) -> ir.Model:
         batch = ir.SymbolicDim("batch")
         seq_len = ir.SymbolicDim("sequence_len")
@@ -115,7 +112,7 @@ class SpeechToTextTask(ModelTask):
         )
         graph_inputs.extend(kv_inputs)
 
-        graph, builder = _make_graph(graph_inputs, opset_version, name="decoder")
+        graph, builder = _make_graph(graph_inputs, name="decoder")
         op = builder.op
 
         logits, present_key_values = decoder(

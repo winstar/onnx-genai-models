@@ -20,7 +20,6 @@ class AdapterTask:
         self,
         module,
         config,
-        opset_version: int = 23,
     ) -> ModelPackage:
         # Determine input shape based on adapter type
         if hasattr(config, "in_channels"):
@@ -38,7 +37,7 @@ class AdapterTask:
                 shape=ir.Shape(("batch", config.image_embed_dim)),
             )
 
-        graph, builder = _make_graph([condition], opset_version)
+        graph, builder = _make_graph([condition])
         op = builder.op
 
         outputs = module(op, condition)

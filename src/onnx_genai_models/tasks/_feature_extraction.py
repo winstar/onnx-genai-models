@@ -29,7 +29,6 @@ class FeatureExtractionTask(ModelTask):
         self,
         module: nn.Module,
         config: BaseModelConfig,
-        opset_version: int = 23,
     ) -> ModelPackage:
         batch = ir.SymbolicDim("batch")
         seq_len = ir.SymbolicDim("sequence_len")
@@ -51,7 +50,7 @@ class FeatureExtractionTask(ModelTask):
         )
 
         graph, builder = _make_graph(
-            [input_ids, attention_mask, token_type_ids], opset_version
+            [input_ids, attention_mask, token_type_ids]
         )
         op = builder.op
 

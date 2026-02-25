@@ -44,13 +44,12 @@ class VisionLanguageTask(ModelTask):
         self,
         module: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int = 23,
     ) -> ModelPackage:
         models: dict[str, ir.Model] = {}
 
-        models["decoder"] = self._build_decoder(module.decoder, config, opset_version)
-        models["vision"] = self._build_vision(module.vision_encoder, config, opset_version)
-        models["embedding"] = self._build_embedding(module.embedding, config, opset_version)
+        models["decoder"] = self._build_decoder(module.decoder, config)
+        models["vision"] = self._build_vision(module.vision_encoder, config)
+        models["embedding"] = self._build_embedding(module.embedding, config)
 
         return ModelPackage(models, config=config)
 
@@ -58,7 +57,6 @@ class VisionLanguageTask(ModelTask):
         self,
         decoder: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int,
     ) -> ir.Model:
         """Build text decoder: inputs_embeds -> logits + KV cache."""
         batch = ir.SymbolicDim("batch")
@@ -93,7 +91,7 @@ class VisionLanguageTask(ModelTask):
         )
         graph_inputs.extend(kv_inputs)
 
-        graph, graph_builder = _make_graph(graph_inputs, opset_version, name="decoder")
+        graph, graph_builder = _make_graph(graph_inputs, name="decoder")
         op = graph_builder.op
 
         logits, present_key_values = decoder(
@@ -114,7 +112,6 @@ class VisionLanguageTask(ModelTask):
         self,
         vision: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int,
     ) -> ir.Model:
         """Build vision encoder: pixel_values [batch, C, H, W] -> image_features."""
         batch = ir.SymbolicDim("batch")
@@ -128,7 +125,7 @@ class VisionLanguageTask(ModelTask):
 
         graph_inputs = [pixel_values]
 
-        graph, graph_builder = _make_graph(graph_inputs, opset_version, name="vision")
+        graph, graph_builder = _make_graph(graph_inputs, name="vision")
         op = graph_builder.op
 
         image_features = vision(
@@ -145,7 +142,6 @@ class VisionLanguageTask(ModelTask):
         self,
         embedding: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int,
     ) -> ir.Model:
         """Build embedding model: input_ids + image_features -> inputs_embeds."""
         batch = ir.SymbolicDim("batch")
@@ -165,7 +161,7 @@ class VisionLanguageTask(ModelTask):
 
         graph_inputs = [input_ids, image_features]
 
-        graph, graph_builder = _make_graph(graph_inputs, opset_version, name="embedding")
+        graph, graph_builder = _make_graph(graph_inputs, name="embedding")
         op = graph_builder.op
 
         inputs_embeds = embedding(
@@ -192,7 +188,6 @@ class QwenVLTask(VisionLanguageTask):
         self,
         decoder: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int,
     ) -> ir.Model:
         """Build text decoder with MRoPE 3D position_ids."""
         batch = ir.SymbolicDim("batch")
@@ -227,7 +222,7 @@ class QwenVLTask(VisionLanguageTask):
         )
         graph_inputs.extend(kv_inputs)
 
-        graph, graph_builder = _make_graph(graph_inputs, opset_version, name="decoder")
+        graph, graph_builder = _make_graph(graph_inputs, name="decoder")
         op = graph_builder.op
 
         logits, present_key_values = decoder(
@@ -248,7 +243,6 @@ class QwenVLTask(VisionLanguageTask):
         self,
         vision: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int,
     ) -> ir.Model:
         """Build Qwen VL vision encoder with packed patches and grid_thw."""
         total_patches = ir.SymbolicDim("total_patches")
@@ -272,7 +266,7 @@ class QwenVLTask(VisionLanguageTask):
 
         graph_inputs = [pixel_values, image_grid_thw]
 
-        graph, graph_builder = _make_graph(graph_inputs, opset_version, name="vision")
+        graph, graph_builder = _make_graph(graph_inputs, name="vision")
         op = graph_builder.op
 
         image_features = vision(

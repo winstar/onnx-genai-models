@@ -27,7 +27,6 @@ class ImageClassificationTask(ModelTask):
         self,
         module: nn.Module,
         config: BaseModelConfig,
-        opset_version: int = 23,
     ) -> ModelPackage:
         batch = ir.SymbolicDim("batch")
 
@@ -40,7 +39,7 @@ class ImageClassificationTask(ModelTask):
             type=ir.TensorType(ir.DataType.FLOAT),
         )
 
-        graph, builder = _make_graph([pixel_values], opset_version)
+        graph, builder = _make_graph([pixel_values])
         op = builder.op
 
         last_hidden_state = module(op, pixel_values=pixel_values)

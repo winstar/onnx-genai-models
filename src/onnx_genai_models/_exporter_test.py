@@ -45,12 +45,6 @@ class TestBuildFromModule:
         pkg = build_from_module(module, config, task=CausalLMTask())
         assert isinstance(pkg, ModelPackage)
 
-    def test_custom_opset_version(self):
-        config = make_config()
-        module = CausalLMModel(config)
-        pkg = build_from_module(module, config, opset_version=21)
-        assert pkg["model"].graph.opset_imports[""] == 21
-
     def test_invalid_task_raises(self):
         config = make_config()
         module = CausalLMModel(config)
@@ -61,7 +55,7 @@ class TestBuildFromModule:
         """User-defined task works with build_from_module."""
 
         class MinimalTask(ModelTask):
-            def build(self, module, config, opset_version=23):
+            def build(self, module, config):
                 graph = ir.Graph([], [], nodes=[], name="minimal")
                 model = ir.Model(graph, ir_version=10)
                 return ModelPackage({"model": model})

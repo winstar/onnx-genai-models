@@ -29,6 +29,7 @@ __all__ = [
     "ImageClassificationTask",
     "ModelTask",
     "MultiModalTask",
+    "OPSET_VERSION",
     "Qwen3VLVisionLanguageTask",
     "QwenImageVAETask",
     "QwenVLTask",
@@ -45,6 +46,7 @@ __all__ = [
 from onnx_genai_models.tasks._adapter import AdapterTask
 from onnx_genai_models.tasks._audio_feature_extraction import AudioFeatureExtractionTask
 from onnx_genai_models.tasks._base import ModelTask
+from onnx_genai_models.tasks._base import OPSET_VERSION
 from onnx_genai_models.tasks._causal_lm import CausalLMTask
 from onnx_genai_models.tasks._codec import CodecTask
 from onnx_genai_models.tasks._controlnet import ControlNetTask

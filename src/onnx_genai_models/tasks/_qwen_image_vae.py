@@ -26,18 +26,16 @@ class QwenImageVAETask:
         self,
         module,
         config: QwenImageVAEConfig,
-        opset_version: int = 23,
     ) -> ModelPackage:
         pkg = ModelPackage()
-        pkg["encoder"] = self._build_encoder_graph(module, config, opset_version)
-        pkg["decoder"] = self._build_decoder_graph(module, config, opset_version)
+        pkg["encoder"] = self._build_encoder_graph(module, config)
+        pkg["decoder"] = self._build_decoder_graph(module, config)
         return pkg
 
     def _build_encoder_graph(
         self,
         module,
         config: QwenImageVAEConfig,
-        opset_version: int,
     ) -> ir.Model:
         sample = ir.Value(
             name="sample",
@@ -45,7 +43,7 @@ class QwenImageVAETask:
             shape=ir.Shape(("batch", 3, "frames", "height", "width")),
         )
 
-        graph, builder = _make_graph([sample], opset_version, name="vae_encoder")
+        graph, builder = _make_graph([sample], name="vae_encoder")
         op = builder.op
 
         hidden_states = module.encoder(op, sample)
@@ -60,7 +58,6 @@ class QwenImageVAETask:
         self,
         module,
         config: QwenImageVAEConfig,
-        opset_version: int,
     ) -> ir.Model:
         latent_sample = ir.Value(
             name="latent_sample",
@@ -68,7 +65,7 @@ class QwenImageVAETask:
             shape=ir.Shape(("batch", config.z_dim, "frames", "height", "width")),
         )
 
-        graph, builder = _make_graph([latent_sample], opset_version, name="vae_decoder")
+        graph, builder = _make_graph([latent_sample], name="vae_decoder")
         op = builder.op
 
         hidden_states = module.post_quant_conv(op, latent_sample)

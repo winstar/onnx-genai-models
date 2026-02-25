@@ -25,7 +25,6 @@ class DenoisingTask:
         self,
         module,
         config: UNet2DConfig,
-        opset_version: int = 23,
     ) -> ModelPackage:
         sample = ir.Value(
             name="sample",
@@ -43,7 +42,7 @@ class DenoisingTask:
             shape=ir.Shape(("batch", "sequence_length", config.cross_attention_dim)),
         )
 
-        graph, builder = _make_graph([sample, timestep, encoder_hidden_states], opset_version)
+        graph, builder = _make_graph([sample, timestep, encoder_hidden_states])
         op = builder.op
 
         noise_pred = module(

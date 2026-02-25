@@ -46,17 +46,16 @@ class TTSTask(ModelTask):
         self,
         module: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int = 23,
     ) -> ModelPackage:
         models: dict[str, ir.Model] = {}
 
-        models["talker"] = self._build_talker(module.talker, config, opset_version)
+        models["talker"] = self._build_talker(module.talker, config)
         models["code_predictor"] = self._build_code_predictor(
-            module.code_predictor, config, opset_version
+            module.code_predictor, config
         )
-        models["embedding"] = self._build_embedding(module.embedding, config, opset_version)
+        models["embedding"] = self._build_embedding(module.embedding, config)
         models["speaker_encoder"] = self._build_speaker_encoder(
-            module.speaker_encoder, config, opset_version
+            module.speaker_encoder, config
         )
 
         return ModelPackage(models, config=config)
@@ -65,7 +64,6 @@ class TTSTask(ModelTask):
         self,
         talker: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int,
     ) -> ir.Model:
         """Build talker: inputs_embeds → logits + last_hidden_state + KV cache.
 
@@ -104,7 +102,7 @@ class TTSTask(ModelTask):
         )
         graph_inputs.extend(kv_inputs)
 
-        graph, builder = _make_graph(graph_inputs, opset_version, name="talker")
+        graph, builder = _make_graph(graph_inputs, name="talker")
         logits, last_hidden_state, present_key_values = talker(
             builder.op,
             inputs_embeds=inputs_embeds,
@@ -124,7 +122,6 @@ class TTSTask(ModelTask):
         self,
         code_predictor: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int,
     ) -> ir.Model:
         """Build code predictor: talker_hidden + codec_ids → logits + KV cache.
 
@@ -185,7 +182,7 @@ class TTSTask(ModelTask):
         )
         graph_inputs.extend(kv_inputs)
 
-        graph, builder = _make_graph(graph_inputs, opset_version, name="code_predictor")
+        graph, builder = _make_graph(graph_inputs, name="code_predictor")
         logits, present_key_values = code_predictor(
             builder.op,
             talker_hidden=talker_hidden,
@@ -205,7 +202,6 @@ class TTSTask(ModelTask):
         self,
         embedding: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int,
     ) -> ir.Model:
         """Build embedding: text_ids + codec_ids → text_embeds + codec_embeds."""
         batch = ir.SymbolicDim("batch")
@@ -223,7 +219,7 @@ class TTSTask(ModelTask):
             type=ir.TensorType(ir.DataType.INT64),
         )
 
-        graph, builder = _make_graph([text_ids, codec_ids], opset_version, name="embedding")
+        graph, builder = _make_graph([text_ids, codec_ids], name="embedding")
         text_embeds, codec_embeds = embedding(
             builder.op,
             text_ids=text_ids,
@@ -240,7 +236,6 @@ class TTSTask(ModelTask):
         self,
         speaker_encoder: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int,
     ) -> ir.Model:
         """Build speaker encoder: mel_input → speaker_embedding."""
         batch = ir.SymbolicDim("batch")
@@ -255,7 +250,7 @@ class TTSTask(ModelTask):
             type=ir.TensorType(config.dtype),
         )
 
-        graph, builder = _make_graph([mel_input], opset_version, name="speaker_encoder")
+        graph, builder = _make_graph([mel_input], name="speaker_encoder")
         speaker_embedding = speaker_encoder(builder.op, mel_input)
 
         speaker_embedding.name = "speaker_embedding"

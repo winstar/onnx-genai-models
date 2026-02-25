@@ -25,7 +25,6 @@ class AudioFeatureExtractionTask:
         self,
         module,
         config: ArchitectureConfig,
-        opset_version: int = 23,
     ) -> ModelPackage:
         input_values = ir.Value(
             name="input_values",
@@ -33,7 +32,7 @@ class AudioFeatureExtractionTask:
             shape=ir.Shape(("batch", "time")),
         )
 
-        graph, builder = _make_graph([input_values], opset_version)
+        graph, builder = _make_graph([input_values])
         op = builder.op
 
         last_hidden_state = module(op, input_values=input_values)

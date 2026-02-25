@@ -43,7 +43,6 @@ class CausalLMTask(ModelTask):
         self,
         module: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int = 23,
     ) -> ModelPackage:
         batch = ir.SymbolicDim("batch")
         seq_len = ir.SymbolicDim("sequence_len")
@@ -77,7 +76,7 @@ class CausalLMTask(ModelTask):
         )
         graph_inputs.extend(kv_inputs)
 
-        graph, builder = _make_graph(graph_inputs, opset_version)
+        graph, builder = _make_graph(graph_inputs)
         op = builder.op
 
         logits, present_key_values = module(

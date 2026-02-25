@@ -33,10 +33,9 @@ class Seq2SeqTask(ModelTask):
         self,
         module: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int = 23,
     ) -> ModelPackage:
-        encoder_model = self._build_encoder_graph(module, config, opset_version)
-        decoder_model = self._build_decoder_graph(module, config, opset_version)
+        encoder_model = self._build_encoder_graph(module, config)
+        decoder_model = self._build_decoder_graph(module, config)
         return ModelPackage(
             {"encoder": encoder_model, "decoder": decoder_model},
             config=config,
@@ -46,7 +45,6 @@ class Seq2SeqTask(ModelTask):
         self,
         module: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int,
     ) -> ir.Model:
         batch = ir.SymbolicDim("batch")
         seq_len = ir.SymbolicDim("sequence_len")
@@ -63,7 +61,7 @@ class Seq2SeqTask(ModelTask):
         )
 
         graph, builder = _make_graph(
-            [input_ids, attention_mask], opset_version, name="encoder"
+            [input_ids, attention_mask], name="encoder"
         )
         op = builder.op
 
@@ -80,7 +78,6 @@ class Seq2SeqTask(ModelTask):
         self,
         module: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int,
     ) -> ir.Model:
         batch = ir.SymbolicDim("batch")
         dec_seq_len = ir.SymbolicDim("decoder_sequence_len")
@@ -142,7 +139,7 @@ class Seq2SeqTask(ModelTask):
             v.name = f"past_key_values.{idx}.cross.{kv_type}"
         graph_inputs.extend(cross_kv_inputs)
 
-        graph, builder = _make_graph(graph_inputs, opset_version, name="decoder")
+        graph, builder = _make_graph(graph_inputs, name="decoder")
         op = builder.op
 
         logits, present_self_kvs, present_cross_kvs = module.decoder(

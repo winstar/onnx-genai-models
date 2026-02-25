@@ -295,7 +295,7 @@ class TestBuildGraph:
         module = model_cls(config)
         task_name = _default_task_for_model(model_type)
         task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         # Basic structure checks
@@ -326,7 +326,7 @@ class TestBuildGraph:
         module = model_cls(config)
         task_name = _default_task_for_model(model_type)
         task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         init_names = list(model.graph.initializers)
@@ -374,7 +374,7 @@ class TestBuildEncoderGraph:
         module = model_cls(config)
         task_name = _default_task_for_model(model_type)
         task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         assert model.graph is not None
@@ -394,7 +394,7 @@ class TestBuildEncoderGraph:
         module = model_cls(config)
         task_name = _default_task_for_model(model_type)
         task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         init_names = list(model.graph.initializers)
@@ -463,7 +463,7 @@ class TestBuildSeq2SeqGraph:
         module = model_cls(config)
         task_name = _default_task_for_model(model_type)
         task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["encoder"]
 
         assert model.graph is not None
@@ -479,7 +479,7 @@ class TestBuildSeq2SeqGraph:
         module = model_cls(config)
         task_name = _default_task_for_model(model_type)
         task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
 
         assert "encoder" in pkg
         assert "decoder" in pkg
@@ -521,7 +521,7 @@ class TestBuildVisionGraph:
         module = model_cls(config)
         task_name = _default_task_for_model(model_type)
         task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         assert model.graph is not None
@@ -569,7 +569,7 @@ class TestBuildGraphLoRA:
         model_cls = registry.get("phi4mm")
         module = model_cls(config)
         task = CausalLMTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         init_names = list(model.graph.initializers)
@@ -623,7 +623,7 @@ class TestBuildGraphVisionLanguage:
         model_cls = registry.get("phi4mm")
         module = model_cls(config)
         task = MultiModalTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         input_names = {inp.name for inp in model.graph.inputs}
@@ -657,7 +657,7 @@ class TestBuildGraphVisionLanguage:
         module = model_cls(config)
         task_name = _default_task_for_model("llava")
         task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
 
         assert set(pkg.keys()) == {"decoder", "vision", "embedding"}
 
@@ -694,7 +694,7 @@ class TestBuildGraphVisionLanguage:
         module = model_cls(config)
         task_name = _default_task_for_model("qwen2_5_vl")
         task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
 
         # 3-model split: decoder, vision, embedding
         assert set(pkg.keys()) == {"decoder", "vision", "embedding"}
@@ -721,7 +721,7 @@ class TestBuildGraphVisionLanguage:
         module = model_cls(config)
         task_name = _default_task_for_model("qwen2_5_vl_text")
         task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
         assert model.graph is not None
         assert "logits" in {out.name for out in model.graph.outputs}
@@ -748,7 +748,7 @@ class TestBuildGraphVisionLanguage:
         module = model_cls(config)
         task_name = _default_task_for_model("qwen3_vl")
         task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
 
         # 3-model split produces decoder, vision, embedding
         assert "decoder" in pkg
@@ -784,7 +784,7 @@ class TestBuildGraphVisionLanguage:
         module = model_cls(config)
         task_name = _default_task_for_model("qwen3_5_vl")
         task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
 
         # 3-model split produces decoder, vision, embedding
         assert "decoder" in pkg
@@ -817,7 +817,7 @@ class TestBuildGraphVisionLanguage:
         model_cls = registry.get("qwen3_vl_single")
         module = model_cls(config)
         task = Qwen3VLVisionLanguageTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
         assert model.graph is not None
         assert "logits" in {out.name for out in model.graph.outputs}
@@ -842,7 +842,7 @@ class TestBuildGraphVisionLanguage:
         module = model_cls(config)
         task_name = _default_task_for_model("gemma3_multimodal")
         task = get_task(task_name)
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
 
         assert set(pkg.keys()) == {"decoder", "vision", "embedding"}
         assert "pixel_values" in {i.name for i in pkg["vision"].graph.inputs}
@@ -879,7 +879,7 @@ class TestBuildGraphVisionLanguage:
             module = model_cls(config)
             task_name = _default_task_for_model(model_type)
             task = get_task(task_name)
-            pkg = task.build(module, config, opset_version=23)
+            pkg = task.build(module, config)
 
             assert set(pkg.keys()) == {"decoder", "vision", "embedding"}, (
                 f"{model_type} should produce 3 models"
@@ -958,7 +958,7 @@ class TestBuildGraphMultiModal:
         model_cls = registry.get("phi4mm")
         module = model_cls(config)
         task = MultiModalTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         input_names = {inp.name for inp in model.graph.inputs}
@@ -1396,7 +1396,7 @@ class TestBuildVAEGraph:
         config = self._vae_config()
         module = AutoencoderKLModel(config)
         task = VAETask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["decoder"]
 
         assert model.graph is not None
@@ -1413,7 +1413,7 @@ class TestBuildVAEGraph:
         config = self._vae_config()
         module = AutoencoderKLModel(config)
         task = VAETask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
 
         assert "encoder" in pkg
         assert "decoder" in pkg
@@ -1437,7 +1437,7 @@ class TestBuildVAEGraph:
         config = self._vae_config()
         module = AutoencoderKLModel(config)
         task = VAETask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["decoder"]
 
         init_names = list(model.graph.initializers)
@@ -1458,7 +1458,7 @@ class TestBuildAudioGraph:
         config = _base_config()
         module = Wav2Vec2Model(config)
         task = AudioFeatureExtractionTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         assert model.graph is not None
@@ -1475,7 +1475,7 @@ class TestBuildAudioGraph:
         config = _base_config()
         module = Wav2Vec2Model(config)
         task = AudioFeatureExtractionTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         init_names = list(model.graph.initializers)
@@ -1493,7 +1493,7 @@ class TestBuildAudioGraph:
         for model_type in ("hubert", "wavlm", "musicgen", "seamless_m4t", "speecht5"):
             model_cls = registry.get(model_type)
             module = model_cls(config)
-            pkg = task.build(module, config, opset_version=23)
+            pkg = task.build(module, config)
             model = pkg["model"]
             assert model.graph is not None, f"{model_type} graph should build"
 
@@ -1532,7 +1532,7 @@ class TestBuildUNetGraph:
         config = self._unet_config()
         module = UNet2DConditionModel(config)
         task = DenoisingTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         assert model.graph is not None
@@ -1551,7 +1551,7 @@ class TestBuildUNetGraph:
         config = self._unet_config()
         module = UNet2DConditionModel(config)
         task = DenoisingTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         init_names = list(model.graph.initializers)
@@ -1584,7 +1584,7 @@ class TestBuildDiTGraph:
         )
         module = DiTTransformer2DModel(config)
         task = DenoisingTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         assert model.graph is not None
@@ -1615,7 +1615,7 @@ class TestBuildControlNetGraph:
         )
         module = ControlNetModel(config)
         task = ControlNetTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         assert model.graph is not None
@@ -1648,7 +1648,7 @@ class TestBuildVideoVAEGraph:
         )
         module = VideoAutoencoderModel(config)
         task = VAETask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["decoder"]
 
         assert model.graph is not None
@@ -1685,7 +1685,7 @@ class TestBuildSD3Graph:
         )
         module = SD3Transformer2DModel(config)
         task = DenoisingTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         assert model.graph is not None
@@ -1717,7 +1717,7 @@ class TestBuildFluxGraph:
         )
         module = FluxTransformer2DModel(config)
         task = DenoisingTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         assert model.graph is not None
@@ -1738,7 +1738,7 @@ class TestBuildAdapterGraph:
         config = T2IAdapterConfig(in_channels=3, channels=(32, 64), num_res_blocks=1)
         module = T2IAdapterModel(config)
         task = AdapterTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         assert model.graph is not None
@@ -1754,7 +1754,7 @@ class TestBuildAdapterGraph:
         config = IPAdapterConfig(image_embed_dim=32, cross_attention_dim=64, num_tokens=4)
         module = IPAdapterModel(config)
         task = AdapterTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         assert model.graph is not None
@@ -1784,7 +1784,7 @@ class TestBuildQwenImageGraph:
         )
         module = QwenImageTransformer2DModel(config)
         task = DenoisingTask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
         model = pkg["model"]
 
         assert model.graph is not None
@@ -1808,7 +1808,7 @@ class TestBuildQwenImageGraph:
         )
         module = AutoencoderKLQwenImageModel(config)
         task = QwenImageVAETask()
-        pkg = task.build(module, config, opset_version=23)
+        pkg = task.build(module, config)
 
         enc = pkg["encoder"]
         assert enc.graph is not None

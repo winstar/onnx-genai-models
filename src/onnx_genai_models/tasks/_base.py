@@ -15,10 +15,11 @@ import onnx_genai_models
 from onnx_genai_models._configs import BaseModelConfig
 from onnx_genai_models._model_package import ModelPackage
 
+OPSET_VERSION = 23
+
 
 def _make_graph(
     inputs: list[ir.Value],
-    opset_version: int,
     name: str = "main_graph",
 ) -> tuple[ir.Graph, GraphBuilder]:
     """Create an empty graph and its builder.
@@ -31,7 +32,7 @@ def _make_graph(
         [],
         nodes=[],
         name=name,
-        opset_imports={"": opset_version},
+        opset_imports={"": OPSET_VERSION},
     )
     return graph, GraphBuilder(graph)
 
@@ -105,7 +106,6 @@ class ModelTask(ABC):
         self,
         module: nn.Module,
         config: BaseModelConfig,
-        opset_version: int = 23,
     ) -> ModelPackage:
         """Build a :class:`ModelPackage` for this task.
 
@@ -116,7 +116,6 @@ class ModelTask(ABC):
         Args:
             module: The onnxscript.nn.Module to wire into the graph.
             config: Architecture configuration.
-            opset_version: ONNX opset version.
 
         Returns:
             A :class:`ModelPackage` containing the built model(s).

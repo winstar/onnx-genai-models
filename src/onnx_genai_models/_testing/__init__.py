@@ -9,9 +9,10 @@ import onnx_ir as ir
 from onnxscript._internal.builder import GraphBuilder
 
 from onnx_genai_models._configs import ArchitectureConfig
+from onnx_genai_models.tasks._base import OPSET_VERSION
 
 
-def create_test_builder(opset_version: int = 23):
+def create_test_builder():
     """Create a GraphBuilder with a fresh graph for testing.
 
     Returns:
@@ -22,7 +23,7 @@ def create_test_builder(opset_version: int = 23):
         [],
         nodes=[],
         name="test_graph",
-        opset_imports={"": opset_version},
+        opset_imports={"": OPSET_VERSION},
     )
     builder = GraphBuilder(graph)
     op = builder.op

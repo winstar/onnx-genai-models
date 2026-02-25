@@ -21,7 +21,6 @@ class ControlNetTask:
         self,
         module,
         config: ControlNetConfig,
-        opset_version: int = 23,
     ) -> ModelPackage:
         sample = ir.Value(
             name="sample",
@@ -47,7 +46,7 @@ class ControlNetTask:
         )
 
         graph, builder = _make_graph(
-            [sample, timestep, encoder_hidden_states, controlnet_cond], opset_version
+            [sample, timestep, encoder_hidden_states, controlnet_cond]
         )
         op = builder.op
 

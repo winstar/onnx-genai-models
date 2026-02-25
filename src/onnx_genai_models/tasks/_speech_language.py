@@ -43,15 +43,14 @@ class SpeechLanguageTask(ModelTask):
         self,
         module: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int = 23,
     ) -> ModelPackage:
         models: dict[str, ir.Model] = {}
 
         models["audio_encoder"] = self._build_audio_encoder(
-            module.audio_tower, config, opset_version
+            module.audio_tower, config
         )
-        models["embedding"] = self._build_embedding(module.embedding, config, opset_version)
-        models["decoder"] = self._build_decoder(module.decoder, config, opset_version)
+        models["embedding"] = self._build_embedding(module.embedding, config)
+        models["decoder"] = self._build_decoder(module.decoder, config)
 
         return ModelPackage(models, config=config)
 
@@ -59,7 +58,6 @@ class SpeechLanguageTask(ModelTask):
         self,
         audio_encoder: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int,
     ) -> ir.Model:
         """Build audio encoder: mel (batch, n_mels, time) → audio features."""
         batch = ir.SymbolicDim("batch")
@@ -72,7 +70,7 @@ class SpeechLanguageTask(ModelTask):
             type=ir.TensorType(config.dtype),
         )
 
-        graph, builder = _make_graph([input_features], opset_version, name="audio_encoder")
+        graph, builder = _make_graph([input_features], name="audio_encoder")
         audio_features = audio_encoder(builder.op, input_features)
 
         audio_features.name = "audio_features"
@@ -83,7 +81,6 @@ class SpeechLanguageTask(ModelTask):
         self,
         embedding: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int,
     ) -> ir.Model:
         """Build embedding: input_ids + audio_features → inputs_embeds."""
         batch = ir.SymbolicDim("batch")
@@ -107,7 +104,7 @@ class SpeechLanguageTask(ModelTask):
         )
 
         graph, builder = _make_graph(
-            [input_ids, audio_features], opset_version, name="embedding"
+            [input_ids, audio_features], name="embedding"
         )
         inputs_embeds = embedding(
             builder.op,
@@ -123,7 +120,6 @@ class SpeechLanguageTask(ModelTask):
         self,
         decoder: nn.Module,
         config: ArchitectureConfig,
-        opset_version: int,
     ) -> ir.Model:
         """Build decoder with MRoPE 3D position_ids."""
         batch = ir.SymbolicDim("batch")
@@ -159,7 +155,7 @@ class SpeechLanguageTask(ModelTask):
         )
         graph_inputs.extend(kv_inputs)
 
-        graph, builder = _make_graph(graph_inputs, opset_version, name="decoder")
+        graph, builder = _make_graph(graph_inputs, name="decoder")
         logits, present_key_values = decoder(
             builder.op,
             inputs_embeds=inputs_embeds,
