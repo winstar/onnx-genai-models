@@ -1747,3 +1747,90 @@ def test_qwen35_moe_prefill_logits_match():
     hf_model.eval()
 
     _build_and_compare_qwen35(hf_model, tc, models.Qwen35MoECausalLMModel)
+
+
+# ---------------------------------------------------------------------------
+# Qwen3-Coder-Next (hybrid DeltaNet + attention + MoE) integration tests
+#
+# Requires transformers >= 5.2.0 (qwen3_next modeling).
+# Uses random-weight pattern since the model is 80B total params.
+# ---------------------------------------------------------------------------
+
+
+def _build_and_compare_qwen3_next(hf_model, config, onnx_module_cls):
+    """Build ONNX model, load HF random weights, compare logits."""
+    import onnx_ir as ir
+
+    from onnx_genai_models import build_from_module
+    from onnx_genai_models._exporter import apply_weights
+
+    arch_config = ArchitectureConfig.from_transformers(config)
+    arch_config.dtype = ir.DataType.FLOAT
+    onnx_module = onnx_module_cls(arch_config)
+    pkg = build_from_module(onnx_module, arch_config, task="text-generation")
+    onnx_model = pkg["model"]
+
+    # Apply HF random weights
+    state_dict = dict(hf_model.state_dict())
+    preprocessed = onnx_module.preprocess_weights(state_dict)
+    apply_weights(onnx_model, preprocessed)
+
+    # Single-token decode (DeltaNet layers don't support longer prefill)
+    rng = np.random.default_rng(42)
+    seq_len = 1
+    input_ids = rng.integers(0, arch_config.vocab_size, size=(1, seq_len)).astype(np.int64)
+    attention_mask = np.ones((1, seq_len), dtype=np.int64)
+    position_ids = np.arange(seq_len, dtype=np.int64)[np.newaxis, :]
+
+    # HF forward
+    with torch.no_grad():
+        out = hf_model(
+            torch.from_numpy(input_ids),
+            attention_mask=torch.from_numpy(attention_mask),
+            position_ids=torch.from_numpy(position_ids),
+        )
+        hf_logits = out.logits.numpy()
+
+    # ONNX forward
+    feeds = {
+        "input_ids": input_ids,
+        "attention_mask": attention_mask,
+        "position_ids": position_ids,
+    }
+    kv_shape = (1, arch_config.num_key_value_heads, 0, arch_config.head_dim)
+    for inp in onnx_model.graph.inputs:
+        name = inp.name
+        if name in feeds:
+            continue
+        if name.endswith((".key", ".value")):
+            feeds[name] = np.zeros(kv_shape, dtype=np.float32)
+
+    session = OnnxModelSession(onnx_model)
+    onnx_outputs = session.run(feeds)
+    session.close()
+
+    assert_logits_close(onnx_outputs["logits"], hf_logits, rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.integration
+def test_qwen3_next_prefill_logits_match():
+    """Qwen3-Coder-Next (hybrid DeltaNet + attention + MoE) vs HuggingFace."""
+    try:
+        from transformers.models.qwen3_next.modeling_qwen3_next import (
+            Qwen3NextForCausalLM,
+        )
+    except (ImportError, ModuleNotFoundError):
+        pytest.skip("Qwen3-Next requires transformers >= 5.2.0")
+
+    c = transformers.AutoConfig.from_pretrained("Qwen/Qwen3-Coder-Next")
+    # Reduce to 4 layers (3 DeltaNet + 1 full attention) with tiny MoE
+    c.num_hidden_layers = 4
+    c.num_experts = 4
+    c.num_experts_per_tok = 2
+
+    hf_model = Qwen3NextForCausalLM._from_config(c, dtype=torch.float32)
+    hf_model.eval()
+
+    _build_and_compare_qwen3_next(
+        hf_model, c, models.Qwen3NextCausalLMModel
+    )
