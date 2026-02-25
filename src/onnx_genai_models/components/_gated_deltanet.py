@@ -33,6 +33,31 @@ from onnx_genai_models.components._common import Linear
 from onnx_genai_models.components._rms_norm import GatedRMSNorm
 
 
+class _DepthwiseConv1d(nn.Module):
+    """Depthwise 1D convolution (no bias).
+
+    Wraps a single ``weight`` parameter so that HuggingFace weight names
+    (``conv1d.weight``) automatically align with ONNX initializer names.
+    """
+
+    def __init__(self, channels: int, kernel_size: int):
+        super().__init__()
+        self.weight = nn.Parameter([channels, 1, kernel_size])
+        self._kernel_size = kernel_size
+        self._channels = channels
+
+    def forward(self, op: builder.OpBuilder, x):
+        # x: [batch, channels, seq_len]
+        return op.Conv(
+            x,
+            self.weight,
+            kernel_shape=[self._kernel_size],
+            strides=[1],
+            pads=[0, 0],
+            group=self._channels,
+        )
+
+
 class GatedDeltaNet(nn.Module):
     """Gated DeltaNet linear attention layer.
 
@@ -70,8 +95,7 @@ class GatedDeltaNet(nn.Module):
         self.in_proj_a = Linear(self.hidden_size, self.num_v_heads, bias=False)
 
         # Causal depthwise Conv1D
-        # Shape: (conv_dim, 1, kernel_size) — depthwise conv
-        self.conv1d_weight = nn.Parameter([self.conv_dim, 1, self.conv_kernel_size])
+        self.conv1d = _DepthwiseConv1d(self.conv_dim, self.conv_kernel_size)
 
         # Learnable parameters for decay computation
         # dt_bias: (num_v_heads,) — time-step bias
@@ -139,14 +163,7 @@ class GatedDeltaNet(nn.Module):
 
         # Apply depthwise conv: weight is (conv_dim, 1, kernel_size)
         # conv_input: (batch, conv_dim, kernel_size) → pad=0, no need for padding
-        conv_out = op.Conv(
-            conv_input,
-            self.conv1d_weight,
-            kernel_shape=[self.conv_kernel_size],
-            strides=[1],
-            pads=[0, 0],
-            group=self.conv_dim,
-        )
+        conv_out = self.conv1d(op, conv_input)
         # conv_out: (batch, conv_dim, 1) — single output position
 
         # Apply SiLU activation

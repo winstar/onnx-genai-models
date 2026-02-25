@@ -29,7 +29,6 @@ ort_genai = pytest.importorskip("onnxruntime_genai")
 # ---------------------------------------------------------------------------
 
 
-
 def _write_genai_config(config, output_dir: str, *, model_type: str = "qwen2_5_vl") -> None:
     """Write a minimal genai_config.json for a VL 3-model split.
 

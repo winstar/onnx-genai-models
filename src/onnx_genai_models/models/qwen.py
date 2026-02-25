@@ -1053,14 +1053,14 @@ class Qwen35CausalLMModel(nn.Module):
 
         Handles:
         - Weight tying (``tie_word_embeddings``)
-        - Dropping multi-token prediction keys (``mtp_*``)
-        - Renaming ``linear_attn.conv1d.weight`` → ``linear_attn.conv1d_weight``
+        - Dropping multi-token prediction (MTP) keys (``mtp_*``):
+          MTP heads are auxiliary decoding heads used only during
+          HuggingFace training; they are not needed for inference.
         """
         cleaned: dict[str, torch.Tensor] = {}
         for key, value in state_dict.items():
             if key.startswith("mtp_"):
                 continue
-            key = key.replace("linear_attn.conv1d.weight", "linear_attn.conv1d_weight")
             cleaned[key] = value
 
         if self.config.tie_word_embeddings:
@@ -1321,9 +1321,10 @@ class Qwen35MoECausalLMModel(nn.Module):
         """Preprocess HuggingFace state dict for Qwen3.5-MoE.
 
         Handles:
-        - Dropping multi-token prediction keys (``mtp_*``)
+        - Dropping multi-token prediction (MTP) keys (``mtp_*``):
+          MTP heads are auxiliary decoding heads used only during
+          HuggingFace training; they are not needed for inference.
         - Weight tying (``tie_word_embeddings``)
-        - Renaming ``linear_attn.conv1d.weight`` → ``linear_attn.conv1d_weight``
         - Unpacking fused expert weights (``experts.gate_up_proj``,
           ``experts.down_proj``) into per-expert tensors
         """
@@ -1331,7 +1332,6 @@ class Qwen35MoECausalLMModel(nn.Module):
         for key, value in state_dict.items():
             if key.startswith("mtp_"):
                 continue
-            key = key.replace("linear_attn.conv1d.weight", "linear_attn.conv1d_weight")
 
             # Unpack fused expert weights into per-expert tensors
             if key.endswith(".mlp.experts.gate_up_proj"):
@@ -1413,12 +1413,11 @@ class Qwen35VL3ModelCausalLMModel(nn.Module):
         """
         renamed: dict[str, torch.Tensor] = {}
         for key, value in state_dict.items():
-            # Drop multi-token prediction keys
+            # Drop multi-token prediction (MTP) keys: MTP heads are
+            # auxiliary decoding heads used only during HuggingFace
+            # training; they are not needed for inference.
             if key.startswith("mtp_"):
                 continue
-
-            # Rename conv1d module weight to flat parameter
-            key = key.replace("linear_attn.conv1d.weight", "linear_attn.conv1d_weight")
 
             stripped = key
             if stripped.startswith("model."):
@@ -1483,9 +1482,9 @@ class Qwen35VLDecoderModel(nn.Module):
         """Route language_model weights for standalone decoder build."""
         renamed: dict[str, torch.Tensor] = {}
         for key, value in state_dict.items():
+            # Drop MTP heads (training-only auxiliary decoders)
             if key.startswith("mtp_"):
                 continue
-            key = key.replace("linear_attn.conv1d.weight", "linear_attn.conv1d_weight")
             stripped = key
             if stripped.startswith("model."):
                 stripped = stripped[len("model.") :]
