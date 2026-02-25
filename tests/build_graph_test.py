@@ -1819,3 +1819,120 @@ class TestBuildQwenImageGraph:
         assert dec.graph is not None
         assert "latent_sample" in {inp.name for inp in dec.graph.inputs}
         assert "sample" in {out.name for out in dec.graph.outputs}
+
+
+class TestBuildCodecGraph:
+    """Verify codec tokenizer (Qwen3-TTS-Tokenizer-12Hz) graph construction."""
+
+    @staticmethod
+    def _codec_config():
+        from onnx_genai_models._configs import (
+            ArchitectureConfig,
+            CodecDecoderConfig,
+            CodecEncoderConfig,
+        )
+
+        return ArchitectureConfig(
+            # Use decoder's transformer dims as top-level (from exporter)
+            hidden_size=32,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            num_key_value_heads=4,
+            head_dim=8,
+            intermediate_size=64,
+            vocab_size=256,
+            max_position_embeddings=128,
+            rms_norm_eps=1e-5,
+            codec_decoder=CodecDecoderConfig(
+                codebook_dim=32,
+                codebook_size=64,
+                latent_dim=64,
+                hidden_size=32,
+                intermediate_size=64,
+                num_hidden_layers=2,
+                num_attention_heads=4,
+                num_key_value_heads=4,
+                head_dim=8,
+                rms_norm_eps=1e-5,
+                rope_theta=10000.0,
+                max_position_embeddings=128,
+                decoder_dim=96,
+                num_quantizers=4,
+                upsample_rates=[2, 2, 2, 2],
+                upsampling_ratios=[2, 2],
+            ),
+            codec_encoder=CodecEncoderConfig(
+                codebook_dim=16,
+                codebook_size=64,
+                hidden_size=32,
+                intermediate_size=128,
+                num_hidden_layers=2,
+                num_attention_heads=4,
+                num_key_value_heads=4,
+                head_dim=8,
+                rope_theta=10000.0,
+                max_position_embeddings=128,
+                num_quantizers=8,
+                num_semantic_quantizers=1,
+            ),
+        )
+
+    def test_package_builds_2_models(self):
+        """Build codec tokenizer and verify 2-model package."""
+        from onnx_genai_models.models.qwen3_tts_tokenizer import (
+            Qwen3TTSTokenizerV2Model,
+        )
+        from onnx_genai_models.tasks import CodecTask
+
+        config = self._codec_config()
+        module = Qwen3TTSTokenizerV2Model(config)
+        pkg = build_from_module(module, config, task=CodecTask())
+
+        assert "decoder" in pkg
+        assert "encoder" in pkg
+
+    def test_decoder_io(self):
+        """Verify decoder: codes → waveform."""
+        from onnx_genai_models.models.qwen3_tts_tokenizer import (
+            Qwen3TTSTokenizerV2Model,
+        )
+        from onnx_genai_models.tasks import CodecTask
+
+        config = self._codec_config()
+        module = Qwen3TTSTokenizerV2Model(config)
+        pkg = build_from_module(module, config, task=CodecTask())
+        decoder = pkg["decoder"]
+
+        input_names = {inp.name for inp in decoder.graph.inputs}
+        assert "codes" in input_names
+
+        output_names = {out.name for out in decoder.graph.outputs}
+        assert "waveform" in output_names
+
+    def test_encoder_io(self):
+        """Verify encoder: waveform → codes."""
+        from onnx_genai_models.models.qwen3_tts_tokenizer import (
+            Qwen3TTSTokenizerV2Model,
+        )
+        from onnx_genai_models.tasks import CodecTask
+
+        config = self._codec_config()
+        module = Qwen3TTSTokenizerV2Model(config)
+        pkg = build_from_module(module, config, task=CodecTask())
+        encoder = pkg["encoder"]
+
+        input_names = {inp.name for inp in encoder.graph.inputs}
+        assert "waveform" in input_names
+
+        output_names = {out.name for out in encoder.graph.outputs}
+        assert "codes" in output_names
+
+    def test_registry_lookup(self):
+        """Verify qwen3_tts_tokenizer_12hz is registered with codec task."""
+        model_cls = registry.get("qwen3_tts_tokenizer_12hz")
+        from onnx_genai_models.models.qwen3_tts_tokenizer import (
+            Qwen3TTSTokenizerV2Model,
+        )
+
+        assert model_cls is Qwen3TTSTokenizerV2Model
+        assert _default_task_for_model("qwen3_tts_tokenizer_12hz") == "codec"

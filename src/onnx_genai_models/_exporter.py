@@ -414,6 +414,12 @@ def _create_default_registry() -> ModelRegistry:
 
     reg.register("qwen3_tts", Qwen3TTSForConditionalGeneration)
 
+    from onnx_genai_models.models.qwen3_tts_tokenizer import (
+        Qwen3TTSTokenizerV2Model,
+    )
+
+    reg.register("qwen3_tts_tokenizer_12hz", Qwen3TTSTokenizerV2Model, task="codec")
+
     # --- Encoder-only ---
     for name in (
         "albert",
@@ -974,6 +980,14 @@ def build(
         thinker = hf_config.thinker_config
         if hasattr(thinker, "text_config"):
             hf_config = thinker.text_config
+    elif hasattr(hf_config, "decoder_config") and model_type == "qwen3_tts_tokenizer_12hz":
+        # Codec tokenizer: use decoder_config as the primary config source
+        dc = hf_config.decoder_config
+        if isinstance(dc, dict):
+            dc = type("DC", (), {**dc, "model_type": model_type})()
+        else:
+            dc.model_type = model_type
+        hf_config = dc
     elif hasattr(hf_config, "text_config"):
         hf_config = hf_config.text_config
 

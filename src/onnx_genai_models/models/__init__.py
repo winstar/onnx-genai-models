@@ -121,6 +121,11 @@ from onnx_genai_models.models.qwen3_tts import (
     Qwen3TTSSpeakerEncoderModel,
     Qwen3TTSTalkerDecoderModel,
 )
+from onnx_genai_models.models.qwen3_tts_tokenizer import (
+    Qwen3TTSCodecDecoderModel,
+    Qwen3TTSCodecEncoderModel,
+    Qwen3TTSTokenizerV2Model,
+)
 from onnx_genai_models.models.qwen35 import (
     Qwen35CausalLMModel,
     Qwen35MoECausalLMModel,

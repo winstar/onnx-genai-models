@@ -128,6 +128,7 @@ SUPPORTED_ARCHITECTURES = {
     "qwen3_tts",
     "qwen3_tts_talker",
     "qwen3_tts_talker_code_predictor",
+    "qwen3_tts_tokenizer_12hz",
     "qwen3_vl",
     "qwen3_vl_text",
     "roberta",
@@ -222,6 +223,50 @@ class VisionConfig:
     image_crop_size: int | None = None
     # LoRA config
     lora: dict | None = None
+
+
+@dataclasses.dataclass
+class CodecDecoderConfig:
+    """Configuration for the codec decoder (codes → waveform)."""
+
+    codebook_dim: int = 512
+    codebook_size: int = 2048
+    latent_dim: int = 1024
+    hidden_size: int = 512
+    intermediate_size: int = 1024
+    num_hidden_layers: int = 8
+    num_attention_heads: int = 16
+    num_key_value_heads: int = 16
+    head_dim: int = 64
+    rms_norm_eps: float = 1e-5
+    rope_theta: float = 10000.0
+    max_position_embeddings: int = 8000
+    decoder_dim: int = 1536
+    num_quantizers: int = 16
+    upsample_rates: list[int] = dataclasses.field(
+        default_factory=lambda: [8, 5, 4, 3]
+    )
+    upsampling_ratios: list[int] = dataclasses.field(
+        default_factory=lambda: [2, 2]
+    )
+
+
+@dataclasses.dataclass
+class CodecEncoderConfig:
+    """Configuration for the codec encoder (waveform → codes)."""
+
+    codebook_dim: int = 256
+    codebook_size: int = 2048
+    hidden_size: int = 512
+    intermediate_size: int = 2048
+    num_hidden_layers: int = 8
+    num_attention_heads: int = 8
+    num_key_value_heads: int = 8
+    head_dim: int = 64
+    rope_theta: float = 10000.0
+    max_position_embeddings: int = 8000
+    num_quantizers: int = 32
+    num_semantic_quantizers: int = 1
 
 
 @dataclasses.dataclass
@@ -450,6 +495,8 @@ class ArchitectureConfig(BaseModelConfig):
     vision: VisionConfig | None = None
     audio: AudioConfig | None = None
     tts: TTSConfig | None = None
+    codec_decoder: CodecDecoderConfig | None = None
+    codec_encoder: CodecEncoderConfig | None = None
 
     @classmethod
     def from_transformers(cls, config, parent_config=None) -> ArchitectureConfig:
@@ -887,6 +934,61 @@ class ArchitectureConfig(BaseModelConfig):
                 )
 
             options["tts"] = TTSConfig(**tts_fields)
+
+        # Codec tokenizer config (Qwen3-TTS-Tokenizer-12Hz)
+        codec_source = parent_config or config
+        hf_decoder_cfg = getattr(codec_source, "decoder_config", None)
+        hf_encoder_cfg = getattr(codec_source, "encoder_config", None)
+        if hf_decoder_cfg is not None and model_type == "qwen3_tts_tokenizer_12hz":
+            dc = (
+                hf_decoder_cfg
+                if not isinstance(hf_decoder_cfg, dict)
+                else type("DC", (), hf_decoder_cfg)()
+            )
+            options["codec_decoder"] = CodecDecoderConfig(
+                codebook_dim=getattr(dc, "codebook_dim", 512),
+                codebook_size=getattr(dc, "codebook_size", 2048),
+                latent_dim=getattr(dc, "latent_dim", 1024),
+                hidden_size=getattr(dc, "hidden_size", 512),
+                intermediate_size=getattr(dc, "intermediate_size", 1024),
+                num_hidden_layers=getattr(dc, "num_hidden_layers", 8),
+                num_attention_heads=getattr(dc, "num_attention_heads", 16),
+                num_key_value_heads=getattr(dc, "num_key_value_heads", 16),
+                head_dim=getattr(dc, "head_dim", 64),
+                rms_norm_eps=getattr(dc, "rms_norm_eps", 1e-5),
+                rope_theta=getattr(dc, "rope_theta", 10000.0),
+                max_position_embeddings=getattr(
+                    dc, "max_position_embeddings", 8000
+                ),
+                decoder_dim=getattr(dc, "decoder_dim", 1536),
+                num_quantizers=getattr(dc, "num_quantizers", 16),
+                upsample_rates=getattr(dc, "upsample_rates", [8, 5, 4, 3]),
+                upsampling_ratios=getattr(dc, "upsampling_ratios", [2, 2]),
+            )
+        if hf_encoder_cfg is not None and model_type == "qwen3_tts_tokenizer_12hz":
+            ec = (
+                hf_encoder_cfg
+                if not isinstance(hf_encoder_cfg, dict)
+                else type("EC", (), hf_encoder_cfg)()
+            )
+            options["codec_encoder"] = CodecEncoderConfig(
+                codebook_dim=getattr(ec, "codebook_dim", 256),
+                codebook_size=getattr(ec, "codebook_size", 2048),
+                hidden_size=getattr(ec, "hidden_size", 512),
+                intermediate_size=getattr(ec, "intermediate_size", 2048),
+                num_hidden_layers=getattr(ec, "num_hidden_layers", 8),
+                num_attention_heads=getattr(ec, "num_attention_heads", 8),
+                num_key_value_heads=getattr(ec, "num_key_value_heads", 8),
+                head_dim=getattr(ec, "head_dim", 64),
+                rope_theta=getattr(ec, "rope_theta", 10000.0),
+                max_position_embeddings=getattr(
+                    ec, "max_position_embeddings", 8000
+                ),
+                num_quantizers=getattr(ec, "num_quantizers", 32),
+                num_semantic_quantizers=getattr(
+                    ec, "num_semantic_quantizers", 1
+                ),
+            )
 
         # Model dtype
         torch_dtype = getattr(config, "dtype", None)
