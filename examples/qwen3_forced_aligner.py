@@ -149,11 +149,11 @@ def run_alignment(
 
     # Step 1: Tokenize text into words and build alignment prompt
     word_list = tokenize_text(text)
-    # Format: <|audio_start|><|audio_pad|><|audio_end|>
-    #         word0<timestamp><timestamp>word1<timestamp><timestamp>...
+    # Format: word0<timestamp><timestamp>word1<timestamp><timestamp>...
+    # Audio tokens (<|audio_start|>, <|audio_pad|>*N, <|audio_end|>)
+    # are added explicitly in prompt_ids below — not via the tokenizer.
     alignment_text = "<timestamp><timestamp>".join(word_list)
     alignment_text += "<timestamp><timestamp>"
-    alignment_text = "<|audio_start|><|audio_pad|><|audio_end|>" + alignment_text
 
     # Step 2: Compute mel spectrogram and run audio encoder
     mel = compute_mel_spectrogram(audio)
@@ -165,9 +165,6 @@ def run_alignment(
     # Step 3: Build full prompt IDs
     # system header + user header + <audio_start> + audio_pad*N + <audio_end>
     # + alignment_text_tokens + user footer + assistant header
-    #
-    # The alignment text already includes <|audio_start|><|audio_pad|>
-    # <|audio_end|> so we encode the full prompt as chat-template.
     text_ids = tokenizer.encode(alignment_text, add_special_tokens=False)
     prompt_ids = (
         [
