@@ -255,7 +255,7 @@ def _check_weights(component_name: str, model: ir.Model) -> None:
         raise ValueError(
             f"Component '{component_name}' has {len(unset)} initializer(s) "
             f"without weights: {examples}{suffix}. "
-            f"Ensure all weights are loaded before saving."
+            f"Ensure all weights are loaded before saving. Check if the preprocess_weights logic is correct."
         )
 
 
