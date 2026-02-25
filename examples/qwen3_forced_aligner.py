@@ -2,14 +2,18 @@
 # Copyright (c) ONNX Project Contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Qwen3-ForcedAligner — speech-text alignment with timestamps.
+"""Qwen3-ForcedAligner — speech-text alignment with ONNX models.
 
-Aligns audio to text, producing per-word or per-character timestamps.
-Supports real-time microphone input or audio files.
+Builds three ONNX models (audio encoder, embedding, decoder) and
+runs forced alignment to produce per-token timestamps.
+
+The ForcedAligner uses the same architecture as Qwen3-ASR but with a
+classification head (``classify_num=5000``) instead of a language model
+head. The classifier output is interpreted as alignment probabilities.
 
 Prerequisites::
 
-    pip install qwen-asr sounddevice soundfile numpy
+    pip install onnx-genai-models[transformers] torchaudio sounddevice
 
 Usage::
 
@@ -18,82 +22,45 @@ Usage::
 
     # Align an audio file
     python examples/qwen3_forced_aligner.py \\
-        --audio path/to/audio.wav \\
-        --text "The quick brown fox jumps."
+        --audio speech.wav --text "The quick brown fox."
 
-    # Continuous mode: record and align repeatedly
-    python examples/qwen3_forced_aligner.py --continuous \\
-        --text "This is a test sentence."
+    # Save ONNX models to disk
+    python examples/qwen3_forced_aligner.py --save-to output/aligner/
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-import threading
 
 import numpy as np
+import transformers
+
+from onnx_genai_models import build
+from onnx_genai_models._testing.ort_inference import OnnxModelSession
+
+# Reuse audio helpers from the ASR example
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
+from qwen3_asr import (  # noqa: E402
+    AUDIO_END_TOKEN_ID,
+    AUDIO_START_TOKEN_ID,
+    AUDIO_TOKEN_ID,
+    SAMPLE_RATE,
+    compute_mel_spectrogram,
+    load_audio_file,
+    record_until_enter,
+)
 
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
 
-MODEL_ID = "Qwen/Qwen3-ASR-0.6B"
-ALIGNER_ID = "Qwen/Qwen3-ForcedAligner-0.6B"
-SAMPLE_RATE = 16000
-MAX_RECORD_SECONDS = 60
+MODEL_ID = "Qwen/Qwen3-ForcedAligner-0.6B"
+MAX_NEW_TOKENS = 512
 
 
 # ---------------------------------------------------------------------------
-# Microphone recording (shared with ASR example)
-# ---------------------------------------------------------------------------
-
-
-def record_until_enter(
-    sample_rate: int = SAMPLE_RATE,
-    max_seconds: int = MAX_RECORD_SECONDS,
-) -> np.ndarray:
-    """Record audio from the default mic until Enter is pressed."""
-    import sounddevice as sd
-
-    chunks: list[np.ndarray] = []
-
-    def callback(indata, frames, time, status):
-        if status:
-            print(f"  [mic] {status}", file=sys.stderr)
-        chunks.append(indata.copy())
-
-    stream = sd.InputStream(
-        samplerate=sample_rate,
-        channels=1,
-        dtype="float32",
-        callback=callback,
-        blocksize=int(sample_rate * 0.1),
-    )
-
-    print("🎤 Recording... Press Enter to stop.")
-    stream.start()
-
-    input_thread = threading.Thread(target=input)
-    input_thread.daemon = True
-    input_thread.start()
-    input_thread.join(timeout=max_seconds)
-
-    stream.stop()
-    stream.close()
-
-    if not chunks:
-        return np.array([], dtype=np.float32)
-
-    audio = np.concatenate(chunks, axis=0).flatten()
-    duration = len(audio) / sample_rate
-    print(f"  Recorded {duration:.1f}s of audio.")
-    return audio
-
-
-# ---------------------------------------------------------------------------
-# Alignment
+# Alignment inference
 # ---------------------------------------------------------------------------
 
 
@@ -104,17 +71,100 @@ def format_timestamp(seconds: float) -> str:
     return f"{minutes:02d}:{secs:06.3f}"
 
 
-def print_alignment(segments: list) -> None:
-    """Pretty-print alignment segments with timestamps."""
-    print("\n┌─────────────────┬─────────────────┬────────────────────┐")
-    print("│  Start          │  End            │  Text              │")
-    print("├─────────────────┼─────────────────┼────────────────────┤")
+def run_alignment(
+    sessions: dict[str, OnnxModelSession],
+    tokenizer,
+    audio: np.ndarray,
+    text: str,
+    config,
+) -> list[dict]:
+    """Run forced alignment: audio + text → timestamped tokens.
+
+    Returns a list of dicts with 'token', 'class_idx', 'timestamp' keys.
+    """
+    batch_size = 1
+
+    # Step 1: Compute mel spectrogram
+    mel = compute_mel_spectrogram(audio)
+    audio_duration = len(audio) / SAMPLE_RATE
+
+    # Step 2: Run audio encoder
+    audio_out = sessions["audio_encoder"].run({"input_features": mel})
+    audio_features = audio_out["audio_features"]
+    num_audio_tokens = audio_features.shape[1]
+    audio_features_2d = audio_features.reshape(-1, audio_features.shape[-1])
+
+    # Step 3: Create input_ids: audio tokens + reference text
+    text_ids = tokenizer.encode(text, add_special_tokens=False)
+    audio_ids = (
+        [AUDIO_START_TOKEN_ID]
+        + [AUDIO_TOKEN_ID] * num_audio_tokens
+        + [AUDIO_END_TOKEN_ID]
+    )
+    input_ids = np.array([audio_ids + text_ids], dtype=np.int64)
+
+    # Step 4: Run embedding model
+    embed_out = sessions["embedding"].run(
+        {"input_ids": input_ids, "audio_features": audio_features_2d}
+    )
+    inputs_embeds = embed_out["inputs_embeds"]
+
+    # Step 5: Run decoder (single forward pass)
+    num_layers = config.num_hidden_layers
+    num_kv_heads = config.num_key_value_heads
+    head_dim = config.head_dim
+
+    past_kv = {}
+    for i in range(num_layers):
+        past_kv[f"past_key_values.{i}.key"] = np.zeros(
+            (batch_size, num_kv_heads, 0, head_dim), dtype=np.float32
+        )
+        past_kv[f"past_key_values.{i}.value"] = np.zeros(
+            (batch_size, num_kv_heads, 0, head_dim), dtype=np.float32
+        )
+
+    seq_len = inputs_embeds.shape[1]
+    pos = np.arange(seq_len, dtype=np.int64)[np.newaxis, :]
+    position_ids = np.stack([pos, pos, pos])  # MRoPE: (3, 1, seq_len)
+
+    out = sessions["decoder"].run({
+        "inputs_embeds": inputs_embeds,
+        "attention_mask": np.ones((batch_size, seq_len), dtype=np.int64),
+        "position_ids": position_ids,
+        **past_kv,
+    })
+
+    # Step 6: Interpret classifier output as timestamps
+    logits = out["logits"]  # (1, seq_len, classify_num)
+    classify_num = logits.shape[-1]
+
+    text_start = len(audio_ids)
+    text_logits = logits[0, text_start:]
+
+    segments = []
+    for i, token_id in enumerate(text_ids):
+        class_idx = int(np.argmax(text_logits[i]))
+        timestamp = (class_idx / classify_num) * audio_duration
+        segments.append({
+            "token": tokenizer.decode([token_id]),
+            "class_idx": class_idx,
+            "timestamp": timestamp,
+        })
+
+    return segments
+
+
+def print_alignment(segments: list[dict]) -> None:
+    """Pretty-print alignment results."""
+    print("\n┌─────────────────┬───────────┬────────────────────┐")
+    print("│  Timestamp      │  Class    │  Token             │")
+    print("├─────────────────┼───────────┼────────────────────┤")
     for seg in segments:
-        start = format_timestamp(seg.get("start", 0))
-        end = format_timestamp(seg.get("end", 0))
-        text = seg.get("text", "")
-        print(f"│  {start:<14} │  {end:<14} │  {text:<17} │")
-    print("└─────────────────┴─────────────────┴────────────────────┘")
+        ts = format_timestamp(seg["timestamp"])
+        cls = str(seg["class_idx"])
+        tok = seg["token"]
+        print(f"│  {ts:<14} │  {cls:<8} │  {tok:<17} │")
+    print("└─────────────────┴───────────┴────────────────────┘")
 
 
 # ---------------------------------------------------------------------------
@@ -124,7 +174,7 @@ def print_alignment(segments: list) -> None:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Qwen3-ForcedAligner: speech-text alignment with timestamps.",
+        description="Qwen3-ForcedAligner: speech-text alignment with ONNX.",
     )
     parser.add_argument(
         "--text",
@@ -134,110 +184,54 @@ def main():
     parser.add_argument(
         "--audio",
         default=None,
-        help="Path or URL to audio file. If omitted, records from mic.",
+        help="Path to audio file. If omitted, records from mic.",
     )
     parser.add_argument(
         "--model",
         default=MODEL_ID,
-        help="ASR model for recognition (default: %(default)s).",
+        help="HuggingFace model ID (default: %(default)s).",
     )
     parser.add_argument(
-        "--aligner",
-        default=ALIGNER_ID,
-        help="ForcedAligner model (default: %(default)s).",
-    )
-    parser.add_argument(
-        "--language",
+        "--save-to",
+        metavar="DIR",
         default=None,
-        help="Force language (e.g. 'English', 'Chinese').",
-    )
-    parser.add_argument(
-        "--continuous",
-        action="store_true",
-        help="Continuously record and align.",
-    )
-    parser.add_argument(
-        "--device",
-        default="cuda:0",
-        help="Device (default: %(default)s).",
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Output alignment as JSON.",
+        help="Save ONNX models to DIR and exit.",
     )
     args = parser.parse_args()
 
-    try:
-        import torch
-        from qwen_asr import Qwen3ASRModel
-    except ImportError:
-        print(
-            "Error: qwen-asr package not found.\n"
-            "Install it with: pip install qwen-asr",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+    # Build 3 ONNX models (auto-detected from model_type)
+    print(f"Building ONNX models from {args.model!r} ...")
+    pkg = build(args.model, dtype="f32", load_weights=not args.save_to)
+    config = pkg.config
 
-    # Load ASR model with ForcedAligner
-    print(f"Loading {args.model} + {args.aligner} ...")
-    model = Qwen3ASRModel.from_pretrained(
-        args.model,
-        dtype=torch.bfloat16,
-        device_map=args.device,
+    if args.save_to:
+        pkg.save(args.save_to, check_weights=False)
+        print(f"Saved to {args.save_to}")
+        return
+
+    print("Creating inference sessions ...")
+    sessions = {
+        name: OnnxModelSession(model) for name, model in pkg.items()
+    }
+
+    tokenizer = transformers.AutoTokenizer.from_pretrained(
+        args.model, trust_remote_code=True
     )
-    print("Models loaded.\n")
 
-    def do_align(audio_input):
-        results = model.transcribe(
-            audio=audio_input,
-            language=args.language,
-            forced_aligner=args.aligner,
-            forced_aligner_kwargs={
-                "device_map": args.device,
-                "dtype": torch.bfloat16,
-            },
-            text=args.text,
-        )
-        return results[0]
+    print("Ready.\n")
 
     if args.audio:
-        print(f"Aligning: {args.audio}")
-        print(f"Text: {args.text!r}")
-        result = do_align(args.audio)
-
-        if args.json:
-            print(json.dumps(result.timestamps, indent=2, ensure_ascii=False))
-        else:
-            print_alignment(result.timestamps)
-    elif args.continuous:
-        print("=== Continuous Alignment Mode (Ctrl+C to exit) ===")
-        print(f"Text: {args.text!r}\n")
-        try:
-            while True:
-                audio = record_until_enter()
-                if len(audio) < SAMPLE_RATE * 0.5:
-                    print("  (too short, skipping)\n")
-                    continue
-                result = do_align((audio, SAMPLE_RATE))
-                if args.json:
-                    print(json.dumps(result.timestamps, indent=2, ensure_ascii=False))
-                else:
-                    print_alignment(result.timestamps)
-                print()
-        except KeyboardInterrupt:
-            print("\nDone.")
+        audio = load_audio_file(args.audio)
+        print(f"Audio: {len(audio)/SAMPLE_RATE:.1f}s")
     else:
         audio = record_until_enter()
         if len(audio) < SAMPLE_RATE * 0.3:
             print("No audio recorded.")
             return
-        print(f"Text: {args.text!r}")
-        result = do_align((audio, SAMPLE_RATE))
-        if args.json:
-            print(json.dumps(result.timestamps, indent=2, ensure_ascii=False))
-        else:
-            print_alignment(result.timestamps)
+
+    print(f"Text: {args.text!r}")
+    segments = run_alignment(sessions, tokenizer, audio, args.text, config)
+    print_alignment(segments)
 
 
 if __name__ == "__main__":

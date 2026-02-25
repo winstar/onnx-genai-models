@@ -32,6 +32,7 @@ __all__ = [
     "QwenImageVAETask",
     "QwenVLTask",
     "Seq2SeqTask",
+    "SpeechLanguageTask",
     "SpeechToTextTask",
     "TASK_REGISTRY",
     "VAETask",
@@ -50,6 +51,7 @@ from onnx_genai_models.tasks._image_classification import ImageClassificationTas
 from onnx_genai_models.tasks._multimodal import MultiModalTask
 from onnx_genai_models.tasks._qwen_image_vae import QwenImageVAETask
 from onnx_genai_models.tasks._seq2seq import Seq2SeqTask
+from onnx_genai_models.tasks._speech_language import SpeechLanguageTask
 from onnx_genai_models.tasks._speech_to_text import SpeechToTextTask
 from onnx_genai_models.tasks._vae import VAETask
 from onnx_genai_models.tasks._vision_language import Qwen3VLVisionLanguageTask
@@ -77,6 +79,7 @@ TASK_REGISTRY: dict[str, type[ModelTask]] = {
     "qwen-vl": QwenVLTask,
     "qwen3-vl-vision-language": Qwen3VLVisionLanguageTask,
     "multimodal": MultiModalTask,
+    "speech-language": SpeechLanguageTask,
     "speech-to-text": SpeechToTextTask,
 }
 

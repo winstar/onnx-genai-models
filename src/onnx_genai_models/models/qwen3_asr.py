@@ -41,9 +41,7 @@ from onnx_genai_models.components._rms_norm import RMSNorm
 from onnx_genai_models.components._rotary_embedding import initialize_rope
 
 
-def _sinusoidal_position_embedding(
-    max_positions: int, d_model: int
-) -> np.ndarray:
+def _sinusoidal_position_embedding(max_positions: int, d_model: int) -> np.ndarray:
     """Compute sinusoidal positional embeddings matching Qwen3-ASR.
 
     Uses log-timescale increments (different from Whisper which uses
@@ -52,17 +50,14 @@ def _sinusoidal_position_embedding(
     channels = d_model
     log_timescale_increment = np.log(10000.0) / (channels // 2 - 1)
     inv_timescales = np.exp(
-        -log_timescale_increment
-        * np.arange(channels // 2, dtype=np.float32)
+        -log_timescale_increment * np.arange(channels // 2, dtype=np.float32)
     )
     scaled_time = (
         np.arange(max_positions, dtype=np.float32)[:, np.newaxis]
         * inv_timescales[np.newaxis, :]
     )
     # Layout: [sin, cos] matching HF SinusoidsPositionEmbedding
-    pe = np.concatenate(
-        [np.sin(scaled_time), np.cos(scaled_time)], axis=1
-    ).astype(np.float32)
+    pe = np.concatenate([np.sin(scaled_time), np.cos(scaled_time)], axis=1).astype(np.float32)
     return pe
 
 
@@ -97,16 +92,25 @@ class Qwen3ASRAudioEncoder(nn.Module):
 
         # 3x Conv2d downsampling: (1, mel, seq) → (dhs, mel//8, seq//8)
         self.conv2d1 = Conv2d(
-            1, downsample_hidden_size,
-            kernel_size=3, stride=2, padding=1,
+            1,
+            downsample_hidden_size,
+            kernel_size=3,
+            stride=2,
+            padding=1,
         )
         self.conv2d2 = Conv2d(
-            downsample_hidden_size, downsample_hidden_size,
-            kernel_size=3, stride=2, padding=1,
+            downsample_hidden_size,
+            downsample_hidden_size,
+            kernel_size=3,
+            stride=2,
+            padding=1,
         )
         self.conv2d3 = Conv2d(
-            downsample_hidden_size, downsample_hidden_size,
-            kernel_size=3, stride=2, padding=1,
+            downsample_hidden_size,
+            downsample_hidden_size,
+            kernel_size=3,
+            stride=2,
+            padding=1,
         )
 
         # Linear projection from flattened conv features to d_model
@@ -116,9 +120,7 @@ class Qwen3ASRAudioEncoder(nn.Module):
         self.conv_out = Linear(conv_out_dim, d_model, bias=False)
 
         # Sinusoidal positional embeddings (frozen)
-        pe_data = _sinusoidal_position_embedding(
-            max_source_positions, d_model
-        )
+        pe_data = _sinusoidal_position_embedding(max_source_positions, d_model)
         self.positional_embedding = nn.Parameter(
             [max_source_positions, d_model],
             name="positional_embedding.positional_embedding",
@@ -128,9 +130,7 @@ class Qwen3ASRAudioEncoder(nn.Module):
         # Encoder transformer layers
         self.layers = nn.ModuleList(
             [
-                Qwen3ASRAudioEncoderLayer(
-                    d_model, encoder_heads, encoder_ffn
-                )
+                Qwen3ASRAudioEncoderLayer(d_model, encoder_heads, encoder_ffn)
                 for _ in range(encoder_layers)
             ]
         )
@@ -164,9 +164,7 @@ class Qwen3ASRAudioEncoder(nn.Module):
         hidden_states = op.Transpose(hidden_states, perm=[0, 3, 1, 2])
         batch_dim = op.Shape(hidden_states, start=0, end=1)
         time_dim = op.Shape(hidden_states, start=1, end=2)
-        new_shape = op.Concat(
-            batch_dim, time_dim, op.Constant(value_ints=[-1]), axis=0
-        )
+        new_shape = op.Concat(batch_dim, time_dim, op.Constant(value_ints=[-1]), axis=0)
         hidden_states = op.Reshape(hidden_states, new_shape)
 
         # Linear projection to d_model
@@ -215,9 +213,7 @@ class Qwen3ASREmbeddingModel(nn.Module):
         self.embed_tokens = Embedding(
             config.vocab_size, config.hidden_size, config.pad_token_id
         )
-        audio_token_id = (
-            config.audio.audio_token_id if config.audio else 151676
-        )
+        audio_token_id = config.audio.audio_token_id if config.audio else 151676
         self._audio_token_id = audio_token_id
 
     def forward(
@@ -243,9 +239,7 @@ class Qwen3ASREmbeddingModel(nn.Module):
         # Pad audio_features with a zero row at index 0 to handle
         # the case where no audio tokens exist in the sequence
         feature_dim = op.Shape(audio_features, start=1, end=2)
-        zero_row_shape = op.Concat(
-            op.Constant(value_ints=[1]), feature_dim, axis=0
-        )
+        zero_row_shape = op.Concat(op.Constant(value_ints=[1]), feature_dim, axis=0)
         zero_row = op.ConstantOfShape(
             zero_row_shape,
             value=ir.tensor(np.zeros(1, dtype=np.float32)),
@@ -257,12 +251,8 @@ class Qwen3ASREmbeddingModel(nn.Module):
         # 1-based indices into padded_features (0 = zero padding row)
         is_audio_int = op.Cast(is_audio, to=7)  # INT64
         # Flatten across batch for cumsum then reshape
-        flat_mask = op.Reshape(
-            is_audio_int, op.Constant(value_ints=[-1])
-        )
-        flat_indices = op.CumSum(
-            flat_mask, op.Constant(value_int=0)
-        )
+        flat_mask = op.Reshape(is_audio_int, op.Constant(value_ints=[-1]))
+        flat_indices = op.CumSum(flat_mask, op.Constant(value_int=0))
         flat_indices = op.Mul(flat_indices, flat_mask)
         # Reshape back to (batch, seq_len)
         indices = op.Reshape(flat_indices, op.Shape(input_ids))
@@ -290,9 +280,7 @@ class Qwen3ASRDecoderModel(nn.Module):
         )
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.rotary_emb = initialize_rope(config)
-        self.lm_head = Linear(
-            config.hidden_size, config.vocab_size, bias=False
-        )
+        self.lm_head = Linear(config.hidden_size, config.vocab_size, bias=False)
 
     def forward(
         self,
@@ -342,7 +330,7 @@ class Qwen3ASRForConditionalGeneration(nn.Module):
     HuggingFace class: ``Qwen3ASRForConditionalGeneration``
     """
 
-    default_task: str = "text-generation"
+    default_task: str = "speech-language"
     category: str = "Speech-to-Text"
     config_class: type = ArchitectureConfig
 
@@ -360,7 +348,8 @@ class Qwen3ASRForConditionalGeneration(nn.Module):
 
         self.embedding = Qwen3ASREmbeddingModel(config)
         self.decoder = Qwen3ASRDecoderModel(
-            config if output_vocab == config.vocab_size
+            config
+            if output_vocab == config.vocab_size
             else dataclasses.replace(config, vocab_size=output_vocab)
         )
 
@@ -409,7 +398,7 @@ class Qwen3ASRForConditionalGeneration(nn.Module):
         for key, value in state_dict.items():
             # Strip thinker. prefix
             if key.startswith("thinker."):
-                key = key[len("thinker."):]
+                key = key[len("thinker.") :]
 
             # Route audio_tower weights
             if key.startswith("audio_tower."):
@@ -423,7 +412,7 @@ class Qwen3ASRForConditionalGeneration(nn.Module):
 
             # Route model.* to appropriate sub-module
             if key.startswith("model."):
-                inner = key[len("model."):]
+                inner = key[len("model.") :]
 
                 # embed_tokens → embedding module
                 if inner.startswith("embed_tokens."):
@@ -431,9 +420,7 @@ class Qwen3ASRForConditionalGeneration(nn.Module):
                     continue
 
                 # layers.N.* and norm.* → decoder module
-                if inner.startswith(
-                    ("layers.", "norm.")
-                ):
+                if inner.startswith(("layers.", "norm.")):
                     cleaned[f"decoder.{inner}"] = value
                     continue
 

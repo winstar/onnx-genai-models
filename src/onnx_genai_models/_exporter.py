@@ -403,8 +403,10 @@ def _create_default_registry() -> ModelRegistry:
         Qwen3ASRForConditionalGeneration,
     )
 
-    reg.register("qwen3_asr", Qwen3ASRForConditionalGeneration)
-    reg.register("qwen3_forced_aligner", Qwen3ASRForConditionalGeneration)
+    reg.register("qwen3_asr", Qwen3ASRForConditionalGeneration, task="speech-language")
+    reg.register(
+        "qwen3_forced_aligner", Qwen3ASRForConditionalGeneration, task="speech-language"
+    )
 
     from onnx_genai_models.models.qwen3_tts import (
         Qwen3TTSForConditionalGeneration,
@@ -412,9 +414,7 @@ def _create_default_registry() -> ModelRegistry:
     )
 
     reg.register("qwen3_tts", Qwen3TTSForConditionalGeneration)
-    reg.register(
-        "qwen3_tts_talker", Qwen3TTSTalkerCausalLMModel
-    )
+    reg.register("qwen3_tts_talker", Qwen3TTSTalkerCausalLMModel)
 
     # --- Encoder-only ---
     for name in (
@@ -956,13 +956,17 @@ def build(
             model_id, trust_remote_code=trust_remote_code
         )
     except (ValueError, OSError):
-        # Not a transformers model — try diffusers pipeline
-        return build_diffusers_pipeline(
-            model_id,
-            dtype=dtype,
-            opset_version=opset_version,
-            load_weights=load_weights,
-        )
+        # AutoConfig failed — the model_type may not be in transformers.
+        # Try loading config.json directly if the model is in our registry.
+        hf_config = _try_load_config_json(model_id)
+        if hf_config is None or hf_config.model_type not in registry:
+            # Not a model we support — try diffusers pipeline
+            return build_diffusers_pipeline(
+                model_id,
+                dtype=dtype,
+                opset_version=opset_version,
+                load_weights=load_weights,
+            )
 
     model_type = hf_config.model_type
     parent_config = hf_config
@@ -1001,6 +1005,59 @@ def build(
         pkg.apply_weights(state_dict)
 
     return pkg
+
+
+def _try_load_config_json(model_id: str):
+    """Try to load config.json directly for models not in transformers.
+
+    Returns a ``PretrainedConfig``-like object with attribute access,
+    or ``None`` if the file cannot be downloaded/parsed.
+    """
+    import json
+
+    from huggingface_hub import hf_hub_download
+
+    try:
+        path = hf_hub_download(repo_id=model_id, filename="config.json")
+    except Exception:
+        return None
+
+    try:
+        with open(path) as f:
+            config_dict = json.load(f)
+    except Exception:
+        return None
+
+    model_type = config_dict.get("model_type")
+    if not model_type:
+        return None
+
+    return _dict_to_pretrained_config(config_dict)
+
+
+def _dict_to_pretrained_config(d: dict):
+    """Recursively convert a dict to a PretrainedConfig with attribute access.
+
+    Nested config dicts (thinker_config, text_config, etc.) are also
+    converted so that ``config.thinker_config.text_config.model_type``
+    works correctly.
+    """
+    import transformers
+
+    config = transformers.PretrainedConfig(**d)
+    # Recursively convert known nested config keys
+    nested_keys = (
+        "thinker_config",
+        "talker_config",
+        "text_config",
+        "audio_config",
+        "vision_config",
+    )
+    for key in nested_keys:
+        val = getattr(config, key, None)
+        if isinstance(val, dict):
+            setattr(config, key, _dict_to_pretrained_config(val))
+    return config
 
 
 def _parallel_download(

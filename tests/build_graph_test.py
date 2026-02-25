@@ -178,29 +178,6 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
     ),
     ("qwen3", {"attn_qk_norm": True}),
     (
-        "qwen3_asr",
-        {
-            "attn_qk_norm": True,
-            "hidden_act": "silu",
-            "rope_scaling": {
-                "rope_type": "default",
-                "mrope_section": [24, 20, 20],
-            },
-            "mrope_interleaved": True,
-            "audio": AudioConfig(
-                d_model=64,
-                encoder_layers=2,
-                encoder_attention_heads=4,
-                encoder_ffn_dim=128,
-                num_mel_bins=128,
-                max_source_positions=256,
-                downsample_hidden_size=32,
-                output_dim=64,
-                audio_token_id=151676,
-            ),
-        },
-    ),
-    (
         "qwen3_tts_talker",
         {
             "attn_qk_norm": True,
@@ -1133,6 +1110,116 @@ class TestBuildGraphWhisper:
         from onnx_genai_models.models.whisper import WhisperForConditionalGeneration
 
         assert model_cls is WhisperForConditionalGeneration
+
+
+class TestBuildGraphQwen3ASR:
+    """Verify Qwen3-ASR 3-model split with SpeechLanguageTask."""
+
+    def _asr_config(self):
+        return _base_config(
+            attn_qk_norm=True,
+            hidden_act="silu",
+            rope_scaling={
+                "rope_type": "default",
+                "mrope_section": [24, 20, 20],
+            },
+            mrope_interleaved=True,
+            audio=AudioConfig(
+                d_model=64,
+                encoder_layers=2,
+                encoder_attention_heads=4,
+                encoder_ffn_dim=128,
+                num_mel_bins=128,
+                max_source_positions=256,
+                downsample_hidden_size=32,
+                output_dim=64,
+                audio_token_id=151676,
+            ),
+        )
+
+    def test_package_builds_3_models(self):
+        """Build Qwen3-ASR and verify 3-model package."""
+        from onnx_genai_models.models.qwen3_asr import (
+            Qwen3ASRForConditionalGeneration,
+        )
+        from onnx_genai_models.tasks import SpeechLanguageTask
+
+        config = self._asr_config()
+        module = Qwen3ASRForConditionalGeneration(config)
+        pkg = build_from_module(module, config, task=SpeechLanguageTask())
+
+        assert "audio_encoder" in pkg
+        assert "embedding" in pkg
+        assert "decoder" in pkg
+
+    def test_audio_encoder_io(self):
+        """Verify audio encoder inputs/outputs."""
+        from onnx_genai_models.models.qwen3_asr import (
+            Qwen3ASRForConditionalGeneration,
+        )
+        from onnx_genai_models.tasks import SpeechLanguageTask
+
+        config = self._asr_config()
+        module = Qwen3ASRForConditionalGeneration(config)
+        pkg = build_from_module(module, config, task=SpeechLanguageTask())
+        encoder = pkg["audio_encoder"]
+
+        input_names = {inp.name for inp in encoder.graph.inputs}
+        assert "input_features" in input_names
+
+        output_names = {out.name for out in encoder.graph.outputs}
+        assert "audio_features" in output_names
+
+    def test_embedding_io(self):
+        """Verify embedding model inputs/outputs."""
+        from onnx_genai_models.models.qwen3_asr import (
+            Qwen3ASRForConditionalGeneration,
+        )
+        from onnx_genai_models.tasks import SpeechLanguageTask
+
+        config = self._asr_config()
+        module = Qwen3ASRForConditionalGeneration(config)
+        pkg = build_from_module(module, config, task=SpeechLanguageTask())
+        embedding = pkg["embedding"]
+
+        input_names = {inp.name for inp in embedding.graph.inputs}
+        assert "input_ids" in input_names
+        assert "audio_features" in input_names
+
+        output_names = {out.name for out in embedding.graph.outputs}
+        assert "inputs_embeds" in output_names
+
+    def test_decoder_io(self):
+        """Verify decoder has MRoPE position_ids and KV cache."""
+        from onnx_genai_models.models.qwen3_asr import (
+            Qwen3ASRForConditionalGeneration,
+        )
+        from onnx_genai_models.tasks import SpeechLanguageTask
+
+        config = self._asr_config()
+        module = Qwen3ASRForConditionalGeneration(config)
+        pkg = build_from_module(module, config, task=SpeechLanguageTask())
+        decoder = pkg["decoder"]
+
+        input_names = {inp.name for inp in decoder.graph.inputs}
+        assert "inputs_embeds" in input_names
+        assert "attention_mask" in input_names
+        assert "position_ids" in input_names
+
+        output_names = {out.name for out in decoder.graph.outputs}
+        assert "logits" in output_names
+        assert "present.0.key" in output_names
+        assert "present.0.value" in output_names
+
+    def test_registry_lookup(self):
+        """Verify qwen3_asr is registered with speech-language task."""
+        model_cls = registry.get("qwen3_asr")
+        from onnx_genai_models.models.qwen3_asr import (
+            Qwen3ASRForConditionalGeneration,
+        )
+
+        assert model_cls is Qwen3ASRForConditionalGeneration
+        assert _default_task_for_model("qwen3_asr") == "speech-language"
 
 
 class TestBuildVAEGraph:
