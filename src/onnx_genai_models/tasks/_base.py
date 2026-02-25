@@ -121,3 +121,99 @@ class ModelTask(ABC):
             A :class:`ModelPackage` containing the built model(s).
         """
         ...
+
+
+def _make_hybrid_cache_inputs(
+    config: BaseModelConfig,
+    dtype: ir.DataType,
+    batch: ir.SymbolicDim,
+    past_seq_len: ir.SymbolicDim,
+    *,
+    prefix: str = "past_key_values",
+) -> tuple[list[ir.Value], list[tuple[ir.Value, ir.Value]]]:
+    """Create cache inputs for hybrid linear/full attention models.
+
+    For ``"full_attention"`` layers, creates standard KV cache inputs
+    ``(batch, num_kv_heads, past_seq_len, head_dim)``.
+
+    For ``"linear_attention"`` (DeltaNet) layers, creates:
+      - conv_state: ``(batch, conv_dim, kernel_size-1)``
+      - recurrent_state: ``(batch, num_v_heads, head_k_dim, head_v_dim)``
+
+    Returns:
+        ``(flat_inputs, state_pairs)`` — same shape as
+        :func:`_make_kv_cache_inputs`.
+    """
+    layer_types = config.layer_types or []
+    flat: list[ir.Value] = []
+    pairs: list[tuple[ir.Value, ir.Value]] = []
+
+    # DeltaNet dimensions from config
+    num_k_heads = config.linear_num_key_heads or 16
+    head_k_dim = config.linear_key_head_dim or 128
+    num_v_heads = config.linear_num_value_heads or 48
+    head_v_dim = config.linear_value_head_dim or 128
+    conv_kernel = config.linear_conv_kernel_dim or 4
+    key_dim = head_k_dim * num_k_heads
+    value_dim = head_v_dim * num_v_heads
+    conv_dim = key_dim * 2 + value_dim
+
+    for i in range(config.num_hidden_layers):
+        ltype = layer_types[i] if i < len(layer_types) else "full_attention"
+
+        if ltype == "linear_attention":
+            conv_state = ir.Value(
+                name=f"{prefix}.{i}.conv_state",
+                shape=ir.Shape([batch, conv_dim, conv_kernel - 1]),
+                type=ir.TensorType(dtype),
+            )
+            rec_state = ir.Value(
+                name=f"{prefix}.{i}.recurrent_state",
+                shape=ir.Shape([batch, num_v_heads, head_k_dim, head_v_dim]),
+                type=ir.TensorType(dtype),
+            )
+            flat.extend([conv_state, rec_state])
+            pairs.append((conv_state, rec_state))
+        else:
+            past_key = ir.Value(
+                name=f"{prefix}.{i}.key",
+                shape=ir.Shape(
+                    [batch, config.num_key_value_heads, past_seq_len, config.head_dim]
+                ),
+                type=ir.TensorType(dtype),
+            )
+            past_value = ir.Value(
+                name=f"{prefix}.{i}.value",
+                shape=ir.Shape(
+                    [batch, config.num_key_value_heads, past_seq_len, config.head_dim]
+                ),
+                type=ir.TensorType(dtype),
+            )
+            flat.extend([past_key, past_value])
+            pairs.append((past_key, past_value))
+
+    return flat, pairs
+
+
+def _register_hybrid_cache_outputs(
+    graph: ir.Graph,
+    present_key_values: list[tuple[ir.Value, ir.Value]],
+    layer_types: list[str],
+    *,
+    prefix: str = "present",
+) -> None:
+    """Name and register hybrid cache outputs on the graph.
+
+    Uses ``.key``/``.value`` for full attention layers and
+    ``.conv_state``/``.recurrent_state`` for linear attention layers.
+    """
+    for i, (state_a, state_b) in enumerate(present_key_values):
+        ltype = layer_types[i] if i < len(layer_types) else "full_attention"
+        if ltype == "linear_attention":
+            state_a.name = f"{prefix}.{i}.conv_state"
+            state_b.name = f"{prefix}.{i}.recurrent_state"
+        else:
+            state_a.name = f"{prefix}.{i}.key"
+            state_b.name = f"{prefix}.{i}.value"
+        graph.outputs.append(state_a)
+        graph.outputs.append(state_b)

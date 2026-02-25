@@ -21,8 +21,6 @@ from __future__ import annotations
 
 import dataclasses
 
-import numpy as np
-import onnx_ir as ir
 import torch
 from onnxscript import nn
 from onnxscript._internal import builder
@@ -147,15 +145,6 @@ class Qwen3NextDecoderLayer(nn.Module):
             config.hidden_size, eps=config.rms_norm_eps
         )
 
-        # Store DeltaNet state shapes for zero-initialisation
-        if self.layer_type == "linear_attention":
-            dn = self.linear_attn
-            self._conv_dim = dn.conv_dim
-            self._conv_kernel_size = dn.conv_kernel_size
-            self._num_v_heads = dn.num_v_heads
-            self._head_k_dim = dn.head_k_dim
-            self._head_v_dim = dn.head_v_dim
-
     def forward(
         self,
         op: builder.OpBuilder,
@@ -168,39 +157,14 @@ class Qwen3NextDecoderLayer(nn.Module):
         hidden_states = self.input_layernorm(op, hidden_states)
 
         if self.layer_type == "linear_attention":
-            # DeltaNet layers use conv + recurrent states instead of KV cache.
-            # For export, we always start from zero state (single-token decode).
-            batch_dim = op.Shape(hidden_states, start=0, end=1)
+            # DeltaNet states are passed through past_key_value as
+            # (conv_state, recurrent_state), same tuple pattern as KV cache
+            conv_state, recurrent_state = past_key_value
 
-            # Zero-initialised conv state: (batch, conv_dim, kernel_size-1)
-            conv_shape = op.Concat(
-                batch_dim,
-                op.Constant(value_ints=[self._conv_dim]),
-                op.Constant(value_ints=[self._conv_kernel_size - 1]),
-                axis=0,
-            )
-            conv_state = op.ConstantOfShape(
-                conv_shape,
-                value=ir.tensor(np.zeros(1, dtype=np.float32)),
-            )
-
-            # Zero-initialised recurrent state: (batch, num_v_heads, k_dim, v_dim)
-            rec_shape = op.Concat(
-                batch_dim,
-                op.Constant(value_ints=[self._num_v_heads]),
-                op.Constant(value_ints=[self._head_k_dim]),
-                op.Constant(value_ints=[self._head_v_dim]),
-                axis=0,
-            )
-            recurrent_state = op.ConstantOfShape(
-                rec_shape,
-                value=ir.tensor(np.zeros(1, dtype=np.float32)),
-            )
-
-            attn_output, _, _ = self.linear_attn(
+            attn_output, new_conv_state, new_recurrent_state = self.linear_attn(
                 op, hidden_states, conv_state, recurrent_state
             )
-            present_key_value = past_key_value
+            present_key_value = (new_conv_state, new_recurrent_state)
         else:
             attn_output, present_key_value = self.self_attn(
                 op,
@@ -291,7 +255,7 @@ class Qwen3NextCausalLMModel(nn.Module):
     HuggingFace class: ``Qwen3NextForCausalLM``
     """
 
-    default_task: str = "text-generation"
+    default_task: str = "hybrid-text-generation"
     category: str = "Mixture of Experts"
     config_class: type = ArchitectureConfig
 

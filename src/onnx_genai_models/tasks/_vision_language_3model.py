@@ -19,8 +19,10 @@ from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models.tasks._base import (
     ModelTask,
     _make_graph,
+    _make_hybrid_cache_inputs,
     _make_kv_cache_inputs,
     _make_model,
+    _register_hybrid_cache_outputs,
     _register_kv_cache_outputs,
 )
 
@@ -277,5 +279,69 @@ class QwenVLTask(VisionLanguageTask):
 
         image_features.name = "image_features"
         graph.outputs.append(image_features)
+
+        return _make_model(graph)
+
+
+class HybridQwenVLTask(QwenVLTask):
+    """Qwen VL 3-model split with hybrid KV + DeltaNet cache.
+
+    Used by Qwen3.5-VL which has mixed ``"full_attention"`` and
+    ``"linear_attention"`` (DeltaNet) layers.  Vision and embedding
+    models are identical to :class:`QwenVLTask`; only the decoder
+    uses hybrid cache inputs/outputs.
+    """
+
+    def _build_decoder(
+        self,
+        decoder: nn.Module,
+        config: ArchitectureConfig,
+    ) -> ir.Model:
+        """Build text decoder with MRoPE 3D position_ids and hybrid cache."""
+        batch = ir.SymbolicDim("batch")
+        seq_len = ir.SymbolicDim("sequence_len")
+        past_seq_len = ir.SymbolicDim("past_sequence_len")
+
+        inputs_embeds = ir.Value(
+            name="inputs_embeds",
+            shape=ir.Shape([batch, seq_len, config.hidden_size]),
+            type=ir.TensorType(config.dtype),
+        )
+        attention_mask = ir.Value(
+            name="attention_mask",
+            shape=ir.Shape([batch, "past_seq_len + seq_len"]),
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+        # MRoPE: 3D position IDs (temporal, height, width)
+        position_ids = ir.Value(
+            name="position_ids",
+            shape=ir.Shape([3, batch, seq_len]),
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+
+        graph_inputs = [inputs_embeds, attention_mask, position_ids]
+
+        cache_inputs, past_key_values = _make_hybrid_cache_inputs(
+            config,
+            config.dtype,
+            batch,
+            past_seq_len,
+        )
+        graph_inputs.extend(cache_inputs)
+
+        graph, graph_builder = _make_graph(graph_inputs, name="decoder")
+        op = graph_builder.op
+
+        logits, present_key_values = decoder(
+            op,
+            inputs_embeds=inputs_embeds,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+        )
+
+        logits.name = "logits"
+        graph.outputs.append(logits)
+        _register_hybrid_cache_outputs(graph, present_key_values, config.layer_types or [])
 
         return _make_model(graph)

@@ -13,8 +13,10 @@ from onnx_genai_models._model_package import ModelPackage
 from onnx_genai_models.tasks._base import (
     ModelTask,
     _make_graph,
+    _make_hybrid_cache_inputs,
     _make_kv_cache_inputs,
     _make_model,
+    _register_hybrid_cache_outputs,
     _register_kv_cache_outputs,
 )
 
@@ -90,5 +92,79 @@ class CausalLMTask(ModelTask):
         logits.name = "logits"
         graph.outputs.append(logits)
         _register_kv_cache_outputs(graph, present_key_values)
+
+        return ModelPackage({"model": _make_model(graph)}, config=config)
+
+
+class HybridCausalLMTask(ModelTask):
+    """Causal LM with hybrid KV cache + DeltaNet recurrent states.
+
+    For models with mixed ``"full_attention"`` and ``"linear_attention"``
+    layers (e.g. Qwen3.5).  Full-attention layers use standard KV cache;
+    linear-attention (DeltaNet) layers carry ``conv_state`` and
+    ``recurrent_state`` tensors instead.
+
+    Inputs (per layer):
+        Full attention:
+          - past_key_values.{i}.key: [batch, num_kv_heads, past_seq_len, head_dim]
+          - past_key_values.{i}.value: [batch, num_kv_heads, past_seq_len, head_dim]
+        Linear attention:
+          - past_key_values.{i}.conv_state: [batch, conv_dim, kernel_size-1]
+          - past_key_values.{i}.recurrent_state: [batch, num_v_heads, k_dim, v_dim]
+
+    Outputs:
+        - logits: FLOAT
+        - present.{i}.{key|value|conv_state|recurrent_state}: FLOAT
+    """
+
+    def build(
+        self,
+        module: nn.Module,
+        config: ArchitectureConfig,
+    ) -> ModelPackage:
+        batch = ir.SymbolicDim("batch")
+        seq_len = ir.SymbolicDim("sequence_len")
+        past_seq_len = ir.SymbolicDim("past_sequence_len")
+
+        input_ids = ir.Value(
+            name="input_ids",
+            shape=ir.Shape([batch, seq_len]),
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+        attention_mask = ir.Value(
+            name="attention_mask",
+            shape=ir.Shape([batch, "past_seq_len + seq_len"]),
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+        position_ids = ir.Value(
+            name="position_ids",
+            shape=ir.Shape([batch, seq_len]),
+            type=ir.TensorType(ir.DataType.INT64),
+        )
+
+        graph_inputs = [input_ids, attention_mask, position_ids]
+
+        cache_inputs, past_key_values = _make_hybrid_cache_inputs(
+            config,
+            config.dtype,
+            batch,
+            past_seq_len,
+        )
+        graph_inputs.extend(cache_inputs)
+
+        graph, builder = _make_graph(graph_inputs)
+        op = builder.op
+
+        logits, present_key_values = module(
+            op,
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+        )
+
+        logits.name = "logits"
+        graph.outputs.append(logits)
+        _register_hybrid_cache_outputs(graph, present_key_values, config.layer_types or [])
 
         return ModelPackage({"model": _make_model(graph)}, config=config)

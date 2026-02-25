@@ -387,8 +387,8 @@ def _create_default_registry() -> ModelRegistry:
     reg.register("qwen3_vl", Qwen3VL3ModelCausalLMModel, task="qwen-vl")
     reg.register("qwen3_vl_single", Qwen3VLCausalLMModel, task="qwen3-vl-vision-language")
     reg.register("qwen3_vl_text", Qwen3VLTextModel)
-    reg.register("qwen3_5", Qwen35VL3ModelCausalLMModel, task="qwen-vl")
-    reg.register("qwen3_5_vl", Qwen35VL3ModelCausalLMModel, task="qwen-vl")
+    reg.register("qwen3_5", Qwen35VL3ModelCausalLMModel, task="hybrid-qwen-vl")
+    reg.register("qwen3_5_vl", Qwen35VL3ModelCausalLMModel, task="hybrid-qwen-vl")
     reg.register("qwen3_5_vl_text", Qwen35VLTextModel)
 
     # --- Speech ---
@@ -692,9 +692,7 @@ def build_diffusers_pipeline(
 
         model_module = module_class(config)
 
-        sub_pkg = build_from_module(
-            model_module, config, task_name
-        )
+        sub_pkg = build_from_module(model_module, config, task_name)
 
         # Flatten sub-package into the top-level package
         if len(sub_pkg) == 1 and "model" in sub_pkg:

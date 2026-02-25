@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import dataclasses
 
-import numpy as np
-import onnx_ir as ir
 import torch
 from onnxscript import nn
 from onnxscript._internal import builder
@@ -63,15 +61,6 @@ class Qwen35DecoderLayer(nn.Module):
             config.hidden_size, eps=config.rms_norm_eps
         )
 
-        # Shapes needed for zero-initialised DeltaNet states
-        if self.layer_type == "linear_attention":
-            dn = self.linear_attn
-            self._conv_dim = dn.conv_dim
-            self._conv_kernel_size = dn.conv_kernel_size
-            self._num_v_heads = dn.num_v_heads
-            self._head_k_dim = dn.head_k_dim
-            self._head_v_dim = dn.head_v_dim
-
     def forward(
         self,
         op: builder.OpBuilder,
@@ -84,35 +73,14 @@ class Qwen35DecoderLayer(nn.Module):
         hidden_states = self.input_layernorm(op, hidden_states)
 
         if self.layer_type == "linear_attention":
-            # Build zero conv_state / recurrent_state from the batch dim
-            batch_dim = op.Shape(hidden_states, start=0, end=1)
+            # DeltaNet states are passed through past_key_value as
+            # (conv_state, recurrent_state), same tuple pattern as KV cache
+            conv_state, recurrent_state = past_key_value
 
-            conv_shape = op.Concat(
-                batch_dim,
-                op.Constant(value_ints=[self._conv_dim]),
-                op.Constant(value_ints=[self._conv_kernel_size - 1]),
-                axis=0,
-            )
-            conv_state = op.ConstantOfShape(
-                conv_shape, value=ir.tensor(np.zeros(1, dtype=np.float32))
-            )
-
-            rec_shape = op.Concat(
-                batch_dim,
-                op.Constant(value_ints=[self._num_v_heads]),
-                op.Constant(value_ints=[self._head_k_dim]),
-                op.Constant(value_ints=[self._head_v_dim]),
-                axis=0,
-            )
-            recurrent_state = op.ConstantOfShape(
-                rec_shape, value=ir.tensor(np.zeros(1, dtype=np.float32))
-            )
-
-            attn_output, _, _ = self.linear_attn(
+            attn_output, new_conv_state, new_recurrent_state = self.linear_attn(
                 op, hidden_states, conv_state, recurrent_state
             )
-            # Return the incoming past_key_value unchanged (dummy pass-through)
-            present_key_value = past_key_value
+            present_key_value = (new_conv_state, new_recurrent_state)
         else:
             attn_output, present_key_value = self.self_attn(
                 op,
@@ -199,12 +167,12 @@ class Qwen35CausalLMModel(nn.Module):
     linear attention layers in a single decoder stack.  The per-layer
     attention type is controlled by ``config.layer_types``.
 
-    Linear attention layers currently operate statelessly (zero-initialised
-    conv and recurrent states); stateful decode support can be added via
-    a custom task.
+    Full attention layers use standard KV cache. DeltaNet layers carry
+    ``conv_state`` and ``recurrent_state`` tensors, managed by
+    :class:`HybridCausalLMTask`.
     """
 
-    default_task: str = "text-generation"
+    default_task: str = "hybrid-text-generation"
     category: str = "Text Generation"
     config_class: type = ArchitectureConfig
 
@@ -346,15 +314,6 @@ class Qwen35MoEDecoderLayer(nn.Module):
             config.hidden_size, eps=config.rms_norm_eps
         )
 
-        # Shapes needed for zero-initialised DeltaNet states
-        if self.layer_type == "linear_attention":
-            dn = self.linear_attn
-            self._conv_dim = dn.conv_dim
-            self._conv_kernel_size = dn.conv_kernel_size
-            self._num_v_heads = dn.num_v_heads
-            self._head_k_dim = dn.head_k_dim
-            self._head_v_dim = dn.head_v_dim
-
     def forward(
         self,
         op: builder.OpBuilder,
@@ -367,35 +326,14 @@ class Qwen35MoEDecoderLayer(nn.Module):
         hidden_states = self.input_layernorm(op, hidden_states)
 
         if self.layer_type == "linear_attention":
-            batch_dim = op.Shape(hidden_states, start=0, end=1)
+            # DeltaNet states are passed through past_key_value as
+            # (conv_state, recurrent_state), same tuple pattern as KV cache
+            conv_state, recurrent_state = past_key_value
 
-            conv_shape = op.Concat(
-                batch_dim,
-                op.Constant(value_ints=[self._conv_dim]),
-                op.Constant(value_ints=[self._conv_kernel_size - 1]),
-                axis=0,
-            )
-            conv_state = op.ConstantOfShape(
-                conv_shape,
-                value=ir.tensor(np.zeros(1, dtype=np.float32)),
-            )
-
-            rec_shape = op.Concat(
-                batch_dim,
-                op.Constant(value_ints=[self._num_v_heads]),
-                op.Constant(value_ints=[self._head_k_dim]),
-                op.Constant(value_ints=[self._head_v_dim]),
-                axis=0,
-            )
-            recurrent_state = op.ConstantOfShape(
-                rec_shape,
-                value=ir.tensor(np.zeros(1, dtype=np.float32)),
-            )
-
-            attn_output, _, _ = self.linear_attn(
+            attn_output, new_conv_state, new_recurrent_state = self.linear_attn(
                 op, hidden_states, conv_state, recurrent_state
             )
-            present_key_value = past_key_value
+            present_key_value = (new_conv_state, new_recurrent_state)
         else:
             attn_output, present_key_value = self.self_attn(
                 op,
@@ -480,7 +418,7 @@ class Qwen35MoECausalLMModel(nn.Module):
     gated by sigmoid.
     """
 
-    default_task: str = "text-generation"
+    default_task: str = "hybrid-text-generation"
     category: str = "Mixture of Experts"
     config_class: type = ArchitectureConfig
 
@@ -580,7 +518,7 @@ class Qwen35VL3ModelCausalLMModel(nn.Module):
     :class:`Qwen35TextModel` (hybrid linear/full attention).
     """
 
-    default_task: str = "qwen-vl"
+    default_task: str = "hybrid-qwen-vl"
     category: str = "Multimodal"
     config_class: type = ArchitectureConfig
 

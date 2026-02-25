@@ -1804,6 +1804,10 @@ def _build_and_compare_qwen3_next(hf_model, config, onnx_module_cls):
             continue
         if name.endswith((".key", ".value")):
             feeds[name] = np.zeros(kv_shape, dtype=np.float32)
+        elif name.endswith((".conv_state", ".recurrent_state")):
+            # Hybrid cache: use shape from the graph input
+            shape = tuple(d if isinstance(d, int) else 0 for d in inp.shape)
+            feeds[name] = np.zeros(shape, dtype=np.float32)
 
     session = OnnxModelSession(onnx_model)
     onnx_outputs = session.run(feeds)

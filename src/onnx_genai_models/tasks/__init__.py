@@ -26,6 +26,8 @@ __all__ = [
     "ControlNetTask",
     "DenoisingTask",
     "FeatureExtractionTask",
+    "HybridCausalLMTask",
+    "HybridQwenVLTask",
     "ImageClassificationTask",
     "ModelTask",
     "MultiModalTask",
@@ -45,9 +47,8 @@ __all__ = [
 
 from onnx_genai_models.tasks._adapter import AdapterTask
 from onnx_genai_models.tasks._audio_feature_extraction import AudioFeatureExtractionTask
-from onnx_genai_models.tasks._base import ModelTask
-from onnx_genai_models.tasks._base import OPSET_VERSION
-from onnx_genai_models.tasks._causal_lm import CausalLMTask
+from onnx_genai_models.tasks._base import OPSET_VERSION, ModelTask
+from onnx_genai_models.tasks._causal_lm import CausalLMTask, HybridCausalLMTask
 from onnx_genai_models.tasks._codec import CodecTask
 from onnx_genai_models.tasks._controlnet import ControlNetTask
 from onnx_genai_models.tasks._denoising import DenoisingTask
@@ -62,6 +63,7 @@ from onnx_genai_models.tasks._tts import TTSTask
 from onnx_genai_models.tasks._vae import VAETask
 from onnx_genai_models.tasks._vision_language import Qwen3VLVisionLanguageTask
 from onnx_genai_models.tasks._vision_language_3model import (
+    HybridQwenVLTask,
     QwenVLTask,
     VisionLanguageTask,
 )
@@ -80,10 +82,12 @@ TASK_REGISTRY: dict[str, type[ModelTask]] = {
     "image-classification": ImageClassificationTask,
     "seq2seq": Seq2SeqTask,
     "text-generation": CausalLMTask,
+    "hybrid-text-generation": HybridCausalLMTask,
     "vae": VAETask,
     "qwen-image-vae": QwenImageVAETask,
     "vision-language": VisionLanguageTask,
     "qwen-vl": QwenVLTask,
+    "hybrid-qwen-vl": HybridQwenVLTask,
     "qwen3-vl-vision-language": Qwen3VLVisionLanguageTask,
     "multimodal": MultiModalTask,
     "speech-language": SpeechLanguageTask,

@@ -313,11 +313,21 @@ class TestBuildGraph:
         output_names = {out.name for out in model.graph.outputs}
         assert "logits" in output_names
 
-        # Check KV cache outputs
+        # Check KV cache / hybrid cache outputs
         num_layers = config.num_hidden_layers
+        layer_types = config.layer_types or []
         for i in range(num_layers):
-            assert f"present.{i}.key" in output_names, f"Missing present.{i}.key"
-            assert f"present.{i}.value" in output_names, f"Missing present.{i}.value"
+            ltype = layer_types[i] if i < len(layer_types) else "full_attention"
+            if ltype == "linear_attention":
+                assert f"present.{i}.conv_state" in output_names, (
+                    f"Missing present.{i}.conv_state"
+                )
+                assert f"present.{i}.recurrent_state" in output_names, (
+                    f"Missing present.{i}.recurrent_state"
+                )
+            else:
+                assert f"present.{i}.key" in output_names, f"Missing present.{i}.key"
+                assert f"present.{i}.value" in output_names, f"Missing present.{i}.value"
 
     def test_graph_has_initializers(self, model_type: str, config_overrides: dict):
         """Verify the graph has initializers (parameters) even without weight values."""
@@ -796,6 +806,14 @@ class TestBuildGraphVisionLanguage:
         assert "logits" in {out.name for out in decoder.graph.outputs}
         assert "inputs_embeds" in {inp.name for inp in decoder.graph.inputs}
 
+        # Verify hybrid cache: linear_attention layer gets conv_state/recurrent_state,
+        # full_attention layer gets key/value
+        output_names = {out.name for out in decoder.graph.outputs}
+        assert "present.0.conv_state" in output_names
+        assert "present.0.recurrent_state" in output_names
+        assert "present.1.key" in output_names
+        assert "present.1.value" in output_names
+
     def test_qwen3_vl_single_model_graph(self):
         """Build Qwen3-VL with single-model Qwen3VLVisionLanguageTask."""
         config = _base_config(
@@ -1222,6 +1240,9 @@ class TestBuildGraphQwen3ASR:
         """
         import numpy as np
 
+        from onnx_genai_models._testing.ort_inference import (
+            OnnxModelSession,
+        )
         from onnx_genai_models.models.qwen3_asr import (
             Qwen3ASRForConditionalGeneration,
         )
@@ -1229,31 +1250,22 @@ class TestBuildGraphQwen3ASR:
             fill_random_weights,
         )
         from onnx_genai_models.tasks import SpeechLanguageTask
-        from onnx_genai_models._testing.ort_inference import (
-            OnnxModelSession,
-        )
 
         config = self._asr_config()
         module = Qwen3ASRForConditionalGeneration(config)
-        pkg = build_from_module(
-            module, config, task=SpeechLanguageTask()
-        )
+        pkg = build_from_module(module, config, task=SpeechLanguageTask())
 
         for model in pkg.values():
             fill_random_weights(model)
 
         # Step 1: Audio encoder — random mel input
         enc_sess = OnnxModelSession(pkg["audio_encoder"])
-        mel = np.random.randn(
-            1, config.audio.num_mel_bins, 100
-        ).astype(np.float32)
+        mel = np.random.randn(1, config.audio.num_mel_bins, 100).astype(np.float32)
         enc_out = enc_sess.run({"input_features": mel})
         audio_features = enc_out["audio_features"]
         num_audio_tokens = audio_features.shape[1]
         # Flatten to 2D: (num_audio_tokens, output_dim)
-        audio_features_2d = audio_features.reshape(
-            -1, audio_features.shape[-1]
-        )
+        audio_features_2d = audio_features.reshape(-1, audio_features.shape[-1])
         enc_sess.close()
 
         # Step 2: Embedding — mix text + audio tokens
@@ -1301,9 +1313,7 @@ class TestBuildGraphQwen3ASR:
         dec_out = decoder_sess.run(
             {
                 "inputs_embeds": inputs_embeds,
-                "attention_mask": np.ones(
-                    (1, seq_len), dtype=np.int64
-                ),
+                "attention_mask": np.ones((1, seq_len), dtype=np.int64),
                 "position_ids": position_ids,
                 **past_kv,
             }
