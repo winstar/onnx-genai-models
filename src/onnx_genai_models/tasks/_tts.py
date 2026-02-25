@@ -54,9 +54,10 @@ class TTSTask(ModelTask):
             module.code_predictor, config
         )
         models["embedding"] = self._build_embedding(module.embedding, config)
-        models["speaker_encoder"] = self._build_speaker_encoder(
-            module.speaker_encoder, config
-        )
+        if module.speaker_encoder is not None:
+            models["speaker_encoder"] = self._build_speaker_encoder(
+                module.speaker_encoder, config
+            )
 
         return ModelPackage(models, config=config)
 
@@ -123,10 +124,19 @@ class TTSTask(ModelTask):
         code_predictor: nn.Module,
         config: ArchitectureConfig,
     ) -> ir.Model:
-        """Build code predictor: talker_hidden + codec_ids → logits + KV cache.
+        """Build code predictor: inputs_embeds → logits + KV cache.
+
+        The generation loop constructs inputs_embeds in **talker_hidden**
+        space (e.g. 2048 for 1.7B, 1024 for 0.6B):
+          - Step 0 (prefill): concat(talker_hidden, talker_embed(code_0))
+            → 2 tokens. Matches HF's code predictor prefill.
+          - Steps 1-14: CP_embed[step-1](code_i) → 1 token.
+            CP codec embeddings are stored in talker_hidden space.
+
+        The model projects to cp_hidden internally via
+        ``small_to_mtp_projection`` (Identity when dims match).
 
         Uses standard 1D RoPE (2D position_ids).
-        Internally handles projection, codec embedding lookup, and lm_head.
         """
         cp_config = Qwen3TTSCodePredictorModel._make_cp_config(config)
 
@@ -134,19 +144,14 @@ class TTSTask(ModelTask):
         seq_len = ir.SymbolicDim("sequence_len")
         past_seq_len = ir.SymbolicDim("past_sequence_len")
 
-        # Talker's last hidden state (zeros for step > 0)
-        talker_hidden = ir.Value(
-            name="talker_hidden",
+        # Pre-embedded input in talker_hidden space (constructed by
+        # generation loop). The model projects to cp_hidden internally.
+        inputs_embeds = ir.Value(
+            name="inputs_embeds",
             shape=ir.Shape([batch, seq_len, config.hidden_size]),
             type=ir.TensorType(config.dtype),
         )
-        # Codec token from previous step
-        codec_ids = ir.Value(
-            name="codec_ids",
-            shape=ir.Shape([batch, seq_len]),
-            type=ir.TensorType(ir.DataType.INT64),
-        )
-        # Step index: selects which codec embedding and lm_head to use
+        # Step index: selects which lm_head to use (0..14)
         step_index = ir.Value(
             name="step_index",
             shape=ir.Shape([]),
@@ -165,8 +170,7 @@ class TTSTask(ModelTask):
         )
 
         graph_inputs = [
-            talker_hidden,
-            codec_ids,
+            inputs_embeds,
             step_index,
             attention_mask,
             position_ids,
@@ -183,10 +187,9 @@ class TTSTask(ModelTask):
         graph_inputs.extend(kv_inputs)
 
         graph, builder = _make_graph(graph_inputs, name="code_predictor")
-        logits, present_key_values, codec_embed = code_predictor(
+        logits, present_key_values, codec_embeddings = code_predictor(
             builder.op,
-            talker_hidden=talker_hidden,
-            codec_ids=codec_ids,
+            inputs_embeds=inputs_embeds,
             step_index=step_index,
             attention_mask=attention_mask,
             position_ids=position_ids,
@@ -195,8 +198,11 @@ class TTSTask(ModelTask):
 
         logits.name = "logits"
         graph.outputs.append(logits)
-        codec_embed.name = "codec_embed"
-        graph.outputs.append(codec_embed)
+        # Expose stacked codec embeddings for generation loop to extract.
+        # The Identity node ensures renaming the output doesn't affect
+        # the initializer name used for weight loading.
+        codec_embeddings.name = "codec_embeddings"
+        graph.outputs.append(codec_embeddings)
         _register_kv_cache_outputs(graph, present_key_values)
         return _make_model(graph)
 

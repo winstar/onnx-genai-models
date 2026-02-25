@@ -96,15 +96,18 @@ class Qwen3TTSTalkerDecoderModel(nn.Module):
             )
             present_key_values.append(present_kv)
 
-        # Extract last position hidden state BEFORE norm for code predictor
-        # hidden_states: (batch, seq_len, hidden_size)
+        # Apply norm (matches HuggingFace's model output: after layers + norm)
+        hidden_states = self.norm(op, hidden_states)
+
+        # Extract last position hidden state AFTER norm for code predictor.
+        # HF's past_hidden = outputs.last_hidden_state[:, -1:, :] which is
+        # post-norm. The code predictor was trained with normed inputs.
         seq_len = op.Shape(hidden_states, start=1, end=2)
         last_idx = op.Sub(seq_len, op.Constant(value_ints=[1]))
         # last_hidden_state: (batch, 1, hidden_size)
         last_hidden_state = op.Gather(hidden_states, last_idx, axis=1)
 
-        # Apply norm and compute logits
-        hidden_states = self.norm(op, hidden_states)
+        # Compute logits from normed hidden states
         logits = self.lm_head(op, hidden_states)
 
         return logits, last_hidden_state, present_key_values
@@ -119,20 +122,25 @@ class Qwen3TTSCodePredictorModel(nn.Module):
     """Code predictor: generates remaining code groups from talker hidden.
 
     A small 5-layer Qwen3-like decoder with 1D RoPE (NOT MRoPE).
-    Has per-step embeddings and lm_heads, selected by ``step_index``.
+    Has per-step lm_heads selected by ``step_index``, and per-step
+    codec embeddings exposed as weights for external lookup.
 
-    The model is self-contained: it handles projection, embedding lookup,
-    decoder layers, and lm_head matmul internally.
+    The generation loop constructs ``inputs_embeds`` externally:
+      - Step 0 (prefill): concat(projected_hidden, talker_codec_embed(code_0))
+        → 2 tokens, matching HF's code predictor prefill.
+      - Steps 1-14 (generation): CP_codec_embed[step-1](code_i)
+        → 1 token, matching HF's autoregressive step.
+
+    This model only handles: optional projection → transformer → lm_head.
+    Codec embedding lookups are done in the generation loop.
 
     Inputs:
-      - ``talker_hidden``: (batch, 1, talker_hidden_size) — the talker's
-        last hidden state. Only used at step 0 (via projection); the caller
-        should pass zeros at step > 0.
-      - ``codec_ids``: (batch, 1) — codec token ID from the previous step.
-      - ``step_index``: scalar int64 — selects which codec embedding and
-        lm_head to use (0 to num_code_groups-2).
+      - ``inputs_embeds``: (batch, seq, cp_hidden_size) — pre-embedded
+        input sequence. seq=2 for prefill (step 0), seq=1 for generation.
+      - ``step_index``: scalar int64 — selects which lm_head to use
+        (0 to num_code_groups-2).
 
-    Output: logits (batch, 1, cp_vocab_size), KV cache.
+    Output: logits (batch, seq, cp_vocab_size), KV cache.
 
     HuggingFace class: ``Qwen3TTSTalkerCodePredictorModelForConditionalGeneration``
     """
@@ -158,10 +166,15 @@ class Qwen3TTSCodePredictorModel(nn.Module):
         self.rotary_emb = initialize_rope(cp_config)
 
         # Per-step codec embeddings stacked into one parameter:
-        # (num_code_groups-1, cp_vocab_size, cp_hidden_size)
+        # (num_code_groups-1, cp_vocab_size, talker_hidden_size)
+        # Stored in talker_hidden space (same as HF's embedding_dim).
+        # Not used in forward — exposed for the generation loop to
+        # extract and do numpy lookups for codec_sum computation.
         num_extra_groups = (tts.num_code_groups if tts else 16) - 1
         cp_vocab = cp.vocab_size if cp else 2048
-        self.stacked_codec_embedding = nn.Parameter([num_extra_groups, cp_vocab, cp_hidden])
+        self.stacked_codec_embedding = nn.Parameter(
+            [num_extra_groups, cp_vocab, talker_hidden]
+        )
 
         # Per-step lm_heads stacked into one parameter:
         # (num_code_groups-1, cp_vocab_size, cp_hidden_size)
@@ -195,56 +208,42 @@ class Qwen3TTSCodePredictorModel(nn.Module):
     def forward(
         self,
         op: builder.OpBuilder,
-        talker_hidden,
-        codec_ids,
+        inputs_embeds,
         step_index,
         attention_mask,
         position_ids,
         past_key_values=None,
     ):
-        """Full code predictor step: project + embed + decode + lm_head.
+        """Code predictor step: project → decode → lm_head.
+
+        The generation loop constructs ``inputs_embeds`` externally in
+        **talker_hidden** space (e.g. 2048 for 1.7B, 1024 for 0.6B):
+          - Step 0 (prefill): concat(talker_hidden, talker_embed(code_0)),
+            shape (batch, 2, talker_hidden). Matches HF's 2-token prefill.
+          - Steps 1-14: CP_embed[step-1](code_i), shape (batch, 1, talker_hidden).
+            CP codec embeddings are stored in talker_hidden space.
+
+        The model projects inputs to cp_hidden via ``small_to_mtp_projection``
+        (Identity when dims match), then runs the transformer decoder.
 
         Args:
-            talker_hidden: (batch, 1, talker_hidden_size) last hidden
-                state from the talker. Only contributes at step 0;
-                pass zeros for step > 0.
-            codec_ids: (batch, 1) codec token from the previous step.
-            step_index: scalar int64. Selects which codec embedding
-                and lm_head to use (0 to num_code_groups-2).
-            attention_mask: (batch, past_seq_len + 1).
-            position_ids: (batch, 1) for 1D RoPE.
+            inputs_embeds: (batch, seq, talker_hidden_size) pre-embedded input.
+            step_index: scalar int64. Selects which lm_head (0..14).
+            attention_mask: (batch, past_seq_len + seq).
+            position_ids: (batch, seq) for 1D RoPE.
             past_key_values: list of (key, value) tuples or None.
 
         Returns:
-            logits: (batch, 1, cp_vocab_size).
+            logits: (batch, seq, cp_vocab_size).
             present_key_values: updated KV cache.
-            codec_embed: (batch, 1, cp_hidden_size) codec embedding
-                for this step's codec_ids. Exposed so the generation
-                loop can sum all 16 groups' embeddings correctly.
         """
-        # 1. Optionally project talker hidden → cp space
-        # When dims match (e.g. 0.6B), skip the projection entirely
+        # 1. Project from talker_hidden to cp_hidden space.
+        # When dims match (e.g. 0.6B: both 1024), this is a no-op.
+        # When they differ (e.g. 1.7B: 2048→1024), Linear projection.
         if self._needs_projection:
-            projected = self.small_to_mtp_projection(op, talker_hidden)
-        else:
-            projected = talker_hidden
-        # Zero out for step > 0 (only step 0 uses the talker hidden)
-        is_step_zero = op.Equal(step_index, op.Constant(value_ints=[0]))
-        is_step_zero_f = op.CastLike(is_step_zero, projected)
-        projected = op.Mul(projected, is_step_zero_f)
+            inputs_embeds = self.small_to_mtp_projection(op, inputs_embeds)
 
-        # 2. Look up codec embedding for this step
-        # stacked_codec_embedding: (num_groups-1, cp_vocab, cp_hidden)
-        codec_emb_weight = op.Gather(
-            self.stacked_codec_embedding, step_index, axis=0
-        )  # (cp_vocab, cp_hidden)
-        # codec_ids: (batch, 1) — Gather on axis 0 of (cp_vocab, cp_h)
-        codec_embed = op.Gather(codec_emb_weight, codec_ids, axis=0)  # (batch, 1, cp_hidden)
-
-        # 3. Combine: projected hidden + codec embedding
-        inputs_embeds = op.Add(projected, codec_embed)
-
-        # 4. Decoder layers with 1D RoPE
+        # 2. Decoder layers with 1D RoPE
         hidden_states = inputs_embeds
         position_embeddings = self.rotary_emb(op, position_ids)
         attention_bias = create_attention_bias(
@@ -267,16 +266,18 @@ class Qwen3TTSCodePredictorModel(nn.Module):
 
         hidden_states = self.norm(op, hidden_states)
 
-        # 5. Select and apply step-specific lm_head
+        # 3. Select and apply step-specific lm_head
         # stacked_lm_head: (num_groups-1, cp_vocab, cp_hidden)
         lm_head_weight = op.Gather(
             self.stacked_lm_head, step_index, axis=0
         )  # (cp_vocab, cp_hidden)
-        # logits = hidden @ lm_head.T → (batch, 1, cp_vocab)
+        # logits = hidden @ lm_head.T → (batch, seq, cp_vocab)
         lm_head_t = op.Transpose(lm_head_weight, perm=[1, 0])
         logits = op.MatMul(hidden_states, lm_head_t)
 
-        return logits, present_key_values, codec_embed
+        # 4. Return stacked codec embeddings so the generation loop can
+        # extract them for codec_sum computation (numpy lookup).
+        return logits, present_key_values, op.Identity(self.stacked_codec_embedding)
 
 
 # ---------------------------------------------------------------------------
@@ -416,7 +417,12 @@ class Qwen3TTSForConditionalGeneration(nn.Module):
         self.talker = Qwen3TTSTalkerDecoderModel(config)
         self.code_predictor = Qwen3TTSCodePredictorModel(config)
         self.embedding = Qwen3TTSEmbeddingModel(config)
-        self.speaker_encoder = Qwen3TTSSpeakerEncoderModel(config)
+        # Speaker encoder is optional — not all TTS models include it
+        tts = config.tts
+        if tts and tts.speaker_encoder:
+            self.speaker_encoder = Qwen3TTSSpeakerEncoderModel(config)
+        else:
+            self.speaker_encoder = None
 
     def forward(self, op, input_ids, attention_mask, position_ids, past_key_values=None):
         """Not used directly — TTSTask builds each sub-model separately."""
