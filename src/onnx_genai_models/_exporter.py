@@ -1014,7 +1014,8 @@ def build(
         state_dict = _download_weights(model_id)
         if hasattr(model_module, "preprocess_weights"):
             state_dict = model_module.preprocess_weights(state_dict)
-        pkg.apply_weights(state_dict)
+        prefix_map = getattr(model_module, "weight_prefix_map", None)
+        pkg.apply_weights(state_dict, prefix_map=prefix_map)
 
     return pkg
 

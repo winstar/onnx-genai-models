@@ -51,23 +51,18 @@ class EuclideanCodebook(nn.Module):
 
 
 class VectorQuantization(nn.Module):
-    """Single-layer VQ: codebook lookup + output projection.
+    """Single-layer VQ: codebook lookup (no per-layer projection).
 
     HF class: ``VectorQuantization`` in qwen_tts.
 
     Parameters:
         codebook_size: Number of codebook entries.
         dim: Codebook dimension (codebook_dim // 2).
-        output_dim: Output projection dimension (usually same as dim).
     """
 
-    def __init__(
-        self, codebook_size: int, dim: int, output_dim: int | None = None
-    ):
+    def __init__(self, codebook_size: int, dim: int):
         super().__init__()
         self._codebook = EuclideanCodebook(codebook_size, dim)
-        out = output_dim if output_dim is not None else dim
-        self.project_out = Linear(dim, out, bias=False)
 
     def forward(self, op: builder.OpBuilder, codes):
         """Decode codes through one VQ layer.
@@ -80,9 +75,7 @@ class VectorQuantization(nn.Module):
         """
         # (B, T) → (B, T, dim)
         quantized = self._codebook(op, codes)
-        # Project: (B, T, dim) → (B, T, output_dim)
-        quantized = self.project_out(op, quantized)
-        # Transpose to channels-first: (B, output_dim, T)
+        # Transpose to channels-first: (B, dim, T)
         return op.Transpose(quantized, perm=[0, 2, 1])
 
 
@@ -121,9 +114,9 @@ class ResidualVectorQuantization(nn.Module):
         # Then squeeze to (B, T) for each layer
         quantized = None
         for i, layer in enumerate(self.layers):
-            # Gather layer i: (B, T)
+            # Gather layer i with scalar index: (B, K, T) → (B, T)
+            # Scalar index removes the axis, no squeeze needed
             layer_codes = op.Gather(codes, op.Constant(value_int=i), axis=1)
-            layer_codes = op.Squeeze(layer_codes, [1])
             # (B, dim, T)
             decoded = layer(op, layer_codes)
             if quantized is None:
@@ -155,9 +148,10 @@ class ResidualVectorQuantizer(nn.Module):
         output_dim: int,
     ):
         super().__init__()
-        # 1×1 conv projections (stored as Conv1d weights)
-        self.input_proj = nn.Parameter([dim, input_dim, 1])
-        self.output_proj = nn.Parameter([output_dim, dim, 1])
+        # 1×1 conv projections — use _Conv1dParams to get .weight suffix
+        # matching HF names: rvq_first.input_proj.weight
+        self.input_proj = _Conv1dProjParams(input_dim, dim)
+        self.output_proj = _Conv1dProjParams(dim, output_dim)
         self.vq = ResidualVectorQuantization(
             num_quantizers, codebook_size, dim
         )
@@ -174,11 +168,26 @@ class ResidualVectorQuantizer(nn.Module):
         # Decode: (B, K, T) → (B, dim, T)
         quantized = self.vq(op, codes)
         # Output projection: 1×1 conv (B, dim, T) → (B, output_dim, T)
-        quantized = op.Conv(
-            quantized, self.output_proj,
+        quantized = self.output_proj(op, quantized)
+        return quantized
+
+
+class _Conv1dProjParams(nn.Module):
+    """1×1 convolution projection — called to register parameters.
+
+    Produces HF-compatible weight names like
+    ``input_proj.weight`` and ``output_proj.weight``.
+    """
+
+    def __init__(self, in_dim: int, out_dim: int):
+        super().__init__()
+        self.weight = nn.Parameter([out_dim, in_dim, 1])
+
+    def forward(self, op: builder.OpBuilder, x):
+        return op.Conv(
+            x, self.weight,
             kernel_shape=[1], strides=[1], pads=[0, 0],
         )
-        return quantized
 
 
 class SplitResidualVectorQuantizer(nn.Module):

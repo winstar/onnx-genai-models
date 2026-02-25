@@ -35,8 +35,10 @@ from onnx_genai_models.components._codec_transformer import (
     CodecDecoderTransformerModel,
     CodecEncoderTransformerModel,
 )
-from onnx_genai_models.components._codec_vq import SplitResidualVectorQuantizer
-from onnx_genai_models.components._common import Linear
+from onnx_genai_models.components._codec_vq import (
+    SplitResidualVectorQuantizer,
+    _Conv1dProjParams,
+)
 
 if TYPE_CHECKING:
     import torch
@@ -108,17 +110,25 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
             rms_norm_eps=rms_eps,
         )
 
-        # 4. Upsample blocks
+        # 4. Upsample blocks — nn.Sequential of [TransConv, ConvNeXt]
+        # so names become upsample.i.0 / upsample.i.1 matching HF
         self.upsample = nn.ModuleList([
-            _UpsampleBlock(latent_dim, latent_dim, ratio)
+            nn.Sequential([
+                CausalTransConv1d(
+                    latent_dim, latent_dim,
+                    kernel_size=ratio, stride=ratio,
+                ),
+                ConvNeXtBlock(latent_dim),
+            ])
             for ratio in upsampling_ratios
         ])
 
         # 5. Decoder blocks: progressive channel reduction + upsampling
-        # Initial conv: latent_dim → decoder_dim
+        # CausalConv1d placed directly in list (no wrapper) so names
+        # are decoder.0.conv.weight matching HF decoder.0.conv.weight
         self._num_decoder_blocks = len(upsample_rates)
         decoder_modules: list[nn.Module] = [
-            _DecoderInitConv(latent_dim, decoder_dim),
+            CausalConv1d(latent_dim, decoder_dim, kernel_size=7),
         ]
         for i, rate in enumerate(upsample_rates):
             in_dim = decoder_dim // (2**i)
@@ -128,7 +138,7 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
         final_dim = decoder_dim // (2 ** len(upsample_rates))
         decoder_modules.append(SnakeBeta(final_dim))
         decoder_modules.append(
-            _DecoderFinalConv(final_dim, 1),
+            CausalConv1d(final_dim, 1, kernel_size=7),
         )
         self.decoder = nn.ModuleList(decoder_modules)
 
@@ -164,7 +174,7 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
         # (B, T, latent_dim) → (B, latent_dim, T)
         hidden = op.Transpose(hidden, perm=[0, 2, 1])
 
-        # 4. Upsample blocks
+        # 4. Upsample blocks (Sequential handles iteration)
         for block in self.upsample:
             hidden = block(op, hidden)
 
@@ -180,44 +190,6 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
         )
 
         return hidden
-
-
-class _UpsampleBlock(nn.Module):
-    """Upsample stage: CausalTransConv + ConvNeXtBlock."""
-
-    def __init__(self, in_dim: int, out_dim: int, ratio: int):
-        super().__init__()
-        self._modules_list = nn.ModuleList([
-            CausalTransConv1d(in_dim, out_dim, kernel_size=ratio, stride=ratio),
-            ConvNeXtBlock(out_dim),
-        ])
-
-    def forward(self, op: builder.OpBuilder, x):
-        for module in self._modules_list:
-            x = module(op, x)
-        return x
-
-
-class _DecoderInitConv(nn.Module):
-    """Initial convolution for the decoder: latent_dim → decoder_dim."""
-
-    def __init__(self, in_dim: int, out_dim: int):
-        super().__init__()
-        self.conv = CausalConv1d(in_dim, out_dim, kernel_size=7)
-
-    def forward(self, op: builder.OpBuilder, x):
-        return self.conv(op, x)
-
-
-class _DecoderFinalConv(nn.Module):
-    """Final convolution for the decoder: dim → 1 channel."""
-
-    def __init__(self, in_dim: int, out_dim: int):
-        super().__init__()
-        self.conv = CausalConv1d(in_dim, out_dim, kernel_size=7)
-
-    def forward(self, op: builder.OpBuilder, x):
-        return self.conv(op, x)
 
 
 # ---------------------------------------------------------------------------
@@ -393,8 +365,9 @@ class _EncoderConvLayer(nn.Module):
     ):
         super().__init__()
         self._kernel = kernel
-        self._stride = stride
-        self.conv = _Conv1dParams(in_ch, out_ch, kernel, bias=True)
+        self.conv = _Conv1dParams(
+            in_ch, out_ch, kernel, bias=True, stride=stride,
+        )
 
     def forward(self, op: builder.OpBuilder, x):
         # Causal padding: left-pad by (kernel - 1)
@@ -405,12 +378,7 @@ class _EncoderConvLayer(nn.Module):
                 op.Constant(value_ints=[0, 0, pad_left, 0, 0, 0]),
                 mode="constant",
             )
-        return op.Conv(
-            x, self.conv.weight, self.conv.bias,
-            kernel_shape=[self._kernel],
-            strides=[self._stride],
-            pads=[0, 0],
-        )
+        return self.conv(op, x)
 
 
 class _EncoderResBlock(nn.Module):
@@ -445,8 +413,9 @@ class _DownsampleConv(nn.Module):
     ):
         super().__init__()
         self._kernel = kernel
-        self._stride = stride
-        self.conv = _Conv1dParams(in_ch, out_ch, kernel, bias=False)
+        self.conv = _Conv1dParams(
+            in_ch, out_ch, kernel, bias=False, stride=stride,
+        )
 
     def forward(self, op: builder.OpBuilder, x):
         pad_left = self._kernel - 1
@@ -456,12 +425,7 @@ class _DownsampleConv(nn.Module):
                 op.Constant(value_ints=[0, 0, pad_left, 0, 0, 0]),
                 mode="constant",
             )
-        return op.Conv(
-            x, self.conv.weight,
-            kernel_shape=[self._kernel],
-            strides=[self._stride],
-            pads=[0, 0],
-        )
+        return self.conv(op, x)
 
 
 class _EncoderSplitRVQ(nn.Module):
@@ -546,8 +510,9 @@ class _EncoderRVQ(nn.Module):
         output_dim: int,
     ):
         super().__init__()
-        self.input_proj = nn.Parameter([dim, input_dim, 1])
-        self.output_proj = nn.Parameter([output_dim, dim, 1])
+        # Use _Conv1dProjParams to get .weight suffix matching HF
+        self.input_proj = _Conv1dProjParams(input_dim, dim)
+        self.output_proj = _Conv1dProjParams(dim, output_dim)
         self.layers = nn.ModuleList([
             _EncoderVQ(codebook_size, dim)
             for _ in range(num_quantizers)
@@ -564,10 +529,7 @@ class _EncoderRVQ(nn.Module):
             residual: (B, input_dim, T) remaining after quantization.
         """
         # Input projection: (B, input_dim, T) → (B, dim, T)
-        projected = op.Conv(
-            hidden, self.input_proj,
-            kernel_shape=[1], strides=[1], pads=[0, 0],
-        )
+        projected = self.input_proj(op, hidden)
 
         # Residual quantization
         all_codes = []
@@ -583,10 +545,7 @@ class _EncoderRVQ(nn.Module):
         # Compute full quantized for output residual
         # Re-project back to input_dim via output_proj
         total_quantized = op.Sub(projected, residual)
-        total_quantized = op.Conv(
-            total_quantized, self.output_proj,
-            kernel_shape=[1], strides=[1], pads=[0, 0],
-        )
+        total_quantized = self.output_proj(op, total_quantized)
         output_residual = op.Sub(hidden, total_quantized)
 
         return codes, output_residual
@@ -603,7 +562,6 @@ class _EncoderVQ(nn.Module):
         super().__init__()
         # codebook.embed_sum → precomputed to codebook.embedding
         self.codebook = _EncoderCodebook(codebook_size, dim)
-        self.project_out = Linear(dim, dim, bias=False)
 
     def forward(self, op: builder.OpBuilder, x):
         """Find nearest codebook entry.
@@ -618,12 +576,11 @@ class _EncoderVQ(nn.Module):
         # Transpose to (B, T, dim) for distance computation
         x_t = op.Transpose(x, perm=[0, 2, 1])
 
-        # Find nearest: compute L2 distance to all codebook entries
-        # embedding: (codebook_size, dim)
-        # x_t: (B, T, dim)
-        # distances: (B, T, codebook_size)
-        embedding = self.codebook.embedding
-        # ||x - e||² = ||x||² - 2*x·e^T + ||e||²
+        # Get embedding table via codebook module call
+        # (codebook_size, dim)
+        embedding = self.codebook(op)
+
+        # Find nearest: ||x - e||² = ||x||² - 2*x·e^T + ||e||²
         x_sq = op.ReduceSumSquare(x_t, axes=[-1], keepdims=1)  # (B,T,1)
         e_sq = op.ReduceSumSquare(
             op.Unsqueeze(embedding, [0]), axes=[-1], keepdims=0
@@ -634,20 +591,29 @@ class _EncoderVQ(nn.Module):
         # ArgMin across codebook dimension
         codes = op.ArgMin(distances, axis=-1, keepdims=0)  # (B, T)
 
-        # Look up quantized values
+        # Look up quantized values (no project_out — dim == codebook_dim)
         quantized = op.Gather(embedding, codes, axis=0)  # (B, T, dim)
-        quantized = self.project_out(op, quantized)
         quantized = op.Transpose(quantized, perm=[0, 2, 1])  # (B, dim, T)
 
         return codes, quantized
 
 
 class _EncoderCodebook(nn.Module):
-    """Encoder codebook: holds the precomputed embedding table."""
+    """Encoder codebook: holds the precomputed embedding table.
+
+    Must be called via forward() so onnxscript registers the parameter.
+    """
 
     def __init__(self, codebook_size: int, dim: int):
         super().__init__()
         self.embedding = nn.Parameter([codebook_size, dim])
+
+    def forward(self, op: builder.OpBuilder):
+        """Return the embedding table as an identity op.
+
+        This ensures onnxscript registers the parameter.
+        """
+        return op.Identity(self.embedding)
 
 
 # ---------------------------------------------------------------------------

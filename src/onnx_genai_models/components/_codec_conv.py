@@ -30,6 +30,9 @@ class CausalConv1d(nn.Module):
     Pads the input on the left by ``(kernel_size - 1) * dilation`` so the
     output length equals the input length and the convolution is causal.
 
+    HF class wraps ``nn.Conv1d`` as ``self.conv``, so parameter names
+    are ``<name>.conv.weight`` and ``<name>.conv.bias``.
+
     Parameters:
         in_channels: Input channels.
         out_channels: Output channels.
@@ -49,8 +52,11 @@ class CausalConv1d(nn.Module):
         super().__init__()
         self._kernel_size = kernel_size
         self._dilation = dilation
-        # HF weight name: conv.weight / conv.bias
-        self.conv = _Conv1dParams(in_channels, out_channels, kernel_size, bias)
+        # Named 'conv' to match HF MimiConv1d.conv weight names
+        self.conv = _Conv1dParams(
+            in_channels, out_channels, kernel_size, bias,
+            dilation=dilation,
+        )
 
     def forward(self, op: builder.OpBuilder, x):
         """Forward pass.
@@ -63,26 +69,10 @@ class CausalConv1d(nn.Module):
         """
         pad_left = (self._kernel_size - 1) * self._dilation
         if pad_left > 0:
-            # Pad on the left only: pads = [0,0, pad_left,0, 0,0]
-            # dims: batch(0,0), channel(0,0), time(pad_left, 0)
             pads = [0, 0, pad_left, 0, 0, 0]
             x = op.Pad(x, op.Constant(value_ints=pads), mode="constant")
 
-        if self.conv.bias is not None:
-            return op.Conv(
-                x, self.conv.weight, self.conv.bias,
-                kernel_shape=[self._kernel_size],
-                strides=[1],
-                dilations=[self._dilation],
-                pads=[0, 0],
-            )
-        return op.Conv(
-            x, self.conv.weight,
-            kernel_shape=[self._kernel_size],
-            strides=[1],
-            dilations=[self._dilation],
-            pads=[0, 0],
-        )
+        return self.conv(op, x)
 
 
 class CausalTransConv1d(nn.Module):
@@ -90,6 +80,8 @@ class CausalTransConv1d(nn.Module):
 
     Uses ``ConvTranspose`` then trims ``(kernel_size - stride)`` samples
     from the right to maintain causality.
+
+    HF weight names: ``<name>.conv.weight``, ``<name>.conv.bias``.
 
     Parameters:
         in_channels: Input channels.
@@ -108,8 +100,10 @@ class CausalTransConv1d(nn.Module):
         bias: bool = True,
     ):
         super().__init__()
+        self._kernel_size = kernel_size
+        self._stride = stride
         self._trim_right = kernel_size - stride
-        # HF weight name: conv.weight / conv.bias
+        # Named 'conv' to match HF MimiConvTranspose1d.conv weight names
         self.conv = _TransConv1dParams(
             in_channels, out_channels, kernel_size, stride, bias
         )
@@ -123,18 +117,7 @@ class CausalTransConv1d(nn.Module):
         Returns:
             (B, C_out, T * stride).
         """
-        if self.conv.bias is not None:
-            y = op.ConvTranspose(
-                x, self.conv.weight, self.conv.bias,
-                kernel_shape=[self.conv._kernel_size],
-                strides=[self.conv._stride],
-            )
-        else:
-            y = op.ConvTranspose(
-                x, self.conv.weight,
-                kernel_shape=[self.conv._kernel_size],
-                strides=[self.conv._stride],
-            )
+        y = self.conv(op, x)
         # Trim right to restore causality
         if self._trim_right > 0:
             y = op.Slice(
@@ -152,18 +135,49 @@ class CausalTransConv1d(nn.Module):
 
 
 class _Conv1dParams(nn.Module):
-    """Holds Conv1d weight/bias parameters."""
+    """Holds Conv1d weight/bias and performs the convolution.
+
+    Must be **called** (not just attribute-accessed) so onnxscript
+    registers the parameters as graph initializers.
+    """
 
     def __init__(
-        self, in_ch: int, out_ch: int, kernel: int, bias: bool = True
+        self, in_ch: int, out_ch: int, kernel: int, bias: bool = True,
+        *, dilation: int = 1, stride: int = 1, group: int = 1,
     ):
         super().__init__()
+        self._kernel = kernel
+        self._dilation = dilation
+        self._stride = stride
+        self._group = group
         self.weight = nn.Parameter([out_ch, in_ch, kernel])
         self.bias = nn.Parameter([out_ch]) if bias else None
 
+    def forward(self, op: builder.OpBuilder, x):
+        if self.bias is not None:
+            return op.Conv(
+                x, self.weight, self.bias,
+                kernel_shape=[self._kernel],
+                strides=[self._stride],
+                dilations=[self._dilation],
+                pads=[0, 0],
+                group=self._group,
+            )
+        return op.Conv(
+            x, self.weight,
+            kernel_shape=[self._kernel],
+            strides=[self._stride],
+            dilations=[self._dilation],
+            pads=[0, 0],
+            group=self._group,
+        )
+
 
 class _TransConv1dParams(nn.Module):
-    """Holds ConvTranspose1d weight/bias parameters."""
+    """Holds ConvTranspose1d weight/bias and performs the transposed conv.
+
+    Must be **called** so onnxscript registers parameters.
+    """
 
     def __init__(
         self, in_ch: int, out_ch: int, kernel: int, stride: int,
@@ -175,6 +189,19 @@ class _TransConv1dParams(nn.Module):
         # ConvTranspose weight shape: (in_ch, out_ch, kernel)
         self.weight = nn.Parameter([in_ch, out_ch, kernel])
         self.bias = nn.Parameter([out_ch]) if bias else None
+
+    def forward(self, op: builder.OpBuilder, x):
+        if self.bias is not None:
+            return op.ConvTranspose(
+                x, self.weight, self.bias,
+                kernel_shape=[self._kernel_size],
+                strides=[self._stride],
+            )
+        return op.ConvTranspose(
+            x, self.weight,
+            kernel_shape=[self._kernel_size],
+            strides=[self._stride],
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -300,20 +327,14 @@ class ConvNeXtBlock(nn.Module):
         """
         residual = x
 
-        # Causal depthwise conv: left-pad then conv
+        # Causal depthwise conv: left-pad then call dwconv
         pad_left = self._kernel_size - 1
         h = op.Pad(
             x,
             op.Constant(value_ints=[0, 0, pad_left, 0, 0, 0]),
             mode="constant",
         )
-        h = op.Conv(
-            h, self.dwconv.weight, self.dwconv.bias,
-            kernel_shape=[self._kernel_size],
-            strides=[1],
-            pads=[0, 0],
-            group=self.dwconv._dim,
-        )
+        h = self.dwconv(op, h)
 
         # Channels-last for norm + MLP: (B, C, T) → (B, T, C)
         h = op.Transpose(h, perm=[0, 2, 1])
@@ -332,21 +353,19 @@ class ConvNeXtBlock(nn.Module):
 
 
 class _DepthwiseConv1dParams(nn.Module):
-    """Holds depthwise Conv1d parameters (groups=dim)."""
+    """Depthwise Conv1d (groups=dim). Called, not just attribute-accessed."""
 
     def __init__(self, dim: int, kernel_size: int):
         super().__init__()
         self._dim = dim
-        # Depthwise: (dim, 1, kernel_size)
-        self.conv = _Conv1dParams(1, dim, kernel_size, bias=True)
+        # Depthwise: weight shape (dim, 1, kernel_size), group=dim
+        self.conv = _Conv1dParams(
+            1, dim, kernel_size, bias=True, group=dim,
+        )
 
-    @property
-    def weight(self):
-        return self.conv.weight
-
-    @property
-    def bias(self):
-        return self.conv.bias
+    def forward(self, op: builder.OpBuilder, x):
+        """Apply depthwise convolution (no padding — caller pads)."""
+        return self.conv(op, x)
 
 
 # ---------------------------------------------------------------------------
