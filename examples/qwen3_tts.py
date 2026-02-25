@@ -18,21 +18,21 @@ Architecture:
 
 Prerequisites::
 
-    pip install onnx-genai-models[transformers] sounddevice
+    pip install onnx-genai-models[transformers] sounddevice soundfile
 
 Usage::
 
-    # Interactive mode: type text, generate audio codes
+    # Interactive mode: type text, hear audio
     python examples/qwen3_tts.py
 
     # Use a specific model
     python examples/qwen3_tts.py --model Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
 
+    # Single-shot mode
+    python examples/qwen3_tts.py --text "Hello, world!"
+
     # Save the ONNX models
     python examples/qwen3_tts.py --save-to output/qwen3-tts/
-
-    # With codec for audio playback (when available)
-    python examples/qwen3_tts.py --codec Qwen/Qwen3-TTS-Tokenizer-12Hz
 """
 
 from __future__ import annotations
@@ -54,6 +54,7 @@ CACHE_DIR = os.path.join(os.path.dirname(__file__), "..", "output")
 # ---------------------------------------------------------------------------
 
 MODEL_ID = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
+CODEC_ID = "Qwen/Qwen3-TTS-Tokenizer-12Hz"
 MAX_AUDIO_FRAMES = 2000
 
 
@@ -697,21 +698,17 @@ def interactive_loop(
     config,
     *,
     cp_codec_weights: np.ndarray,
+    codec_session: OnnxModelSession,
     speaker: str,
     language: str,
     instruct: str,
     save_dir: str | None,
-    codec_session: OnnxModelSession | None = None,
 ):
     """Run the interactive TTS loop."""
     print(BANNER)
     print(f"  Speaker: {speaker} | Language: {language}")
     if instruct:
         print(f"  Instruct: {instruct}")
-    has_codec = codec_session is not None
-    if not has_codec:
-        print("  ⚠ No codec model — audio codes will be printed, not played.")
-        print("    Pass --codec Qwen/Qwen3-TTS-Tokenizer-12Hz for playback.")
     print()
 
     utterance_count = 0
@@ -768,31 +765,18 @@ def interactive_loop(
             print("  ⚠ No audio frames generated.")
             continue
 
-        if has_codec:
-            # Decode to audio and play
-            audio, sr = decode_codes_to_audio(codec_session, frames)
-            duration = len(audio) / sr
-            print(f"  ✅ Playing {duration:.1f}s of audio...")
-            if save_dir:
-                import soundfile as sf
+        # Decode to audio and play
+        audio, sr = decode_codes_to_audio(codec_session, frames)
+        duration = len(audio) / sr
+        print(f"  ✅ Playing {duration:.1f}s of audio...")
+        if save_dir:
+            import soundfile as sf
 
-                utterance_count += 1
-                path = os.path.join(save_dir, f"utterance_{utterance_count:03d}.wav")
-                sf.write(path, audio, sr)
-                print(f"  📁 Saved to {path}")
-            play_audio(audio, sr)
-        else:
-            # Print audio codes summary
-            num_groups = len(frames[0]) if frames else 0
-            print(f"  Audio codes: {len(frames)} frames x {num_groups} groups")
-            if len(frames) <= 5:
-                for i, f in enumerate(frames):
-                    print(f"    Frame {i}: {f}")
-            else:
-                print(f"    Frame 0: {frames[0]}")
-                print(f"    Frame 1: {frames[1]}")
-                print("    ...")
-                print(f"    Frame {len(frames) - 1}: {frames[-1]}")
+            utterance_count += 1
+            path = os.path.join(save_dir, f"utterance_{utterance_count:03d}.wav")
+            sf.write(path, audio, sr)
+            print(f"  📁 Saved to {path}")
+        play_audio(audio, sr)
 
 
 # ---------------------------------------------------------------------------
@@ -836,11 +820,6 @@ def main():
         help="Save the ONNX models to DIR and exit.",
     )
     parser.add_argument(
-        "--codec",
-        default=None,
-        help="Codec model ID for audio decoding and playback.",
-    )
-    parser.add_argument(
         "--text",
         default=None,
         help="Text to synthesize (single-shot mode, no interactive loop).",
@@ -872,12 +851,10 @@ def main():
 
     tokenizer = transformers.AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
 
-    # Optional codec model for audio playback
-    codec_session = None
-    if args.codec:
-        codec_pkg = build_or_load(args.codec)
-        codec_session = OnnxModelSession(codec_pkg["decoder"])
-        print("Codec decoder loaded.")
+    # Load codec model for audio decoding
+    codec_pkg = build_or_load(CODEC_ID)
+    codec_session = OnnxModelSession(codec_pkg["decoder"])
+    print("Codec decoder loaded.")
 
     if args.save_dir:
         os.makedirs(args.save_dir, exist_ok=True)
@@ -900,21 +877,16 @@ def main():
         if not frames:
             print("  ⚠ No audio frames generated.")
             return
-        if codec_session:
-            audio, sr = decode_codes_to_audio(codec_session, frames)
-            duration = len(audio) / sr
-            print(f"  ✅ {duration:.1f}s of audio ({len(frames)} frames)")
-            if args.save_dir:
-                import soundfile as sf
+        audio, sr = decode_codes_to_audio(codec_session, frames)
+        duration = len(audio) / sr
+        print(f"  ✅ {duration:.1f}s of audio ({len(frames)} frames)")
+        if args.save_dir:
+            import soundfile as sf
 
-                os.makedirs(args.save_dir, exist_ok=True)
-                path = os.path.join(args.save_dir, "output.wav")
-                sf.write(path, audio, sr)
-                print(f"  📁 Saved to {path}")
-            play_audio(audio, sr)
-        else:
-            num_groups = len(frames[0]) if frames else 0
-            print(f"  Audio codes: {len(frames)} frames x {num_groups} groups")
+            path = os.path.join(args.save_dir, "output.wav")
+            sf.write(path, audio, sr)
+            print(f"  📁 Saved to {path}")
+        play_audio(audio, sr)
         return
 
     interactive_loop(
@@ -922,11 +894,11 @@ def main():
         tokenizer,
         config,
         cp_codec_weights=cp_codec_weights,
+        codec_session=codec_session,
         speaker=args.speaker,
         language=args.language,
         instruct=args.instruct,
         save_dir=args.save_dir,
-        codec_session=codec_session,
     )
 
 
