@@ -218,6 +218,9 @@ class Qwen3TTSCodePredictorModel(nn.Module):
         Returns:
             logits: (batch, 1, cp_vocab_size).
             present_key_values: updated KV cache.
+            codec_embed: (batch, 1, cp_hidden_size) codec embedding
+                for this step's codec_ids. Exposed so the generation
+                loop can sum all 16 groups' embeddings correctly.
         """
         # 1. Optionally project talker hidden → cp space
         # When dims match (e.g. 0.6B), skip the projection entirely
@@ -273,7 +276,7 @@ class Qwen3TTSCodePredictorModel(nn.Module):
         lm_head_t = op.Transpose(lm_head_weight, perm=[1, 0])
         logits = op.MatMul(hidden_states, lm_head_t)
 
-        return logits, present_key_values
+        return logits, present_key_values, codec_embed
 
 
 # ---------------------------------------------------------------------------

@@ -183,7 +183,7 @@ class TTSTask(ModelTask):
         graph_inputs.extend(kv_inputs)
 
         graph, builder = _make_graph(graph_inputs, name="code_predictor")
-        logits, present_key_values = code_predictor(
+        logits, present_key_values, codec_embed = code_predictor(
             builder.op,
             talker_hidden=talker_hidden,
             codec_ids=codec_ids,
@@ -195,6 +195,8 @@ class TTSTask(ModelTask):
 
         logits.name = "logits"
         graph.outputs.append(logits)
+        codec_embed.name = "codec_embed"
+        graph.outputs.append(codec_embed)
         _register_kv_cache_outputs(graph, present_key_values)
         return _make_model(graph)
 

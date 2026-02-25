@@ -56,6 +56,17 @@ MAX_AUDIO_FRAMES = 2000
 # Codec special tokens (talker_config, not text vocab)
 CODEC_BOS_ID = 2149  # Start of codec sequence
 CODEC_EOS_ID = 2150  # End of codec sequence
+CODEC_PAD_ID = 2148  # Padding token
+CODEC_VOCAB_SIZE = 3072  # Talker vocabulary size (2048 codebook + special)
+
+# Suppress tokens: block generation of special tokens except EOS.
+# Only codebook tokens (0-2047) and EOS (2150) should be generated.
+# All other special tokens (2048-3071) are only used in prefill.
+SUPPRESS_TOKENS = [
+    i
+    for i in range(CODEC_VOCAB_SIZE - 1024, CODEC_VOCAB_SIZE)
+    if i != CODEC_EOS_ID
+]
 
 # Sampling parameters (from generation_config.json)
 TEMPERATURE = 0.9
@@ -68,6 +79,48 @@ SUBTALKER_TOP_K = 50
 # ---------------------------------------------------------------------------
 # Sampling helpers
 # ---------------------------------------------------------------------------
+
+
+def apply_suppress_tokens(
+    logits: np.ndarray,
+    suppress_tokens: list[int],
+) -> np.ndarray:
+    """Suppress tokens by setting their logits to -inf.
+
+    Used to prevent the model from generating special tokens
+    (BOS, PAD, think tokens, language IDs) during codec generation.
+    Only codebook tokens (0-2047) and EOS should be generated.
+    """
+    logits = logits.copy()
+    for token_id in suppress_tokens:
+        if 0 <= token_id < len(logits):
+            logits[token_id] = -np.inf
+    return logits
+
+
+def apply_repetition_penalty(
+    logits: np.ndarray,
+    generated_ids: list[int],
+    penalty: float,
+) -> np.ndarray:
+    """Apply repetition penalty to logits for previously generated tokens.
+
+    For each token in generated_ids:
+      - If logits[token] > 0, divide by penalty
+      - If logits[token] < 0, multiply by penalty
+    This reduces the probability of repeating tokens.
+    """
+    if penalty == 1.0 or not generated_ids:
+        return logits
+    logits = logits.copy()
+    unique_ids = set(generated_ids)
+    for token_id in unique_ids:
+        if 0 <= token_id < len(logits):
+            if logits[token_id] > 0:
+                logits[token_id] /= penalty
+            else:
+                logits[token_id] *= penalty
+    return logits
 
 
 def sample_top_k(
@@ -193,6 +246,7 @@ def generate_codes(
 
     # --- Step 4: Generation loop ---
     all_frames: list[list[int]] = []
+    generated_code0s: list[int] = []  # Track all code_0 for repetition penalty
     talker_seq = 0
     # First talker input = text_embed[0] + bos codec embedding
     inputs_embeds = text_embeds[:, 0:1, :] + bos_embed
@@ -217,15 +271,27 @@ def generate_codes(
         talker_logits = talker_out["logits"]
         last_hidden = talker_out["last_hidden_state"]
 
-        # Sample first code group (with temperature + top-k)
-        code_0 = sample_top_k(
+        # Apply suppress_tokens (block special tokens except EOS),
+        # then repetition penalty, then sample first code group
+        code0_logits = apply_suppress_tokens(
             talker_logits[0, -1, :],
+            SUPPRESS_TOKENS,
+        )
+        code0_logits = apply_repetition_penalty(
+            code0_logits,
+            generated_code0s,
+            REPETITION_PENALTY,
+        )
+        code_0 = sample_top_k(
+            code0_logits,
             temperature=TEMPERATURE,
             top_k=TOP_K,
         )
 
         if code_0 == CODEC_EOS_ID:
             break
+
+        generated_code0s.append(code_0)
 
         # Update talker KV cache
         for i in range(num_layers):
@@ -236,6 +302,7 @@ def generate_codes(
         # 4b. Run code predictor for remaining code groups (1 to 15)
         # Code predictor has its own KV cache, reset each frame
         codes = [code_0]
+        cp_codec_embeds = []  # Collect per-group codec embeddings
         cp_past_kv: dict[str, np.ndarray] = {}
         for i in range(cp_num_layers):
             cp_past_kv[f"past_key_values.{i}.key"] = np.zeros(
@@ -278,6 +345,9 @@ def generate_codes(
             )
             codes.append(next_code)
 
+            # Collect this group's codec embedding for the sum
+            cp_codec_embeds.append(cp_out["codec_embed"])
+
             # Update code predictor KV cache
             for i in range(cp_num_layers):
                 cp_past_kv[f"past_key_values.{i}.key"] = cp_out[f"present.{i}.key"]
@@ -295,17 +365,21 @@ def generate_codes(
             )
 
         # 4c. Prepare next talker input
-        # Sum codec embeddings of all code groups for the next step
-        all_codec_ids = np.array([codes], dtype=np.int64)  # (1, 16)
-        embed_codec = sessions["embedding"].run(
+        # Sum codec embeddings of all code groups for the next step.
+        # Code 0: use talker's codec_embedding (via embedding model)
+        # Codes 1-15: use code predictor's per-group embeddings (collected above)
+        code0_ids = np.array([[code_0]], dtype=np.int64)  # (1, 1)
+        embed_code0 = sessions["embedding"].run(
             {
                 "text_ids": np.array([[0]], dtype=np.int64),  # dummy
-                "codec_ids": all_codec_ids,
+                "codec_ids": code0_ids,
             }
         )
-        codec_embeds = embed_codec["codec_embeds"]  # (1, 16, hidden)
-        # Sum across code groups → (1, 1, hidden)
-        codec_sum = codec_embeds.sum(axis=1, keepdims=True)
+        code0_embed = embed_code0["codec_embeds"]  # (1, 1, hidden)
+        # Sum code_0 embedding + all code predictor embeddings
+        codec_sum = code0_embed
+        for cp_embed in cp_codec_embeds:
+            codec_sum = codec_sum + cp_embed  # each is (1, 1, hidden)
 
         # Next text position (repeat last text embed if text runs out)
         text_idx = min(frame_idx + 1, text_len - 1)
