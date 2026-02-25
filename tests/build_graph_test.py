@@ -19,7 +19,13 @@ from __future__ import annotations
 import onnx_ir as ir
 import pytest
 
-from onnx_genai_models._configs import ArchitectureConfig, AudioConfig
+from onnx_genai_models._configs import (
+    ArchitectureConfig,
+    AudioConfig,
+    CodePredictorConfig,
+    SpeakerEncoderConfig,
+    TTSConfig,
+)
 from onnx_genai_models._exporter import (
     DTYPE_MAP,
     _default_task_for_model,
@@ -177,18 +183,6 @@ _MODEL_CONFIGS: list[tuple[str, dict]] = [
         },
     ),
     ("qwen3", {"attn_qk_norm": True}),
-    (
-        "qwen3_tts_talker",
-        {
-            "attn_qk_norm": True,
-            "hidden_act": "silu",
-            "rope_scaling": {
-                "rope_type": "default",
-                "mrope_section": [24, 20, 20],
-            },
-            "mrope_interleaved": True,
-        },
-    ),
     (
         "qwen3_5_text",
         {
@@ -1220,6 +1214,157 @@ class TestBuildGraphQwen3ASR:
 
         assert model_cls is Qwen3ASRForConditionalGeneration
         assert _default_task_for_model("qwen3_asr") == "speech-language"
+
+
+class TestBuildGraphQwen3TTS:
+    """Verify Qwen3-TTS 4-model split with TTSTask."""
+
+    def _tts_config(self):
+        """Tiny config mimicking 0.6B: hidden_size=64 but text_hidden_size=128."""
+        return _base_config(
+            attn_qk_norm=True,
+            hidden_act="silu",
+            rope_scaling={
+                "rope_type": "default",
+                "mrope_section": [24, 20, 20],
+            },
+            mrope_interleaved=True,
+            tts=TTSConfig(
+                text_hidden_size=_TINY_INTERMEDIATE,  # 128 (larger than hidden)
+                text_vocab_size=_TINY_VOCAB,
+                num_code_groups=4,  # Fewer groups for testing
+                code_predictor=CodePredictorConfig(
+                    hidden_size=_TINY_HIDDEN,
+                    intermediate_size=_TINY_INTERMEDIATE,
+                    num_hidden_layers=2,
+                    num_attention_heads=_TINY_HEADS,
+                    num_key_value_heads=_TINY_KV_HEADS,
+                    head_dim=_TINY_HEAD_DIM,
+                    vocab_size=_TINY_VOCAB,
+                    num_code_groups=4,
+                ),
+                speaker_encoder=SpeakerEncoderConfig(
+                    mel_dim=32,
+                    enc_dim=_TINY_HIDDEN,
+                    enc_channels=[16, 16, 16, 16, 48],
+                    enc_kernel_sizes=[5, 3, 3, 3, 1],
+                    enc_dilations=[1, 2, 3, 4, 1],
+                    enc_attention_channels=16,
+                    enc_res2net_scale=2,
+                    enc_se_channels=16,
+                ),
+            ),
+        )
+
+    def test_package_builds_4_models(self):
+        """Build Qwen3-TTS and verify 4-model package."""
+        from onnx_genai_models.models.qwen3_tts import (
+            Qwen3TTSForConditionalGeneration,
+        )
+        from onnx_genai_models.tasks import TTSTask
+
+        config = self._tts_config()
+        module = Qwen3TTSForConditionalGeneration(config)
+        pkg = build_from_module(module, config, task=TTSTask())
+
+        assert "talker" in pkg
+        assert "code_predictor" in pkg
+        assert "embedding" in pkg
+        assert "speaker_encoder" in pkg
+
+    def test_talker_io(self):
+        """Verify talker has inputs_embeds, logits, last_hidden_state, KV cache."""
+        from onnx_genai_models.models.qwen3_tts import (
+            Qwen3TTSForConditionalGeneration,
+        )
+        from onnx_genai_models.tasks import TTSTask
+
+        config = self._tts_config()
+        module = Qwen3TTSForConditionalGeneration(config)
+        pkg = build_from_module(module, config, task=TTSTask())
+        talker = pkg["talker"]
+
+        input_names = {inp.name for inp in talker.graph.inputs}
+        assert "inputs_embeds" in input_names
+        assert "attention_mask" in input_names
+        assert "position_ids" in input_names
+        assert "past_key_values.0.key" in input_names
+
+        output_names = {out.name for out in talker.graph.outputs}
+        assert "logits" in output_names
+        assert "last_hidden_state" in output_names
+        assert "present.0.key" in output_names
+
+    def test_code_predictor_io(self):
+        """Verify code predictor has 1D RoPE and KV cache."""
+        from onnx_genai_models.models.qwen3_tts import (
+            Qwen3TTSForConditionalGeneration,
+        )
+        from onnx_genai_models.tasks import TTSTask
+
+        config = self._tts_config()
+        module = Qwen3TTSForConditionalGeneration(config)
+        pkg = build_from_module(module, config, task=TTSTask())
+        cp = pkg["code_predictor"]
+
+        input_names = {inp.name for inp in cp.graph.inputs}
+        assert "inputs_embeds" in input_names
+        assert "position_ids" in input_names
+
+        output_names = {out.name for out in cp.graph.outputs}
+        assert "hidden_states" in output_names
+
+        # Verify 2D position_ids (1D RoPE, not 3D MRoPE)
+        pos_input = next(i for i in cp.graph.inputs if i.name == "position_ids")
+        assert len(pos_input.shape) == 2  # (batch, seq_len)
+
+    def test_embedding_io(self):
+        """Verify embedding model takes text_ids + codec_ids."""
+        from onnx_genai_models.models.qwen3_tts import (
+            Qwen3TTSForConditionalGeneration,
+        )
+        from onnx_genai_models.tasks import TTSTask
+
+        config = self._tts_config()
+        module = Qwen3TTSForConditionalGeneration(config)
+        pkg = build_from_module(module, config, task=TTSTask())
+        embedding = pkg["embedding"]
+
+        input_names = {inp.name for inp in embedding.graph.inputs}
+        assert "text_ids" in input_names
+        assert "codec_ids" in input_names
+
+        output_names = {out.name for out in embedding.graph.outputs}
+        assert "text_embeds" in output_names
+        assert "codec_embeds" in output_names
+
+    def test_speaker_encoder_io(self):
+        """Verify speaker encoder takes mel_input."""
+        from onnx_genai_models.models.qwen3_tts import (
+            Qwen3TTSForConditionalGeneration,
+        )
+        from onnx_genai_models.tasks import TTSTask
+
+        config = self._tts_config()
+        module = Qwen3TTSForConditionalGeneration(config)
+        pkg = build_from_module(module, config, task=TTSTask())
+        se = pkg["speaker_encoder"]
+
+        input_names = {inp.name for inp in se.graph.inputs}
+        assert "mel_input" in input_names
+
+        output_names = {out.name for out in se.graph.outputs}
+        assert "speaker_embedding" in output_names
+
+    def test_registry_lookup(self):
+        """Verify qwen3_tts is registered with tts task."""
+        model_cls = registry.get("qwen3_tts")
+        from onnx_genai_models.models.qwen3_tts import (
+            Qwen3TTSForConditionalGeneration,
+        )
+
+        assert model_cls is Qwen3TTSForConditionalGeneration
+        assert _default_task_for_model("qwen3_tts") == "tts"
 
 
 class TestBuildVAEGraph:

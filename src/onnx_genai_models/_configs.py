@@ -126,7 +126,6 @@ SUPPORTED_ARCHITECTURES = {
     "qwen3_forced_aligner",
     "Qwen3ASRForConditionalGeneration",
     "qwen3_tts",
-    "qwen3_tts_talker",
     "qwen3_tts_talker_code_predictor",
     "qwen3_vl",
     "qwen3_vl_text",
@@ -222,6 +221,63 @@ class VisionConfig:
     image_crop_size: int | None = None
     # LoRA config
     lora: dict | None = None
+
+
+@dataclasses.dataclass
+class SpeakerEncoderConfig:
+    """Configuration for the ECAPA-TDNN speaker encoder in TTS models."""
+
+    mel_dim: int = 128
+    enc_dim: int = 1024
+    enc_channels: list[int] = dataclasses.field(
+        default_factory=lambda: [512, 512, 512, 512, 1536]
+    )
+    enc_kernel_sizes: list[int] = dataclasses.field(default_factory=lambda: [5, 3, 3, 3, 1])
+    enc_dilations: list[int] = dataclasses.field(default_factory=lambda: [1, 2, 3, 4, 1])
+    enc_attention_channels: int = 128
+    enc_res2net_scale: int = 8
+    enc_se_channels: int = 128
+
+
+@dataclasses.dataclass
+class CodePredictorConfig:
+    """Configuration for the TTS code predictor sub-model."""
+
+    hidden_size: int = 1024
+    intermediate_size: int = 3072
+    num_hidden_layers: int = 5
+    num_attention_heads: int = 16
+    num_key_value_heads: int = 8
+    head_dim: int = 128
+    vocab_size: int = 2048
+    num_code_groups: int = 16
+    rms_norm_eps: float = 1e-6
+    rope_theta: float = 1_000_000.0
+    hidden_act: str = "silu"
+    layer_types: list[str] | None = None
+
+
+@dataclasses.dataclass
+class TTSConfig:
+    """Configuration for Qwen3-TTS models.
+
+    Groups TTS-specific fields: talker parameters, code predictor config,
+    and speaker encoder config.
+    """
+
+    # Talker parameters
+    text_hidden_size: int = 2048
+    text_vocab_size: int = 151936
+    num_code_groups: int = 16
+    # Special token IDs
+    codec_bos_id: int = 2149
+    codec_eos_token_id: int = 2150
+    codec_pad_id: int = 2148
+    codec_think_id: int = 2154
+    codec_nothink_id: int = 2155
+    # Sub-configs
+    code_predictor: CodePredictorConfig | None = None
+    speaker_encoder: SpeakerEncoderConfig | None = None
 
 
 @dataclasses.dataclass
@@ -392,6 +448,7 @@ class ArchitectureConfig(BaseModelConfig):
     # Composed sub-configs (new API — preferred over flat fields)
     vision: VisionConfig | None = None
     audio: AudioConfig | None = None
+    tts: TTSConfig | None = None
 
     @classmethod
     def from_transformers(cls, config, parent_config=None) -> ArchitectureConfig:
@@ -774,6 +831,61 @@ class ArchitectureConfig(BaseModelConfig):
                 audio_token_id=flat.get("token_id"),
                 speech_lora=flat.get("lora"),
             )
+
+        # TTS config (Qwen3-TTS talker + code predictor + speaker encoder)
+        tts_source = parent_config or config
+        talker_cfg = getattr(tts_source, "talker_config", None)
+        if talker_cfg is not None:
+            tc = (
+                talker_cfg
+                if not isinstance(talker_cfg, dict)
+                else type("TC", (), talker_cfg)()
+            )
+            tts_fields: dict = {}
+            tts_fields["text_hidden_size"] = getattr(tc, "text_hidden_size", 2048)
+            tts_fields["text_vocab_size"] = getattr(tc, "text_vocab_size", 151936)
+            tts_fields["num_code_groups"] = getattr(tc, "num_code_groups", 16)
+            tts_fields["codec_bos_id"] = getattr(tc, "codec_bos_id", 2149)
+            tts_fields["codec_eos_token_id"] = getattr(tc, "codec_eos_token_id", 2150)
+            tts_fields["codec_pad_id"] = getattr(tc, "codec_pad_id", 2148)
+            tts_fields["codec_think_id"] = getattr(tc, "codec_think_id", 2154)
+            tts_fields["codec_nothink_id"] = getattr(tc, "codec_nothink_id", 2155)
+
+            # Code predictor config
+            cp_cfg = getattr(tc, "code_predictor_config", None)
+            if cp_cfg is not None:
+                cp = cp_cfg if not isinstance(cp_cfg, dict) else type("CP", (), cp_cfg)()
+                tts_fields["code_predictor"] = CodePredictorConfig(
+                    hidden_size=getattr(cp, "hidden_size", 1024),
+                    intermediate_size=getattr(cp, "intermediate_size", 3072),
+                    num_hidden_layers=getattr(cp, "num_hidden_layers", 5),
+                    num_attention_heads=getattr(cp, "num_attention_heads", 16),
+                    num_key_value_heads=getattr(cp, "num_key_value_heads", 8),
+                    head_dim=getattr(cp, "head_dim", 128),
+                    vocab_size=getattr(cp, "vocab_size", 2048),
+                    num_code_groups=getattr(cp, "num_code_groups", 16),
+                    rms_norm_eps=getattr(cp, "rms_norm_eps", 1e-6),
+                    rope_theta=getattr(cp, "rope_theta", 1_000_000.0),
+                    hidden_act=getattr(cp, "hidden_act", "silu"),
+                    layer_types=getattr(cp, "layer_types", None),
+                )
+
+            # Speaker encoder config
+            se_cfg = getattr(tts_source, "speaker_encoder_config", None)
+            if se_cfg is not None:
+                se = se_cfg if not isinstance(se_cfg, dict) else type("SE", (), se_cfg)()
+                tts_fields["speaker_encoder"] = SpeakerEncoderConfig(
+                    mel_dim=getattr(se, "mel_dim", 128),
+                    enc_dim=getattr(se, "enc_dim", 1024),
+                    enc_channels=getattr(se, "enc_channels", [512, 512, 512, 512, 1536]),
+                    enc_kernel_sizes=getattr(se, "enc_kernel_sizes", [5, 3, 3, 3, 1]),
+                    enc_dilations=getattr(se, "enc_dilations", [1, 2, 3, 4, 1]),
+                    enc_attention_channels=getattr(se, "enc_attention_channels", 128),
+                    enc_res2net_scale=getattr(se, "enc_res2net_scale", 8),
+                    enc_se_channels=getattr(se, "enc_se_channels", 128),
+                )
+
+            options["tts"] = TTSConfig(**tts_fields)
 
         # Model dtype
         torch_dtype = getattr(config, "dtype", None)

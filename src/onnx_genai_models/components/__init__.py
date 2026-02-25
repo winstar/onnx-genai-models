@@ -47,6 +47,7 @@ __all__ = [
     "RMSNorm",
     "SiLU",
     "SoftmaxTopKGate",
+    "SpeakerEncoder",
     "SparseMixerGate",
     "TopKGate",
     "VisionAttention",
@@ -75,6 +76,7 @@ from onnx_genai_models.components._common import (
 )
 from onnx_genai_models.components._conv import Conv2d
 from onnx_genai_models.components._decoder import DecoderLayer, PostNormDecoderLayer
+from onnx_genai_models.components._ecapa_tdnn import SpeakerEncoder
 from onnx_genai_models.components._encoder import (
     BertEmbeddings,
     EncoderAttention,

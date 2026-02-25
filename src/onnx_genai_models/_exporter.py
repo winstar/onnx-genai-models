@@ -410,11 +410,9 @@ def _create_default_registry() -> ModelRegistry:
 
     from onnx_genai_models.models.qwen3_tts import (
         Qwen3TTSForConditionalGeneration,
-        Qwen3TTSTalkerCausalLMModel,
     )
 
     reg.register("qwen3_tts", Qwen3TTSForConditionalGeneration)
-    reg.register("qwen3_tts_talker", Qwen3TTSTalkerCausalLMModel)
 
     # --- Encoder-only ---
     for name in (
@@ -1052,6 +1050,8 @@ def _dict_to_pretrained_config(d: dict):
         "text_config",
         "audio_config",
         "vision_config",
+        "code_predictor_config",
+        "speaker_encoder_config",
     )
     for key in nested_keys:
         val = getattr(config, key, None)

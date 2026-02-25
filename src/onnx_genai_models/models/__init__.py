@@ -69,7 +69,7 @@ __all__ = [
     "VideoAutoencoderModel",
     "ViTModel",
     "Wav2Vec2Model",
-    "WhisperForConditionalGeneration",
+    "WhisperForConditionalGeneration", "Qwen3TTSCodePredictorModel", "Qwen3TTSEmbeddingModel", "Qwen3TTSSpeakerEncoderModel", "Qwen3TTSTalkerDecoderModel",
 ]
 
 from onnx_genai_models.models.adapters import IPAdapterModel, T2IAdapterModel
@@ -115,8 +115,11 @@ from onnx_genai_models.models.qwen3_asr import (
 )
 from onnx_genai_models.models.qwen3_next import Qwen3NextCausalLMModel
 from onnx_genai_models.models.qwen3_tts import (
+    Qwen3TTSCodePredictorModel,
+    Qwen3TTSEmbeddingModel,
     Qwen3TTSForConditionalGeneration,
-    Qwen3TTSTalkerCausalLMModel,
+    Qwen3TTSSpeakerEncoderModel,
+    Qwen3TTSTalkerDecoderModel,
 )
 from onnx_genai_models.models.qwen35 import (
     Qwen35CausalLMModel,
