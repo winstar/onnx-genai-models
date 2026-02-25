@@ -160,14 +160,14 @@ class TestVisionLanguageTask:
         task = VisionLanguageTask()
         pkg = task.build(module, config)
         assert isinstance(pkg, ModelPackage)
-        assert set(pkg.keys()) == {"model", "vision", "embedding"}
+        assert set(pkg.keys()) == {"decoder", "vision", "embedding"}
 
     def test_decoder_has_inputs_embeds(self):
         config = _make_multimodal_config()
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
         pkg = task.build(module, config)
-        decoder = pkg["model"]
+        decoder = pkg["decoder"]
         input_names = [v.name for v in decoder.graph.inputs]
         assert "inputs_embeds" in input_names
         assert "attention_mask" in input_names
@@ -178,7 +178,7 @@ class TestVisionLanguageTask:
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
         pkg = task.build(module, config)
-        decoder = pkg["model"]
+        decoder = pkg["decoder"]
         input_names = [v.name for v in decoder.graph.inputs]
         assert "past_key_values.0.key" in input_names
         assert "past_key_values.0.value" in input_names
@@ -188,7 +188,7 @@ class TestVisionLanguageTask:
         module = Gemma3MultiModalModel(config)
         task = VisionLanguageTask()
         pkg = task.build(module, config)
-        decoder = pkg["model"]
+        decoder = pkg["decoder"]
         output_names = [v.name for v in decoder.graph.outputs]
         assert "logits" in output_names
         assert "present.0.key" in output_names

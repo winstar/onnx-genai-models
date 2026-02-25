@@ -29,18 +29,6 @@ ort_genai = pytest.importorskip("onnxruntime_genai")
 # ---------------------------------------------------------------------------
 
 
-def _save_flat(pkg, output_dir: str) -> None:
-    """Save package models flat: ``{name}.onnx`` in one directory.
-
-    This is the layout expected by onnxruntime-genai.
-    """
-    import onnx_ir as ir
-
-    os.makedirs(output_dir, exist_ok=True)
-    for name, model in pkg.items():
-        onnx_path = os.path.join(output_dir, f"{name}.onnx")
-        ir.save(model, onnx_path, external_data=f"{name}.onnx.data")
-
 
 def _write_genai_config(config, output_dir: str, *, model_type: str = "qwen2_5_vl") -> None:
     """Write a minimal genai_config.json for a VL 3-model split.
@@ -58,7 +46,7 @@ def _write_genai_config(config, output_dir: str, *, model_type: str = "qwen2_5_v
                     "log_id": "onnxruntime-genai",
                     "provider_options": [],
                 },
-                "filename": "model.onnx",
+                "filename": "decoder/model.onnx",
                 "head_size": config.head_dim,
                 "hidden_size": config.hidden_size,
                 "inputs": {
@@ -78,7 +66,7 @@ def _write_genai_config(config, output_dir: str, *, model_type: str = "qwen2_5_v
                 "num_key_value_heads": config.num_key_value_heads,
             },
             "embedding": {
-                "filename": "embedding.onnx",
+                "filename": "embedding/model.onnx",
                 "inputs": {
                     "input_ids": "input_ids",
                     "image_features": "image_features",
@@ -98,7 +86,7 @@ def _write_genai_config(config, output_dir: str, *, model_type: str = "qwen2_5_v
             "video_token_id": 151656,
             "vision_start_token_id": 151652,
             "vision": {
-                "filename": "vision.onnx",
+                "filename": "vision/model.onnx",
                 "config_filename": "processor_config.json",
                 "spatial_merge_size": getattr(config, "spatial_merge_size", 2),
                 "tokens_per_second": 2.0,
@@ -243,13 +231,13 @@ class TestOrtGenaiQwen25VL:
 
         # Build 3-model package with weights
         pkg = build(model_id, dtype="f32", load_weights=True)
-        assert "model" in pkg
+        assert "decoder" in pkg
         assert "vision" in pkg
         assert "embedding" in pkg
 
         # Save in flat layout for ORT GenAI
         output_dir = str(tmp_path / "qwen25vl")
-        _save_flat(pkg, output_dir)
+        pkg.save(output_dir)
         _write_genai_config(pkg.config, output_dir)
         _copy_tokenizer(model_id, output_dir)
 
@@ -304,7 +292,7 @@ class TestOrtGenaiQwen25VL:
         pkg = build(model_id, dtype="f32", load_weights=True)
 
         output_dir = str(tmp_path / "qwen25vl")
-        _save_flat(pkg, output_dir)
+        pkg.save(output_dir)
         _write_genai_config(pkg.config, output_dir)
         _copy_tokenizer(model_id, output_dir)
 
@@ -363,12 +351,12 @@ class TestOrtGenaiQwen3VL:
         from onnx_genai_models import build
 
         pkg = build(model_id, dtype="f32", load_weights=True)
-        assert "model" in pkg
+        assert "decoder" in pkg
         assert "vision" in pkg
         assert "embedding" in pkg
 
         output_dir = str(tmp_path / "qwen3vl")
-        _save_flat(pkg, output_dir)
+        pkg.save(output_dir)
         # Use qwen2_5_vl model type — ORT GenAI doesn't have qwen3_vl yet
         _write_genai_config(pkg.config, output_dir, model_type="qwen2_5_vl")
         _copy_tokenizer(model_id, output_dir)

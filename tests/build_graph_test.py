@@ -633,9 +633,9 @@ class TestBuildGraphVisionLanguage:
         task = get_task(task_name)
         pkg = task.build(module, config, opset_version=23)
 
-        assert set(pkg.keys()) == {"model", "vision", "embedding"}
+        assert set(pkg.keys()) == {"decoder", "vision", "embedding"}
 
-        decoder = pkg["model"]
+        decoder = pkg["decoder"]
         assert "inputs_embeds" in {i.name for i in decoder.graph.inputs}
         assert "logits" in {o.name for o in decoder.graph.outputs}
 
@@ -671,10 +671,10 @@ class TestBuildGraphVisionLanguage:
         pkg = task.build(module, config, opset_version=23)
 
         # 3-model split: decoder, vision, embedding
-        assert set(pkg.keys()) == {"model", "vision", "embedding"}
+        assert set(pkg.keys()) == {"decoder", "vision", "embedding"}
 
         # Decoder: inputs_embeds → logits + KV cache
-        decoder = pkg["model"]
+        decoder = pkg["decoder"]
         assert "inputs_embeds" in {i.name for i in decoder.graph.inputs}
         assert "logits" in {o.name for o in decoder.graph.outputs}
 
@@ -724,13 +724,13 @@ class TestBuildGraphVisionLanguage:
         task = get_task(task_name)
         pkg = task.build(module, config, opset_version=23)
 
-        # 3-model split produces model, vision, embedding
-        assert "model" in pkg
+        # 3-model split produces decoder, vision, embedding
+        assert "decoder" in pkg
         assert "vision" in pkg
         assert "embedding" in pkg
 
         # Decoder should have logits output and inputs_embeds input
-        decoder = pkg["model"]
+        decoder = pkg["decoder"]
         assert "logits" in {out.name for out in decoder.graph.outputs}
         assert "inputs_embeds" in {inp.name for inp in decoder.graph.inputs}
 
@@ -760,13 +760,13 @@ class TestBuildGraphVisionLanguage:
         task = get_task(task_name)
         pkg = task.build(module, config, opset_version=23)
 
-        # 3-model split produces model, vision, embedding
-        assert "model" in pkg
+        # 3-model split produces decoder, vision, embedding
+        assert "decoder" in pkg
         assert "vision" in pkg
         assert "embedding" in pkg
 
         # Decoder should have logits output and inputs_embeds input
-        decoder = pkg["model"]
+        decoder = pkg["decoder"]
         assert "logits" in {out.name for out in decoder.graph.outputs}
         assert "inputs_embeds" in {inp.name for inp in decoder.graph.inputs}
 
@@ -818,9 +818,9 @@ class TestBuildGraphVisionLanguage:
         task = get_task(task_name)
         pkg = task.build(module, config, opset_version=23)
 
-        assert set(pkg.keys()) == {"model", "vision", "embedding"}
+        assert set(pkg.keys()) == {"decoder", "vision", "embedding"}
         assert "pixel_values" in {i.name for i in pkg["vision"].graph.inputs}
-        assert "logits" in {o.name for o in pkg["model"].graph.outputs}
+        assert "logits" in {o.name for o in pkg["decoder"].graph.outputs}
 
     def test_llava_aliases_build(self):
         """LLaVA aliases (llava_next, llava_onevision, video_llava, etc.) all build."""
@@ -855,10 +855,10 @@ class TestBuildGraphVisionLanguage:
             task = get_task(task_name)
             pkg = task.build(module, config, opset_version=23)
 
-            assert set(pkg.keys()) == {"model", "vision", "embedding"}, (
+            assert set(pkg.keys()) == {"decoder", "vision", "embedding"}, (
                 f"{model_type} should produce 3 models"
             )
-            assert "logits" in {o.name for o in pkg["model"].graph.outputs}, (
+            assert "logits" in {o.name for o in pkg["decoder"].graph.outputs}, (
                 f"{model_type} decoder missing logits"
             )
             assert "pixel_values" in {i.name for i in pkg["vision"].graph.inputs}, (

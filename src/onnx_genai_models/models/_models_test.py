@@ -281,8 +281,8 @@ def test_build_gemma3_multimodal_model():
     module = registry.get("gemma3_multimodal")(config)
     task = VisionLanguageTask()
     pkg = task.build(module, config)
-    assert set(pkg.keys()) == {"model", "vision", "embedding"}
-    assert "logits" in {v.name for v in pkg["model"].graph.outputs}
+    assert set(pkg.keys()) == {"decoder", "vision", "embedding"}
+    assert "logits" in {v.name for v in pkg["decoder"].graph.outputs}
     assert "pixel_values" in {v.name for v in pkg["vision"].graph.inputs}
     assert "inputs_embeds" in {v.name for v in pkg["embedding"].graph.outputs}
 
@@ -310,12 +310,12 @@ def test_build_qwen3_vl_model():
     task = get_task(task_name)
     pkg = task.build(module, config)
 
-    # 3-model split: model, vision, embedding
-    assert "model" in pkg
+    # 3-model split: decoder, vision, embedding
+    assert "decoder" in pkg
     assert "vision" in pkg
     assert "embedding" in pkg
 
-    decoder = pkg["model"]
+    decoder = pkg["decoder"]
     assert isinstance(decoder, ir.Model)
     assert decoder.graph.num_nodes() > 0
     assert "logits" in [v.name for v in decoder.graph.outputs]

@@ -47,19 +47,6 @@ DEFAULT_PROMPT = "The capital of France is"
 MAX_NEW_TOKENS = 50
 
 
-def _save_flat(pkg, output_dir: str) -> None:
-    """Save all models flat in one directory for onnxruntime-genai."""
-    import onnx_ir as ir
-
-    os.makedirs(output_dir, exist_ok=True)
-    for name, model in pkg.items():
-        ir.save(
-            model,
-            os.path.join(output_dir, f"{name}.onnx"),
-            external_data=f"{name}.onnx.data",
-        )
-
-
 def _write_genai_config(config, output_dir: str) -> None:
     """Write genai_config.json for the Qwen2.5-VL 3-model split."""
     genai_config = {
@@ -71,7 +58,7 @@ def _write_genai_config(config, output_dir: str) -> None:
                     "log_id": "onnxruntime-genai",
                     "provider_options": [],
                 },
-                "filename": "model.onnx",
+                "filename": "decoder/model.onnx",
                 "head_size": config.head_dim,
                 "hidden_size": config.hidden_size,
                 "inputs": {
@@ -91,7 +78,7 @@ def _write_genai_config(config, output_dir: str) -> None:
                 "num_key_value_heads": config.num_key_value_heads,
             },
             "embedding": {
-                "filename": "embedding.onnx",
+                "filename": "embedding/model.onnx",
                 "inputs": {
                     "input_ids": "input_ids",
                     "image_features": "image_features",
@@ -105,7 +92,7 @@ def _write_genai_config(config, output_dir: str) -> None:
                 },
             },
             "vision": {
-                "filename": "vision.onnx",
+                "filename": "vision/model.onnx",
                 "config_filename": "processor_config.json",
                 "spatial_merge_size": 2,
                 "tokens_per_second": 2.0,
@@ -295,7 +282,7 @@ def build_and_export(model_id: str, output_dir: str) -> None:
     print(f"Package components: {list(pkg.keys())}")
 
     print(f"Saving to {output_dir} ...")
-    _save_flat(pkg, output_dir)
+    pkg.save(output_dir)
     _write_genai_config(pkg.config, output_dir)
     _copy_tokenizer(model_id, output_dir)
     print("Export complete.")

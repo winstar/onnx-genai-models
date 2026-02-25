@@ -4,7 +4,7 @@
 """Vision-language 3-model split tasks.
 
 Builds three separate ONNX models:
-1. **model** (text decoder): inputs_embeds → logits + KV cache
+1. **decoder** (text decoder): inputs_embeds → logits + KV cache
 2. **vision** (vision encoder): pixel_values → image_features
 3. **embedding**: input_ids + image_features → inputs_embeds
 """
@@ -48,7 +48,7 @@ class VisionLanguageTask(ModelTask):
     ) -> ModelPackage:
         models: dict[str, ir.Model] = {}
 
-        models["model"] = self._build_decoder(module.decoder, config, opset_version)
+        models["decoder"] = self._build_decoder(module.decoder, config, opset_version)
         models["vision"] = self._build_vision(module.vision_encoder, config, opset_version)
         models["embedding"] = self._build_embedding(module.embedding, config, opset_version)
 

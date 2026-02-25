@@ -788,7 +788,7 @@ class TestQwen25VL3Model:
         """Verify every ONNX initializer has weights (no missing weights)."""
         pkg = _build_qwen25vl_3model(model_id)
 
-        assert "model" in pkg, "Package should contain 'model' (decoder)"
+        assert "decoder" in pkg, "Package should contain 'decoder' (decoder)"
         assert "vision" in pkg, "Package should contain 'vision'"
         assert "embedding" in pkg, "Package should contain 'embedding'"
 
@@ -841,7 +841,7 @@ class TestQwen25VL3Model:
         inputs_embeds = embed_out["inputs_embeds"]
 
         # ONNX: decoder
-        decoder_session = OnnxModelSession(pkg["model"])
+        decoder_session = OnnxModelSession(pkg["decoder"])
         decoder_feeds: dict[str, np.ndarray] = {
             "inputs_embeds": inputs_embeds,
             "attention_mask": attention_mask,
@@ -956,7 +956,7 @@ class TestQwen25VL3Model:
         position_ids = position_ids_3d.numpy().astype(np.int64)
         attention_mask = hf_inputs["attention_mask"].numpy().astype(np.int64)
 
-        decoder_session = OnnxModelSession(pkg["model"])
+        decoder_session = OnnxModelSession(pkg["decoder"])
         decoder_feeds: dict[str, np.ndarray] = {
             "inputs_embeds": inputs_embeds,
             "attention_mask": attention_mask,
@@ -1090,7 +1090,7 @@ class TestQwen3VL3Model:
         """Verify every ONNX initializer has weights (no missing weights)."""
         pkg = _build_qwen3vl_3model(model_id)
 
-        assert "model" in pkg
+        assert "decoder" in pkg
         assert "vision" in pkg
         assert "embedding" in pkg
 
@@ -1144,7 +1144,7 @@ class TestQwen3VL3Model:
         )
         inputs_embeds = embed_out["inputs_embeds"]
 
-        decoder_sess = OnnxModelSession(pkg["model"])
+        decoder_sess = OnnxModelSession(pkg["decoder"])
         past_kv = {}
         for i in range(config.num_hidden_layers):
             past_kv[f"past_key_values.{i}.key"] = np.zeros(
@@ -1244,7 +1244,7 @@ class TestQwen3VL3Model:
         position_ids = position_ids_3d.numpy().astype(np.int64)
         attention_mask = hf_inputs["attention_mask"].numpy().astype(np.int64)
 
-        decoder_sess = OnnxModelSession(pkg["model"])
+        decoder_sess = OnnxModelSession(pkg["decoder"])
         decoder_feeds: dict[str, np.ndarray] = {
             "inputs_embeds": inputs_embeds,
             "attention_mask": attention_mask,

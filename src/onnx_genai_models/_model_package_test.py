@@ -227,8 +227,8 @@ class TestMultiModalPackageIntegration:
         task = VisionLanguageTask()
         pkg = task.build(module, config)
         assert isinstance(pkg, ModelPackage)
-        assert set(pkg.keys()) == {"model", "vision", "embedding"}
-        assert pkg["model"].graph.num_nodes() > 0
+        assert set(pkg.keys()) == {"decoder", "vision", "embedding"}
+        assert pkg["decoder"].graph.num_nodes() > 0
 
     def test_multimodal_package_save_load(self, tmp_path):
         config = self._make_multimodal_config()
@@ -254,7 +254,7 @@ class TestMultiModalPackageIntegration:
         assert any("multi_modal_projector" in n for n in vision_inits)
 
         # Decoder has language model params
-        decoder_inits = list(pkg["model"].graph.initializers.keys())
+        decoder_inits = list(pkg["decoder"].graph.initializers.keys())
         assert any("lm_head" in n for n in decoder_inits)
 
         # Embedding has embed_tokens
