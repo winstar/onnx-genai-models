@@ -140,7 +140,7 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
         decoder_modules.append(
             CausalConv1d(final_dim, 1, kernel_size=7),
         )
-        self.decoder = nn.ModuleList(decoder_modules)
+        self.decoder = nn.Sequential(decoder_modules)
 
     def forward(self, op: builder.OpBuilder, codes):
         """Decode audio codes to waveform.
@@ -178,9 +178,8 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
         for block in self.upsample:
             hidden = block(op, hidden)
 
-        # 5. Decoder blocks (init conv + decoder blocks + final)
-        for module in self.decoder:
-            hidden = module(op, hidden)
+        # 5. Decoder blocks (Sequential handles iteration)
+        hidden = self.decoder(op, hidden)
 
         # 6. Clamp to [-1, 1]
         hidden = op.Clip(
@@ -313,7 +312,7 @@ class _MimiConvEncoder(nn.Module):
     def __init__(self):
         super().__init__()
         # Non-sequential layer indices to match HF weight names
-        self.layers = nn.ModuleList([
+        self.layers = nn.Sequential([
             _EncoderConvLayer(1, 64, 7, 1),       # 0
             _EncoderResBlock(64),                   # 1
             _ELUModule(),                   # 2: ELU before downsample
@@ -340,9 +339,7 @@ class _MimiConvEncoder(nn.Module):
         Returns:
             (B, 512, T).
         """
-        for layer in self.layers:
-            x = layer(op, x)
-        return x
+        return self.layers(op, x)
 
 
 class _ELUModule(nn.Module):
@@ -391,7 +388,7 @@ class _EncoderResBlock(nn.Module):
     def __init__(self, dim: int):
         super().__init__()
         half = dim // 2
-        self.block = nn.ModuleList([
+        self.block = nn.Sequential([
             _ELUModule(),      # 0: ELU
             _EncoderConvLayer(dim, half, 3, 1),  # 1: dilated conv
             _ELUModule(),      # 2: ELU
@@ -400,9 +397,7 @@ class _EncoderResBlock(nn.Module):
 
     def forward(self, op: builder.OpBuilder, x):
         residual = x
-        for module in self.block:
-            x = module(op, x)
-        return op.Add(residual, x)
+        return op.Add(residual, self.block(op, x))
 
 
 class _DownsampleConv(nn.Module):

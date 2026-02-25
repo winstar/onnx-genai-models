@@ -430,7 +430,7 @@ class DecoderBlock(nn.Module):
         # block.0: SnakeBeta
         # block.1: CausalTransConv (upsample)
         # block.2,3,4: ResidualUnits with dilation 1, 3, 9
-        self.block = nn.ModuleList([
+        self.block = nn.Sequential([
             SnakeBeta(in_dim),
             CausalTransConv1d(
                 in_dim, out_dim,
@@ -451,6 +451,4 @@ class DecoderBlock(nn.Module):
         Returns:
             (B, out_dim, T * upsample_rate).
         """
-        for module in self.block:
-            x = module(op, x)
-        return x
+        return self.block(op, x)
