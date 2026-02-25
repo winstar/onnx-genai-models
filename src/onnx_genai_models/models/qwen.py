@@ -1437,6 +1437,8 @@ class Qwen35VL3ModelCausalLMModel(nn.Module):
                     renamed["decoder.lm_head.weight"] = value
             elif stripped.startswith("language_model.lm_head."):
                 renamed[f"decoder.{stripped[len('language_model.') :]}"] = value
+            elif stripped.startswith("lm_head."):
+                renamed[f"decoder.{stripped}"] = value
             elif stripped.startswith("language_model."):
                 suffix = stripped[len("language_model.") :]
                 renamed[f"decoder.model.{suffix}"] = value
