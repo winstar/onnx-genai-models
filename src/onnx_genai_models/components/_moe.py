@@ -34,6 +34,36 @@ class TopKGate(nn.Module):
         return routing_weights, selected_experts
 
 
+class SoftmaxTopKGate(nn.Module):
+    """Softmax-first top-k expert routing gate (Qwen3-Next style).
+
+    Applies softmax over all expert logits first, then selects top-k.
+    Optionally renormalizes the selected weights to sum to 1.
+    """
+
+    def __init__(
+        self, hidden_size: int, num_experts: int, top_k: int, *, norm_topk_prob: bool = True
+    ):
+        super().__init__()
+        self.num_experts = num_experts
+        self.top_k = top_k
+        self.norm_topk_prob = norm_topk_prob
+        self.weight = nn.Parameter([num_experts, hidden_size])
+
+    def forward(self, op: builder.OpBuilder, hidden_states):
+        weight_t = op.Transpose(self.weight, perm=[1, 0])
+        router_logits = op.MatMul(hidden_states, weight_t)
+        # Softmax over all experts first
+        routing_probs = op.Softmax(router_logits, axis=-1)
+        k = op.Constant(value_ints=[self.top_k])
+        routing_weights, selected_experts = op.TopK(routing_probs, k, axis=-1, _outputs=2)
+        if self.norm_topk_prob:
+            # Renormalize selected weights to sum to 1
+            weight_sum = op.ReduceSum(routing_weights, [-1], keepdims=True)
+            routing_weights = op.Div(routing_weights, weight_sum)
+        return routing_weights, selected_experts
+
+
 class SparseMixerGate(nn.Module):
     """Sparsemixer-style routing gate (used by PhiMoE).
 

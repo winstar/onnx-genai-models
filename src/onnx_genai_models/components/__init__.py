@@ -44,6 +44,7 @@ __all__ = [
     "OffsetRMSNorm",
     "RMSNorm",
     "SiLU",
+    "SoftmaxTopKGate",
     "SparseMixerGate",
     "TopKGate",
     "VisionAttention",
@@ -80,7 +81,12 @@ from onnx_genai_models.components._encoder import (
 from onnx_genai_models.components._gated_deltanet import GatedDeltaNet
 from onnx_genai_models.components._lora import LoRALinear
 from onnx_genai_models.components._mlp import MLP
-from onnx_genai_models.components._moe import MoELayer, SparseMixerGate, TopKGate
+from onnx_genai_models.components._moe import (
+    MoELayer,
+    SoftmaxTopKGate,
+    SparseMixerGate,
+    TopKGate,
+)
 from onnx_genai_models.components._multimodal import (
     Gemma3MultiModalProjector,
     InputMixer,

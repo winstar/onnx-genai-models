@@ -170,7 +170,6 @@ _BASE_CONFIG_MODELS = [
     "olmo2",
     "olmo3",
     "qwen3_5_text",
-    "qwen3_next",
     "solar_open",
     "stablelm",
     "starcoder2",
@@ -258,6 +257,34 @@ def test_build_moe_model_architecture(arch):
     init_names = list(model.graph.initializers.keys())
     assert any("block_sparse_moe" in n for n in init_names)
     assert any("experts" in n for n in init_names)
+
+
+def test_build_qwen3_next_model():
+    """Test Qwen3-Next hybrid DeltaNet + MoE architecture."""
+    config = make_config(
+        num_hidden_layers=4,
+        layer_types=[
+            "linear_attention",
+            "linear_attention",
+            "linear_attention",
+            "full_attention",
+        ],
+        partial_rotary_factor=0.25,
+        num_local_experts=4,
+        num_experts_per_tok=2,
+        moe_intermediate_size=32,
+        shared_expert_intermediate_size=32,
+        norm_topk_prob=True,
+        attn_output_gate=True,
+        attn_qk_norm=True,
+    )
+    model_class = registry.get("qwen3_next")
+    module = model_class(config)
+    model = build_from_module(module, config)["model"]
+    assert isinstance(model, ir.Model)
+    assert model.graph.num_nodes() > 0
+    output_names = [v.name for v in model.graph.outputs]
+    assert "logits" in output_names
 
 
 def test_build_gemma3_multimodal_model():

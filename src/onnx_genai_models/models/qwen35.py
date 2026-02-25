@@ -24,11 +24,10 @@ from onnx_genai_models.components._moe import TopKGate
 from onnx_genai_models.components._rms_norm import OffsetRMSNorm
 from onnx_genai_models.components._rotary_embedding import initialize_rope
 from onnx_genai_models.models.qwen_vl import (
-    _QwenVLTextMixin,
     Qwen3VLEmbeddingModel,
     Qwen3VLVisionEncoderModel,
+    _QwenVLTextMixin,
 )
-
 
 # ---------------------------------------------------------------------------
 # Qwen3.5 — hybrid linear/full attention

@@ -250,6 +250,7 @@ def _create_default_registry() -> ModelRegistry:
         Phi4MMMultiModalModel,
         PhiCausalLMModel,
         Qwen3CausalLMModel,
+        Qwen3NextCausalLMModel,
         Qwen3VL3ModelCausalLMModel,
         Qwen3VLCausalLMModel,
         Qwen3VLTextModel,
@@ -307,7 +308,6 @@ def _create_default_registry() -> ModelRegistry:
         "nanochat",
         "openelm",
         "persimmon",
-        "qwen3_next",
         "solar_open",
         "stablelm",
         "starcoder2",
@@ -359,6 +359,7 @@ def _create_default_registry() -> ModelRegistry:
     reg.register("gptoss", GPTOSSCausalLMModel)
     reg.register("phimoe", Phi3MoECausalLMModel)
     reg.register("qwen3_5_moe", Qwen35MoECausalLMModel)
+    reg.register("qwen3_next", Qwen3NextCausalLMModel)
 
     # --- Multimodal ---
     for name in (

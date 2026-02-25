@@ -48,6 +48,7 @@ __all__ = [
     "Qwen35VL3ModelCausalLMModel",
     "Qwen35VLDecoderModel",
     "Qwen35VLTextModel",
+    "Qwen3NextCausalLMModel",
     "Qwen3VL3ModelCausalLMModel",
     "Qwen3VLCausalLMModel",
     "Qwen3VLDecoderModel",
@@ -106,6 +107,7 @@ from onnx_genai_models.models.qwen import (
     Qwen3CausalLMModel,
     QwenCausalLMModel,
 )
+from onnx_genai_models.models.qwen3_next import Qwen3NextCausalLMModel
 from onnx_genai_models.models.qwen35 import (
     Qwen35CausalLMModel,
     Qwen35MoECausalLMModel,

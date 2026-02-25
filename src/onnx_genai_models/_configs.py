@@ -117,6 +117,7 @@ SUPPORTED_ARCHITECTURES = {
     "qwen3_5_moe",
     "qwen3_5_text",
     "qwen3_next",
+    "Qwen3NextForCausalLM",
     "qwen2_5_vl",
     "qwen2_5_vl_text",
     "qwen3_5_vl",
@@ -310,6 +311,8 @@ class ArchitectureConfig(BaseModelConfig):
     num_experts_per_tok: int | None = None
     moe_intermediate_size: int | None = None
     shared_expert_intermediate_size: int | None = None
+    norm_topk_prob: bool = True
+    decoder_sparse_step: int | None = None
 
     # Vision config (for multimodal models)
     vision_hidden_size: int | None = None
@@ -497,6 +500,8 @@ class ArchitectureConfig(BaseModelConfig):
             shared_expert_intermediate_size=(
                 getattr(config, "shared_expert_intermediate_size", None)
             ),
+            norm_topk_prob=(getattr(config, "norm_topk_prob", True)),
+            decoder_sparse_step=(getattr(config, "decoder_sparse_step", None)),
             # Encoder-specific
             type_vocab_size=getattr(config, "type_vocab_size", 0),
             # Encoder-decoder
@@ -520,6 +525,19 @@ class ArchitectureConfig(BaseModelConfig):
             logits_scaling=getattr(config, "logits_scaling", 1.0),
             residual_multiplier=getattr(config, "residual_multiplier", 1.0),
         )
+
+        # Compute layer_types from full_attention_interval if not provided
+        if options.get("layer_types") is None:
+            full_attention_interval = options.get("full_attention_interval")
+            if full_attention_interval is not None:
+                num_hidden_layers = options["num_hidden_layers"]
+                layer_types = []
+                for i in range(num_hidden_layers):
+                    if (i + 1) % full_attention_interval == 0:
+                        layer_types.append("full_attention")
+                    else:
+                        layer_types.append("linear_attention")
+                options["layer_types"] = layer_types
 
         # Vision config (from multimodal models)
         # Use parent_config (composite config) when available for vision fields

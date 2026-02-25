@@ -10,8 +10,8 @@ from onnxscript._internal import builder
 from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models.components import (
     InputMixer,
-    Qwen25VLVisionModel,
     Qwen3VLVisionModel,
+    Qwen25VLVisionModel,
 )
 from onnx_genai_models.components._common import (
     Embedding,
@@ -22,7 +22,6 @@ from onnx_genai_models.components._decoder import DecoderLayer
 from onnx_genai_models.components._rms_norm import RMSNorm
 from onnx_genai_models.components._rotary_embedding import initialize_rope
 from onnx_genai_models.models.base import CausalLMModel, TextModel
-
 
 # Text-only decoders — extract the language model from multimodal weights.
 # These strip ``language_model.`` prefixes and drop ``visual.`` keys.
@@ -114,7 +113,7 @@ class Qwen25VLCausalLMModel(nn.Module):
             elif key.startswith("model.embed_tokens."):
                 # Shared embedding → both decoder (TextModel) and embedding model
                 renamed[f"decoder.{key}"] = value
-                stripped = key[len("model."):]
+                stripped = key[len("model.") :]
                 renamed[f"embedding.{stripped}"] = value
                 # Weight tying: also use as lm_head
                 if self.config.tie_word_embeddings and key == "model.embed_tokens.weight":
@@ -327,7 +326,7 @@ class Qwen25VLEmbeddingModel(nn.Module):
             if "embed_tokens" in key:
                 new_key = key
                 if new_key.startswith("model."):
-                    new_key = new_key[len("model."):]
+                    new_key = new_key[len("model.") :]
                 renamed[new_key] = value
         return renamed
 
@@ -590,7 +589,7 @@ class Qwen3VLCausalLMModel(nn.Module):
             new_key = key
             # Strip outer ``model.`` prefix
             if new_key.startswith("model."):
-                new_key = new_key[len("model."):]
+                new_key = new_key[len("model.") :]
             # HF flattens language_model.model → language_model; restore it
             if new_key.startswith("language_model.") and not new_key.startswith(
                 "language_model.lm_head"
@@ -661,13 +660,13 @@ class Qwen3VL3ModelCausalLMModel(nn.Module):
         for key, value in state_dict.items():
             stripped = key
             if stripped.startswith("model."):
-                stripped = stripped[len("model."):]
+                stripped = stripped[len("model.") :]
 
             if stripped.startswith("visual."):
                 renamed[f"vision_encoder.{stripped}"] = value
             elif stripped.startswith("language_model.embed_tokens."):
                 # Shared embedding → both decoder and embedding model
-                suffix = stripped[len("language_model."):]
+                suffix = stripped[len("language_model.") :]
                 renamed[f"decoder.model.{suffix}"] = value
                 renamed[f"embedding.{suffix}"] = value
                 # Weight tying
@@ -677,10 +676,10 @@ class Qwen3VL3ModelCausalLMModel(nn.Module):
                 ):
                     renamed["decoder.lm_head.weight"] = value
             elif stripped.startswith("language_model.lm_head."):
-                renamed[f"decoder.{stripped[len('language_model.'):]}"] = value
+                renamed[f"decoder.{stripped[len('language_model.') :]}"] = value
             elif stripped.startswith("language_model."):
                 # language_model.layers.* → decoder.model.layers.*
-                suffix = stripped[len("language_model."):]
+                suffix = stripped[len("language_model.") :]
                 renamed[f"decoder.model.{suffix}"] = value
         return renamed
 
@@ -725,12 +724,12 @@ class Qwen3VLDecoderModel(nn.Module):
         for key, value in state_dict.items():
             stripped = key
             if stripped.startswith("model."):
-                stripped = stripped[len("model."):]
+                stripped = stripped[len("model.") :]
             if stripped.startswith("visual."):
                 continue
             # language_model.layers.* → model.layers.*
             if stripped.startswith("language_model."):
-                stripped = stripped[len("language_model."):]
+                stripped = stripped[len("language_model.") :]
             renamed[stripped] = value
 
         if self.config.tie_word_embeddings:
@@ -795,7 +794,7 @@ class Qwen3VLVisionEncoderModel(nn.Module):
         for key, value in state_dict.items():
             stripped = key
             if stripped.startswith("model."):
-                stripped = stripped[len("model."):]
+                stripped = stripped[len("model.") :]
             if stripped.startswith("visual."):
                 renamed[stripped] = value
         return renamed
@@ -821,6 +820,6 @@ class Qwen3VLEmbeddingModel(Qwen25VLEmbeddingModel):
                 new_key = key
                 for prefix in ("model.", "language_model."):
                     if new_key.startswith(prefix):
-                        new_key = new_key[len(prefix):]
+                        new_key = new_key[len(prefix) :]
                 renamed[new_key] = value
         return renamed
