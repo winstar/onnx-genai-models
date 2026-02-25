@@ -710,12 +710,18 @@ class ArchitectureConfig(BaseModelConfig):
             if mrope_section is not None:
                 vision_fields["mrope_section"] = mrope_section
 
-        # MRoPE interleaved (e.g. Qwen3.5 via rope_parameters)
-        mrope_interleaved = rope_parameters.get("mrope_interleaved", False)
+        # MRoPE interleaved (e.g. Qwen3.5 via rope_parameters, Qwen3-ASR via rope_scaling)
+        mrope_interleaved = (
+            rope_scaling.get("mrope_interleaved", False)
+            or rope_parameters.get("mrope_interleaved", False)
+        )
         if mrope_interleaved:
             options["mrope_interleaved"] = True
             # Also extract mrope_section for non-VL models
-            rp_mrope_section = rope_parameters.get("mrope_section", None)
+            rp_mrope_section = (
+                rope_scaling.get("mrope_section", None)
+                or rope_parameters.get("mrope_section", None)
+            )
             if rp_mrope_section is not None and "mrope_section" not in options:
                 options["mrope_section"] = rp_mrope_section
 

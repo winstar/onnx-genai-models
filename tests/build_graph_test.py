@@ -1113,10 +1113,7 @@ class TestBuildGraphQwen3ASR:
         return _base_config(
             attn_qk_norm=True,
             hidden_act="silu",
-            rope_scaling={
-                "rope_type": "default",
-                "mrope_section": [24, 20, 20],
-            },
+            mrope_section=[24, 20, 20],
             mrope_interleaved=True,
             audio=AudioConfig(
                 d_model=64,
@@ -1283,6 +1280,39 @@ class TestBuildGraphQwen3ASR:
         seq_len = inputs_embeds.shape[1]
         assert seq_len == input_ids.shape[1]
         assert inputs_embeds.shape[2] == config.hidden_size
+
+        # Step 3: Decoder — single forward pass with MRoPE
+        decoder_sess = OnnxModelSession(pkg["decoder"])
+        past_kv = {}
+        for i in range(config.num_hidden_layers):
+            past_kv[f"past_key_values.{i}.key"] = np.zeros(
+                (1, config.num_key_value_heads, 0, config.head_dim),
+                dtype=np.float32,
+            )
+            past_kv[f"past_key_values.{i}.value"] = np.zeros(
+                (1, config.num_key_value_heads, 0, config.head_dim),
+                dtype=np.float32,
+            )
+
+        pos = np.arange(seq_len, dtype=np.int64).reshape(1, -1)
+        # MRoPE: (3, 1, seq_len)
+        position_ids = np.stack([pos, pos, pos])
+
+        dec_out = decoder_sess.run(
+            {
+                "inputs_embeds": inputs_embeds,
+                "attention_mask": np.ones(
+                    (1, seq_len), dtype=np.int64
+                ),
+                "position_ids": position_ids,
+                **past_kv,
+            }
+        )
+        decoder_sess.close()
+
+        logits = dec_out["logits"]
+        assert logits.shape[0] == 1
+        assert logits.shape[1] == seq_len
 
 
 class TestBuildGraphQwen3TTS:
