@@ -61,7 +61,11 @@ from qwen3_asr import (
 # ---------------------------------------------------------------------------
 
 MODEL_ID = "Qwen/Qwen3-ForcedAligner-0.6B"
-MAX_NEW_TOKENS = 512
+
+# Token IDs (from config)
+TIMESTAMP_TOKEN_ID = 151705
+# Each class index maps to 80 ms of audio
+TIMESTAMP_SEGMENT_TIME_MS = 80.0
 
 
 # ---------------------------------------------------------------------------
@@ -76,6 +80,54 @@ def format_timestamp(seconds: float) -> str:
     return f"{minutes:02d}:{secs:06.3f}"
 
 
+def tokenize_text(text: str) -> list[str]:
+    """Split text into words for alignment.
+
+    CJK characters are treated as individual words. Latin words
+    are split on whitespace/punctuation and stripped of non-alphanumeric
+    characters.
+    """
+    import unicodedata
+
+    def is_cjk(ch: str) -> bool:
+        code = ord(ch)
+        return (
+            0x4E00 <= code <= 0x9FFF
+            or 0x3400 <= code <= 0x4DBF
+            or 0x20000 <= code <= 0x2A6DF
+            or 0xF900 <= code <= 0xFAFF
+        )
+
+    def is_kept(ch: str) -> bool:
+        if ch == "'":
+            return True
+        cat = unicodedata.category(ch)
+        return cat.startswith("L") or cat.startswith("N")
+
+    tokens: list[str] = []
+    current: list[str] = []
+
+    def flush():
+        nonlocal current
+        if current:
+            cleaned = "".join(current)
+            if cleaned:
+                tokens.append(cleaned)
+            current = []
+
+    for ch in text:
+        if is_cjk(ch):
+            flush()
+            tokens.append(ch)
+        elif is_kept(ch):
+            current.append(ch)
+        else:
+            flush()
+
+    flush()
+    return tokens
+
+
 def run_alignment(
     sessions: dict[str, OnnxModelSession],
     tokenizer,
@@ -83,26 +135,42 @@ def run_alignment(
     text: str,
     config,
 ) -> list[dict]:
-    """Run forced alignment: audio + text → timestamped tokens.
+    """Run forced alignment: audio + text → timestamped words.
 
-    Returns a list of dicts with 'token', 'class_idx', 'timestamp' keys.
+    The aligner uses ``<timestamp>`` tokens interleaved between words.
+    Each word gets two ``<timestamp>`` markers (start and end).  The
+    classifier output at those positions is an index into a time grid
+    where each class maps to ``TIMESTAMP_SEGMENT_TIME_MS`` milliseconds.
+
+    Returns a list of dicts with 'text', 'start_time', 'end_time' keys
+    (times in seconds).
     """
     batch_size = 1
 
-    # Step 1: Compute mel spectrogram
-    mel = compute_mel_spectrogram(audio)
+    # Step 1: Tokenize text into words and build alignment prompt
+    word_list = tokenize_text(text)
+    # Format: <|audio_start|><|audio_pad|><|audio_end|>
+    #         word0<timestamp><timestamp>word1<timestamp><timestamp>...
+    alignment_text = "<timestamp><timestamp>".join(word_list)
+    alignment_text += "<timestamp><timestamp>"
+    alignment_text = (
+        "<|audio_start|><|audio_pad|><|audio_end|>" + alignment_text
+    )
 
-    # Step 2: Run audio encoder
+    # Step 2: Compute mel spectrogram and run audio encoder
+    mel = compute_mel_spectrogram(audio)
     audio_out = sessions["audio_encoder"].run({"input_features": mel})
     audio_features = audio_out["audio_features"]
     num_audio_tokens = audio_features.shape[1]
     audio_features_2d = audio_features.reshape(-1, audio_features.shape[-1])
 
-    # Step 3: Build chat-template prompt with audio + reference text
-    # Format: <|im_start|>system\n<|im_end|>\n
-    #         <|im_start|>user\n<|audio_start|><|audio_pad|>*N
-    #         <|audio_end|>{text}<|im_end|>\n<|im_start|>assistant\n
-    text_ids = tokenizer.encode(text, add_special_tokens=False)
+    # Step 3: Build full prompt IDs
+    # system header + user header + <audio_start> + audio_pad*N + <audio_end>
+    # + alignment_text_tokens + user footer + assistant header
+    #
+    # The alignment text already includes <|audio_start|><|audio_pad|>
+    # <|audio_end|> so we encode the full prompt as chat-template.
+    text_ids = tokenizer.encode(alignment_text, add_special_tokens=False)
     prompt_ids = (
         [
             IM_START,
@@ -155,32 +223,27 @@ def run_alignment(
         }
     )
 
-    # Step 6: Interpret classifier output as timestamps
+    # Step 6: Extract timestamps from <timestamp> token positions
     logits = out["logits"]  # (1, seq_len, classify_num)
+    output_ids = np.argmax(logits[0], axis=-1)  # (seq_len,)
 
-    # Text tokens start after: system + user + audio_start + audio_pad*N
-    # + audio_end in the prompt_ids
-    text_start = (
-        5  # im_start system \n im_end \n
-        + 3  # im_start user \n
-        + 1  # audio_start
-        + num_audio_tokens  # audio_pad * N
-        + 1  # audio_end
-    )
-    text_logits = logits[0, text_start : text_start + len(text_ids)]
+    # Find positions where input_id == TIMESTAMP_TOKEN_ID
+    timestamp_mask = input_ids[0] == TIMESTAMP_TOKEN_ID
+    timestamp_class_ids = output_ids[timestamp_mask]
 
-    # Convert class index to timestamp using classify_segment_time
-    # The class index maps linearly to time in the audio
-    classify_segment_time_ms = 8000.0  # 8s per classify_num classes
+    # Convert class indices to milliseconds, then seconds
+    timestamp_ms = timestamp_class_ids.astype(np.float64) * TIMESTAMP_SEGMENT_TIME_MS
+
+    # Each word gets 2 timestamps: start_time, end_time
     segments = []
-    for i, token_id in enumerate(text_ids):
-        class_idx = int(np.argmax(text_logits[i]))
-        timestamp = (class_idx * classify_segment_time_ms) / 1000.0
+    for i, word in enumerate(word_list):
+        start_ms = float(timestamp_ms[i * 2]) if i * 2 < len(timestamp_ms) else 0.0
+        end_ms = float(timestamp_ms[i * 2 + 1]) if i * 2 + 1 < len(timestamp_ms) else 0.0
         segments.append(
             {
-                "token": tokenizer.decode([token_id]),
-                "class_idx": class_idx,
-                "timestamp": timestamp,
+                "text": word,
+                "start_time": round(start_ms / 1000.0, 3),
+                "end_time": round(end_ms / 1000.0, 3),
             }
         )
 
@@ -189,15 +252,15 @@ def run_alignment(
 
 def print_alignment(segments: list[dict]) -> None:
     """Pretty-print alignment results."""
-    print("\n┌─────────────────┬───────────┬────────────────────┐")
-    print("│  Timestamp      │  Class    │  Token             │")
-    print("├─────────────────┼───────────┼────────────────────┤")
+    print("\n┌─────────────────┬─────────────────┬────────────────────┐")
+    print("│  Start          │  End            │  Text              │")
+    print("├─────────────────┼─────────────────┼────────────────────┤")
     for seg in segments:
-        ts = format_timestamp(seg["timestamp"])
-        cls = str(seg["class_idx"])
-        tok = seg["token"]
-        print(f"│  {ts:<14} │  {cls:<8} │  {tok:<17} │")
-    print("└─────────────────┴───────────┴────────────────────┘")
+        st = format_timestamp(seg["start_time"])
+        et = format_timestamp(seg["end_time"])
+        txt = seg["text"]
+        print(f"│  {st:<14} │  {et:<14} │  {txt:<17} │")
+    print("└─────────────────┴─────────────────┴────────────────────┘")
 
 
 # ---------------------------------------------------------------------------

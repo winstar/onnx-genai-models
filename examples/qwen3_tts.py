@@ -58,6 +58,52 @@ MAX_AUDIO_FRAMES = 2000
 CODEC_BOS_ID = 2149  # Start of codec sequence
 CODEC_EOS_ID = 2150  # End of codec sequence
 
+# Sampling parameters (from generation_config.json)
+TEMPERATURE = 0.9
+TOP_K = 50
+REPETITION_PENALTY = 1.05
+SUBTALKER_TEMPERATURE = 0.9
+SUBTALKER_TOP_K = 50
+
+
+# ---------------------------------------------------------------------------
+# Sampling helpers
+# ---------------------------------------------------------------------------
+
+
+def sample_top_k(
+    logits: np.ndarray,
+    temperature: float = 1.0,
+    top_k: int = 50,
+) -> int:
+    """Sample from top-k logits with temperature scaling.
+
+    Args:
+        logits: 1-D array of raw logits (vocab_size,).
+        temperature: Temperature for softmax. Lower = more greedy.
+        top_k: Number of top candidates to keep.
+
+    Returns:
+        Sampled token ID.
+    """
+    logits = logits.astype(np.float64)
+    if temperature > 0:
+        logits = logits / temperature
+
+    # Top-k filtering
+    if top_k > 0 and top_k < len(logits):
+        top_k_indices = np.argpartition(logits, -top_k)[-top_k:]
+        mask = np.full_like(logits, -np.inf)
+        mask[top_k_indices] = logits[top_k_indices]
+        logits = mask
+
+    # Softmax
+    logits -= np.max(logits)
+    probs = np.exp(logits)
+    probs /= probs.sum()
+
+    return int(np.random.choice(len(probs), p=probs))
+
 
 # ---------------------------------------------------------------------------
 # Audio playback
@@ -172,8 +218,12 @@ def generate_codes(
         talker_logits = talker_out["logits"]
         last_hidden = talker_out["last_hidden_state"]
 
-        # Greedy sample first code group
-        code_0 = int(np.argmax(talker_logits[:, -1, :]))
+        # Sample first code group (with temperature + top-k)
+        code_0 = sample_top_k(
+            talker_logits[0, -1, :],
+            temperature=TEMPERATURE,
+            top_k=TOP_K,
+        )
 
         if code_0 == CODEC_EOS_ID:
             break
@@ -222,7 +272,11 @@ def generate_codes(
             )
 
             cp_logits = cp_out["logits"]
-            next_code = int(np.argmax(cp_logits[:, -1, :]))
+            next_code = sample_top_k(
+                cp_logits[0, -1, :],
+                temperature=SUBTALKER_TEMPERATURE,
+                top_k=SUBTALKER_TOP_K,
+            )
             codes.append(next_code)
 
             # Update code predictor KV cache
