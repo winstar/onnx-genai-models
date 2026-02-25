@@ -68,6 +68,10 @@ class OnnxModelSession:
         for k, v in feeds.items():
             if k not in self._input_names:
                 continue
+            # Ensure contiguous layout for ORT. Skip 0-d scalars
+            # because np.ascontiguousarray promotes them to 1-d.
+            if v.ndim > 0:
+                v = np.ascontiguousarray(v)
             ort_feeds[k] = ort_easy.ort_value(v)
         raw_outputs = self._session(**ort_feeds)
         return dict(zip(self._output_names, (o.numpy() for o in raw_outputs)))
