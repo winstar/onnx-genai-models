@@ -530,6 +530,127 @@ q, gate = op.Split(qg, [head_dim, head_dim], axis=-1)
 `1/sqrt(key_head_dim)` scaling factor on the query, similar to standard
 attention.
 
+### 10. Extracting `last_hidden_state` before vs after norm
+
+**Symptom:** Downstream model (e.g. code predictor, projection layer)
+receives wrong hidden states. Prefill logits match HF exactly, but
+generation diverges immediately.
+
+**Root cause:** HuggingFace's `outputs.last_hidden_state` is the
+**post-norm** hidden state (after RMSNorm/LayerNorm). If you extract
+the hidden state before the final norm, downstream consumers get
+pre-norm values. In single-model LLMs this doesn't matter (the lm_head
+is after the norm). In multi-model pipelines (TTS, VLM), the
+hidden state is passed to another model, so norm ordering is critical.
+
+**Fix:** Always extract hidden state *after* the model's final norm:
+```python
+# WRONG: hidden_states before norm
+hidden_states = decoder_output  # pre-norm
+logits = lm_head(norm(hidden_states))  # logits correct, but...
+return logits, hidden_states  # hidden_states is WRONG for downstream
+
+# CORRECT: apply norm first, then use for both logits and output
+hidden_states = norm(decoder_output)  # post-norm
+logits = lm_head(hidden_states)
+return logits, hidden_states  # hidden_states matches HF
+```
+
+### 11. Identity node folding renames initializers
+
+**Symptom:** Weight loading fails — `preprocess_weights` maps to the
+original parameter name (e.g. `code_predictor.stacked_codec_embedding`)
+but the initializer in the ONNX graph has been renamed to something
+like `v_code_predictor.Identity_174`.
+
+**Root cause:** The IR optimizer folds `Identity(initializer)` by
+removing the Identity node and renaming the initializer to the
+output name. If you then set a custom name on the output (e.g.
+`codec_embeddings.name = "codec_embeddings"`), the initializer gets
+renamed to `codec_embeddings` — breaking weight loading.
+
+**Fix:** Use `op.Identity()` to create a *real* Identity node between
+the initializer and the graph output. Ensure the elimination pass
+retains Identity nodes that feed graph outputs. This creates a separate
+output value, so renaming the output doesn't affect the initializer:
+```python
+# In forward():
+codec_embeddings = op.Identity(self.stacked_codec_embedding)
+return logits, present_key_values, codec_embeddings
+
+# In task (safe to rename — Identity separates the names):
+codec_embeddings.name = "codec_embeddings"
+graph.outputs.append(codec_embeddings)
+```
+
+### 12. `np.ascontiguousarray` promotes 0-d arrays to 1-d
+
+**Symptom:** ONNX `Gather` axis-reducing semantics break — the output
+has an extra dimension (e.g. `(1, vocab)` instead of `(vocab,)`).
+
+**Root cause:** `np.ascontiguousarray(scalar_array)` promotes shape
+`()` to `(1,)`. This changes `Gather(axis=0)` from axis-reducing
+(scalar index) to axis-preserving (1-d index).
+
+**Fix:** Guard against 0-d arrays:
+```python
+if v.ndim > 0:
+    v = np.ascontiguousarray(v)
+```
+
+### 13. Multi-token prefill in code predictors
+
+**Symptom:** Code predictor generates garbage. Prefill logits are
+slightly off compared to HF.
+
+**Root cause:** Some architectures (e.g. Qwen3-TTS code predictor) use
+a **2-token prefill**: `concat(projected_hidden, embed(code_0))` as two
+separate tokens through the transformer. Summing them into 1 token
+changes attention patterns and all subsequent hidden states.
+
+**Diagnosis:** Compare the inputs_embeds shape at step 0. If HF passes
+`(batch, 2, hidden)` but your model uses `(batch, 1, hidden)`, the
+attention context window is wrong.
+
+**Fix:** Construct inputs_embeds externally to match HF's exact flow:
+```python
+# Step 0 (prefill): 2 tokens
+inputs = np.concatenate([talker_hidden, embed(code_0)], axis=1)  # (1, 2, H)
+# Steps 1+: 1 token
+inputs = cp_embed[step-1, code_i, :].reshape(1, 1, -1)  # (1, 1, H)
+```
+
+### 14. Embedding table index off-by-one in multi-step generation
+
+**Symptom:** Codes are plausible but audio quality is wrong. Codec sum
+doesn't match HF.
+
+**Root cause:** In multi-step code prediction, HF uses
+`embed[step-1](code)` at generation step `step`, not `embed[step]`.
+The off-by-one means every embedding lookup uses the wrong table.
+
+**Fix:** Carefully trace HF's generation loop to determine which
+embedding table index corresponds to which generation step. Write a
+comparison script that checks individual embedding lookups match.
+
+### 15. Codec sum uses output codes, not input codes
+
+**Symptom:** codec_sum diverges from HF even though individual
+embeddings weights are identical.
+
+**Root cause:** The codec sum `Σ embed[i](code_{i+1})` uses the
+*generated* (output) code at each step, not the input code. If the
+model returns embeddings of the input codes, the sum is wrong.
+
+**Fix:** Compute codec_sum externally using the codes actually
+generated at each step:
+```python
+codec_sum = talker_embed(code_0)
+for i in range(num_groups - 1):
+    # codes[i+1] is the OUTPUT of code predictor step i
+    codec_sum += cp_embed[i, codes[i + 1], :]
+```
+
 ## Reference implementations
 
 | Model | File | Key differences from base |
@@ -542,3 +663,4 @@ attention.
 | Phi3.5 | `components/_rotary_embedding.py` | LongRope with float32 factors |
 | Qwen3.5 | `models/qwen.py` | Hybrid DeltaNet + full attention, gated GQA, OffsetRMSNorm, interleaved MRoPE |
 | Qwen3.5-MoE | `models/qwen.py` | Same hybrid attention + MoE FFN with shared expert (sigmoid gate) |
+| Qwen3-TTS | `models/qwen3_tts.py` | 4-model TTS split, 2-token code predictor prefill, small_to_mtp projection, Identity-exposed weights |

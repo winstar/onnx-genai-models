@@ -489,3 +489,44 @@ result = self.img_mod[1](op, self.img_mod[0](op, temb))
 mask = op.Equal(input_ids, op.Constant(value_int=token_id))
 result = op.Where(mask, true_value, false_value)
 ```
+
+### Exposing parameters as graph outputs
+
+Sometimes a generation loop needs access to model weights for external
+computation (e.g. embedding lookups in numpy). Use `op.Identity()` to
+expose a parameter as a graph output without affecting the initializer
+name used for weight loading:
+
+```python
+class MyModel(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        # Stacked weight exposed for external lookup
+        self.stacked_embedding = nn.Parameter([num_groups, vocab, hidden])
+
+    def forward(self, op, ...):
+        # Use Identity to create a separate output value.
+        # This prevents the optimizer from renaming the initializer
+        # when the task sets a custom output name.
+        embeddings_out = op.Identity(self.stacked_embedding)
+        return logits, present_key_values, embeddings_out
+```
+
+In the task, you can safely rename the Identity output:
+
+```python
+# Safe — Identity separates the output name from the initializer name
+embeddings_out.name = "codec_embeddings"
+graph.outputs.append(embeddings_out)
+```
+
+**Important:** Without the Identity node, the optimizer may fold the
+reference and setting `output.name = "..."` would rename the
+initializer itself, breaking `preprocess_weights` name mapping.
+
+The generation loop extracts the weights once via a dummy inference:
+
+```python
+weights = session.run(dummy_inputs)["codec_embeddings"]  # (N, vocab, H)
+# Use as numpy lookup: embed = weights[step, code_id, :]
+```

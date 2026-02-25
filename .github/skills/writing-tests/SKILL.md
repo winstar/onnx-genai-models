@@ -235,3 +235,33 @@ for k, v in config.to_dict().items():
 | `torch_generate_greedy(...)` | `_testing.generation` | Multi-token generation |
 | `assert_logits_close(a, b)` | `_testing.comparison` | Logit comparison with diagnostics |
 | `assert_generation_match(a, b)` | `_testing.comparison` | Token-ID exact match |
+
+## Debugging multi-model pipelines (TTS, VLM)
+
+When a multi-model pipeline produces wrong output but individual
+model prefill logits look correct, isolate each model boundary:
+
+1. **Compare each model's output against HF at the boundary** — e.g.
+   `last_hidden_state` from the talker, `codec_sum` from embeddings,
+   `inputs_embeds` constructed for the code predictor.
+
+2. **Check pre-norm vs post-norm** — `outputs.last_hidden_state` in HF
+   is typically post-norm. If your ONNX model returns pre-norm hidden
+   states, downstream models receive wrong values.
+
+3. **Verify external construction matches HF** — for models where the
+   generation loop constructs inputs externally (e.g. concatenating
+   hidden states with embeddings), write a comparison script that
+   checks the constructed input matches HF token-by-token:
+   ```python
+   # Compare inputs_embeds at each generation step
+   for step in range(num_steps):
+       onnx_input = construct_inputs_embeds(step, ...)
+       hf_input = hf_model.get_inputs_embeds(step, ...)
+       diff = np.abs(onnx_input - hf_input).max()
+       print(f"Step {step}: max diff = {diff:.6f}")
+   ```
+
+4. **Embedding weight vs lookup mismatch** — if embedding weights are
+   identical but lookups differ, the issue is usually which code index
+   or embedding table is being used (off-by-one errors).
