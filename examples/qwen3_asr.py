@@ -13,7 +13,7 @@ Supports real-time microphone input and audio file input.
 
 Prerequisites::
 
-    pip install onnx-genai-models[transformers] torchaudio sounddevice
+    pip install onnx-genai-models[transformers] sounddevice
 
 Usage::
 
@@ -56,8 +56,16 @@ MAX_NEW_TOKENS = 256
 
 # Qwen3-ASR special tokens
 AUDIO_START_TOKEN_ID = 151669
-AUDIO_TOKEN_ID = 151676
+AUDIO_TOKEN_ID = 151676  # <|audio_pad|>
 AUDIO_END_TOKEN_ID = 151670
+
+# Chat template token IDs (Qwen-style)
+IM_START = 151644  # <|im_start|>
+IM_END = 151645  # <|im_end|>
+SYSTEM_ID = 8948  # "system"
+USER_ID = 872  # "user"
+ASSISTANT_ID = 77091  # "assistant"
+NEWLINE_ID = 198  # "\n"
 
 
 # ---------------------------------------------------------------------------
@@ -73,23 +81,23 @@ def compute_mel_spectrogram(
     n_fft: int = 400,
     hop_length: int = 160,
 ) -> np.ndarray:
-    """Compute log-mel spectrogram from a 1-D float32 audio array.
+    """Compute log-mel spectrogram using WhisperFeatureExtractor.
 
     Returns array of shape ``(1, n_mels, time_frames)``.
     """
-    import torch
-    import torchaudio
+    from transformers import WhisperFeatureExtractor
 
-    waveform = torch.from_numpy(audio).float().unsqueeze(0)  # (1, samples)
-    mel_transform = torchaudio.transforms.MelSpectrogram(
-        sample_rate=sample_rate,
+    fe = WhisperFeatureExtractor(
+        feature_size=n_mels,
         n_fft=n_fft,
         hop_length=hop_length,
-        n_mels=n_mels,
+        sampling_rate=sample_rate,
     )
-    mel = mel_transform(waveform)  # (1, n_mels, time)
-    log_mel = torch.log(mel.clamp(min=1e-10))
-    return log_mel.numpy().astype(np.float32)
+    out = fe(
+        audio, sampling_rate=sample_rate,
+        return_tensors="np", padding=False,
+    )
+    return out["input_features"].astype(np.float32)
 
 
 # ---------------------------------------------------------------------------
@@ -181,26 +189,33 @@ def transcribe(
 
     # Step 2: Run audio encoder
     audio_out = sessions["audio_encoder"].run({"input_features": mel})
-    audio_features = audio_out["audio_features"]  # (1, audio_seq, output_dim)
+    audio_features = audio_out["audio_features"]  # (1, audio_seq, dim)
     num_audio_tokens = audio_features.shape[1]
 
     # Flatten to (num_audio_tokens, output_dim) for the embedding model
-    audio_features_2d = audio_features.reshape(-1, audio_features.shape[-1])
-
-    # Step 3: Create input_ids with audio token placeholders
-    # Format: <|audio_start|> <|AUDIO|>*N <|audio_end|>
-    audio_ids = (
-        [AUDIO_START_TOKEN_ID]
-        + [AUDIO_TOKEN_ID] * num_audio_tokens
-        + [AUDIO_END_TOKEN_ID]
+    audio_features_2d = audio_features.reshape(
+        -1, audio_features.shape[-1]
     )
-    input_ids = np.array([audio_ids], dtype=np.int64)  # (1, seq_len)
+
+    # Step 3: Build chat-template prompt with audio token placeholders
+    # Format: <|im_start|>system\n<|im_end|>\n
+    #         <|im_start|>user\n<|audio_start|><|audio_pad|>*N<|audio_end|>
+    #         <|im_end|>\n<|im_start|>assistant\n
+    prompt_ids = (
+        [IM_START, SYSTEM_ID, NEWLINE_ID, IM_END, NEWLINE_ID,
+         IM_START, USER_ID, NEWLINE_ID,
+         AUDIO_START_TOKEN_ID]
+        + [AUDIO_TOKEN_ID] * num_audio_tokens
+        + [AUDIO_END_TOKEN_ID, IM_END, NEWLINE_ID,
+           IM_START, ASSISTANT_ID, NEWLINE_ID]
+    )
+    input_ids = np.array([prompt_ids], dtype=np.int64)
 
     # Step 4: Run embedding model (fuse text + audio)
     embed_out = sessions["embedding"].run(
         {"input_ids": input_ids, "audio_features": audio_features_2d}
     )
-    inputs_embeds = embed_out["inputs_embeds"]  # (1, seq_len, hidden_size)
+    inputs_embeds = embed_out["inputs_embeds"]  # (1, seq_len, hidden)
 
     # Step 5: Autoregressive decoding with the decoder model
     num_layers = config.num_hidden_layers
@@ -225,7 +240,9 @@ def transcribe(
 
     decoder_feeds = {
         "inputs_embeds": inputs_embeds,
-        "attention_mask": np.ones((batch_size, prefill_len), dtype=np.int64),
+        "attention_mask": np.ones(
+            (batch_size, prefill_len), dtype=np.int64
+        ),
         "position_ids": position_ids,
         **past_kv,
     }
@@ -238,15 +255,21 @@ def transcribe(
 
     # Update KV cache
     for i in range(num_layers):
-        past_kv[f"past_key_values.{i}.key"] = out[f"present.{i}.key"]
-        past_kv[f"past_key_values.{i}.value"] = out[f"present.{i}.value"]
+        past_kv[f"past_key_values.{i}.key"] = out[
+            f"present.{i}.key"
+        ]
+        past_kv[f"past_key_values.{i}.value"] = out[
+            f"present.{i}.value"
+        ]
 
     past_seq_len = prefill_len
 
     # Decode loop: feed each new token back through embedding + decoder
-    eos_token_id = tokenizer.eos_token_id
+    eos_ids = {151643, 151645}  # <|endoftext|>, <|im_end|>
+    ASR_TEXT_TOKEN = 151704  # <asr_text>
+    streaming = False  # Start streaming after <asr_text>
     for _ in range(max_new_tokens - 1):
-        if next_token == eos_token_id:
+        if next_token in eos_ids:
             break
 
         # For decode steps, use embedding with single token
@@ -278,19 +301,37 @@ def transcribe(
         next_token = int(np.argmax(logits[:, -1, :]))
         generated_ids.append(next_token)
 
-        # Stream output
-        text = tokenizer.decode([next_token], skip_special_tokens=True)
-        print(text, end="", flush=True)
+        # Stream output (skip prefix tokens before <asr_text>)
+        if next_token == ASR_TEXT_TOKEN:
+            streaming = True
+        elif streaming:
+            text = tokenizer.decode(
+                [next_token], skip_special_tokens=True
+            )
+            print(text, end="", flush=True)
 
         for i in range(num_layers):
-            past_kv[f"past_key_values.{i}.key"] = out[f"present.{i}.key"]
+            past_kv[f"past_key_values.{i}.key"] = out[
+                f"present.{i}.key"
+            ]
             past_kv[f"past_key_values.{i}.value"] = out[
                 f"present.{i}.value"
             ]
         past_seq_len = total_seq_len
 
     print()
-    return tokenizer.decode(generated_ids, skip_special_tokens=True)
+    raw = tokenizer.decode(generated_ids, skip_special_tokens=True)
+    return parse_asr_output(raw)
+
+
+def parse_asr_output(raw: str) -> str:
+    """Strip ``language X<asr_text>`` prefix from raw ASR output."""
+    import re
+
+    m = re.match(r"language\s+\w+<asr_text>", raw)
+    if m:
+        return raw[m.end():]
+    return raw
 
 
 # ---------------------------------------------------------------------------

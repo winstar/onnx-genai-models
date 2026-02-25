@@ -13,7 +13,7 @@ head. The classifier output is interpreted as alignment probabilities.
 
 Prerequisites::
 
-    pip install onnx-genai-models[transformers] torchaudio sounddevice
+    pip install onnx-genai-models[transformers] torchaudio
 
 Usage::
 
@@ -42,10 +42,16 @@ from onnx_genai_models._testing.ort_inference import OnnxModelSession
 # Reuse audio helpers from the ASR example
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
 from qwen3_asr import (  # noqa: E402
+    ASSISTANT_ID,
     AUDIO_END_TOKEN_ID,
     AUDIO_START_TOKEN_ID,
     AUDIO_TOKEN_ID,
+    IM_END,
+    IM_START,
+    NEWLINE_ID,
     SAMPLE_RATE,
+    SYSTEM_ID,
+    USER_ID,
     compute_mel_spectrogram,
     load_audio_file,
     record_until_enter,
@@ -94,14 +100,21 @@ def run_alignment(
     num_audio_tokens = audio_features.shape[1]
     audio_features_2d = audio_features.reshape(-1, audio_features.shape[-1])
 
-    # Step 3: Create input_ids: audio tokens + reference text
+    # Step 3: Build chat-template prompt with audio + reference text
+    # Format: <|im_start|>system\n<|im_end|>\n
+    #         <|im_start|>user\n<|audio_start|><|audio_pad|>*N
+    #         <|audio_end|>{text}<|im_end|>\n<|im_start|>assistant\n
     text_ids = tokenizer.encode(text, add_special_tokens=False)
-    audio_ids = (
-        [AUDIO_START_TOKEN_ID]
+    prompt_ids = (
+        [IM_START, SYSTEM_ID, NEWLINE_ID, IM_END, NEWLINE_ID,
+         IM_START, USER_ID, NEWLINE_ID,
+         AUDIO_START_TOKEN_ID]
         + [AUDIO_TOKEN_ID] * num_audio_tokens
         + [AUDIO_END_TOKEN_ID]
+        + text_ids
+        + [IM_END, NEWLINE_ID, IM_START, ASSISTANT_ID, NEWLINE_ID]
     )
-    input_ids = np.array([audio_ids + text_ids], dtype=np.int64)
+    input_ids = np.array([prompt_ids], dtype=np.int64)
 
     # Step 4: Run embedding model
     embed_out = sessions["embedding"].run(
@@ -138,13 +151,24 @@ def run_alignment(
     logits = out["logits"]  # (1, seq_len, classify_num)
     classify_num = logits.shape[-1]
 
-    text_start = len(audio_ids)
-    text_logits = logits[0, text_start:]
+    # Text tokens start after: system + user + audio_start + audio_pad*N
+    # + audio_end in the prompt_ids
+    text_start = (
+        5  # im_start system \n im_end \n
+        + 3  # im_start user \n
+        + 1  # audio_start
+        + num_audio_tokens  # audio_pad * N
+        + 1  # audio_end
+    )
+    text_logits = logits[0, text_start:text_start + len(text_ids)]
 
+    # Convert class index to timestamp using classify_segment_time
+    # The class index maps linearly to time in the audio
+    classify_segment_time_ms = 8000.0  # 8s per classify_num classes
     segments = []
     for i, token_id in enumerate(text_ids):
         class_idx = int(np.argmax(text_logits[i]))
-        timestamp = (class_idx / classify_num) * audio_duration
+        timestamp = (class_idx * classify_segment_time_ms) / 1000.0
         segments.append({
             "token": tokenizer.decode([token_id]),
             "class_idx": class_idx,
