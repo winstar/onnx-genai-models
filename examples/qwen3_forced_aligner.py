@@ -153,9 +153,7 @@ def run_alignment(
     #         word0<timestamp><timestamp>word1<timestamp><timestamp>...
     alignment_text = "<timestamp><timestamp>".join(word_list)
     alignment_text += "<timestamp><timestamp>"
-    alignment_text = (
-        "<|audio_start|><|audio_pad|><|audio_end|>" + alignment_text
-    )
+    alignment_text = "<|audio_start|><|audio_pad|><|audio_end|>" + alignment_text
 
     # Step 2: Compute mel spectrogram and run audio encoder
     mel = compute_mel_spectrogram(audio)

@@ -83,28 +83,36 @@ class Qwen3NextMoEBlock(nn.Module):
         self.shared_expert_gate = Linear(config.hidden_size, 1, bias=False)
 
     def forward(self, op: builder.OpBuilder, hidden_states):
+        # Route tokens to experts via softmax top-k gating
+        # routing_weights: (B, T, top_k) — gating weights per selected expert
+        # selected_experts: (B, T, top_k) — indices of selected experts
         routing_weights, selected_experts = self.gate(op, hidden_states)
 
-        # Loop-over-experts dispatch
+        # Loop-over-experts dispatch: run each expert on all tokens,
+        # then zero out contributions for tokens not routed to it
         result = None
         for expert_idx, expert in enumerate(self.experts):
+            # expert_output: (B, T, hidden_size)
             expert_output = expert(op, hidden_states)
             expert_id = op.Constant(value_int=expert_idx)
+            # match: (B, T, top_k) — True where this expert was selected
             match = op.Equal(selected_experts, expert_id)
             match_float = op.Cast(match, to=1)  # FLOAT
+            # Sum matched routing weights across top_k dimension → (B, T, 1)
             weighted = op.Mul(routing_weights, match_float)
             weight = op.ReduceSum(weighted, [-1], keepdims=False)
             weight = op.Unsqueeze(weight, [-1])
+            # Scale expert output by routing weight
             contribution = op.Mul(expert_output, weight)
             if result is None:
                 result = contribution
             else:
                 result = op.Add(result, contribution)
 
-        # Shared expert with sigmoid gating
+        # Shared expert with sigmoid gating (always active, not routed)
         shared_output = self.shared_expert(op, hidden_states)
         shared_gate = self.shared_expert_gate(op, hidden_states)
-        shared_gate = op.Sigmoid(shared_gate)
+        shared_gate = op.Sigmoid(shared_gate)  # (B, T, 1)
         shared_output = op.Mul(shared_output, shared_gate)
 
         result = op.Add(result, shared_output)
@@ -160,6 +168,8 @@ class Qwen3NextDecoderLayer(nn.Module):
         hidden_states = self.input_layernorm(op, hidden_states)
 
         if self.layer_type == "linear_attention":
+            # DeltaNet layers use conv + recurrent states instead of KV cache.
+            # For export, we always start from zero state (single-token decode).
             batch_dim = op.Shape(hidden_states, start=0, end=1)
 
             # Zero-initialised conv state: (batch, conv_dim, kernel_size-1)
@@ -211,7 +221,15 @@ class Qwen3NextDecoderLayer(nn.Module):
 
 
 class Qwen3NextTextModel(nn.Module):
-    """Qwen3-Next text model with hybrid attention and MoE."""
+    """Qwen3-Next text backbone (no LM head).
+
+    Stacks ``Qwen3NextDecoderLayer`` instances that alternate between
+    ``GatedDeltaNet`` (linear attention) and ``Qwen35Attention`` (full
+    attention with output gating) based on the ``layer_types`` config.
+    All layers share the same MoE FFN.
+
+    HuggingFace class: ``Qwen3NextModel``
+    """
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()
@@ -235,9 +253,12 @@ class Qwen3NextTextModel(nn.Module):
         position_ids,
         past_key_values: list | None = None,
     ):
+        # input_ids: (batch, seq_len) → hidden_states: (batch, seq_len, hidden)
         hidden_states = self.embed_tokens(op, input_ids)
+        # position_embeddings: (cos, sin) each (batch, seq_len, rotary_dim)
         position_embeddings = self.rotary_emb(op, position_ids)
 
+        # Causal attention bias from attention_mask: (batch, 1, seq, total_seq)
         attention_bias = create_attention_bias(
             op,
             input_ids=input_ids,

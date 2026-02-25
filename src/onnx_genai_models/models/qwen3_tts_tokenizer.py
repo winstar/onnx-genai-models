@@ -94,9 +94,7 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
         )
 
         # 2. Pre-conv: codebook_dim → latent_dim
-        self.pre_conv = CausalConv1d(
-            codebook_dim, latent_dim, kernel_size=3
-        )
+        self.pre_conv = CausalConv1d(codebook_dim, latent_dim, kernel_size=3)
 
         # 3. Transformer
         self.pre_transformer = CodecDecoderTransformerModel(
@@ -112,16 +110,22 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
 
         # 4. Upsample blocks — nn.Sequential of [TransConv, ConvNeXt]
         # so names become upsample.i.0 / upsample.i.1 matching HF
-        self.upsample = nn.ModuleList([
-            nn.Sequential([
-                CausalTransConv1d(
-                    latent_dim, latent_dim,
-                    kernel_size=ratio, stride=ratio,
-                ),
-                ConvNeXtBlock(latent_dim),
-            ])
-            for ratio in upsampling_ratios
-        ])
+        self.upsample = nn.ModuleList(
+            [
+                nn.Sequential(
+                    [
+                        CausalTransConv1d(
+                            latent_dim,
+                            latent_dim,
+                            kernel_size=ratio,
+                            stride=ratio,
+                        ),
+                        ConvNeXtBlock(latent_dim),
+                    ]
+                )
+                for ratio in upsampling_ratios
+            ]
+        )
 
         # 5. Decoder blocks: progressive channel reduction + upsampling
         # CausalConv1d placed directly in list (no wrapper) so names
@@ -312,23 +316,25 @@ class _MimiConvEncoder(nn.Module):
     def __init__(self):
         super().__init__()
         # Non-sequential layer indices to match HF weight names
-        self.layers = nn.Sequential([
-            _EncoderConvLayer(1, 64, 7, 1),       # 0
-            _EncoderResBlock(64),                   # 1
-            _ELUModule(),                   # 2: ELU before downsample
-            _EncoderConvLayer(64, 128, 8, 4),      # 3
-            _EncoderResBlock(128),                  # 4
-            _ELUModule(),                   # 5
-            _EncoderConvLayer(128, 256, 10, 5),    # 6
-            _EncoderResBlock(256),                  # 7
-            _ELUModule(),                   # 8
-            _EncoderConvLayer(256, 512, 12, 6),    # 9
-            _EncoderResBlock(512),                  # 10
-            _ELUModule(),                   # 11
-            _EncoderConvLayer(512, 1024, 16, 8),   # 12
-            _ELUModule(),                   # 13
-            _EncoderConvLayer(1024, 512, 3, 1),    # 14
-        ])
+        self.layers = nn.Sequential(
+            [
+                _EncoderConvLayer(1, 64, 7, 1),  # 0
+                _EncoderResBlock(64),  # 1
+                _ELUModule(),  # 2: ELU before downsample
+                _EncoderConvLayer(64, 128, 8, 4),  # 3
+                _EncoderResBlock(128),  # 4
+                _ELUModule(),  # 5
+                _EncoderConvLayer(128, 256, 10, 5),  # 6
+                _EncoderResBlock(256),  # 7
+                _ELUModule(),  # 8
+                _EncoderConvLayer(256, 512, 12, 6),  # 9
+                _EncoderResBlock(512),  # 10
+                _ELUModule(),  # 11
+                _EncoderConvLayer(512, 1024, 16, 8),  # 12
+                _ELUModule(),  # 13
+                _EncoderConvLayer(1024, 512, 3, 1),  # 14
+            ]
+        )
 
     def forward(self, op: builder.OpBuilder, x):
         """Encode waveform through conv layers.
@@ -355,15 +361,27 @@ class _ELUModule(nn.Module):
 
 
 class _EncoderConvLayer(nn.Module):
-    """Single encoder conv layer (causal, strided)."""
+    """Single causal 1-D convolution with left-padding.
 
-    def __init__(
-        self, in_ch: int, out_ch: int, kernel: int, stride: int
-    ):
+    Pads the input on the left by ``kernel - 1`` to preserve causality,
+    then applies the convolution (optionally strided for downsampling).
+
+    Parameters:
+        in_ch: Input channels.
+        out_ch: Output channels.
+        kernel: Convolution kernel size.
+        stride: Convolution stride (>1 for downsampling).
+    """
+
+    def __init__(self, in_ch: int, out_ch: int, kernel: int, stride: int):
         super().__init__()
         self._kernel = kernel
         self.conv = _Conv1dParams(
-            in_ch, out_ch, kernel, bias=True, stride=stride,
+            in_ch,
+            out_ch,
+            kernel,
+            bias=True,
+            stride=stride,
         )
 
     def forward(self, op: builder.OpBuilder, x):
@@ -388,12 +406,14 @@ class _EncoderResBlock(nn.Module):
     def __init__(self, dim: int):
         super().__init__()
         half = dim // 2
-        self.block = nn.Sequential([
-            _ELUModule(),      # 0: ELU
-            _EncoderConvLayer(dim, half, 3, 1),  # 1: dilated conv
-            _ELUModule(),      # 2: ELU
-            _EncoderConvLayer(half, dim, 1, 1),  # 3: pointwise conv
-        ])
+        self.block = nn.Sequential(
+            [
+                _ELUModule(),  # 0: ELU
+                _EncoderConvLayer(dim, half, 3, 1),  # 1: dilated conv
+                _ELUModule(),  # 2: ELU
+                _EncoderConvLayer(half, dim, 1, 1),  # 3: pointwise conv
+            ]
+        )
 
     def forward(self, op: builder.OpBuilder, x):
         residual = x
@@ -401,18 +421,25 @@ class _EncoderResBlock(nn.Module):
 
 
 class _DownsampleConv(nn.Module):
-    """Downsample via strided convolution."""
+    """Causal strided convolution for downsampling in the encoder VQ path.
 
-    def __init__(
-        self, in_ch: int, out_ch: int, kernel: int, stride: int
-    ):
+    Same as :class:`_EncoderConvLayer` but without bias, used inside
+    :class:`_EncoderSplitRVQ` for the semantic/acoustic RVQ sub-encoders.
+    """
+
+    def __init__(self, in_ch: int, out_ch: int, kernel: int, stride: int):
         super().__init__()
         self._kernel = kernel
         self.conv = _Conv1dParams(
-            in_ch, out_ch, kernel, bias=False, stride=stride,
+            in_ch,
+            out_ch,
+            kernel,
+            bias=False,
+            stride=stride,
         )
 
     def forward(self, op: builder.OpBuilder, x):
+        # Causal left-pad: (B, C, T) → (B, C, T + kernel-1)
         pad_left = self._kernel - 1
         if pad_left > 0:
             x = op.Pad(
@@ -459,7 +486,7 @@ class _EncoderSplitRVQ(nn.Module):
             output_dim=codebook_dim,
         )
         self._num_semantic = num_semantic
-        self._num_valid = config.num_quantizers if hasattr(config, 'num_quantizers') else 16
+        self._num_valid = config.num_quantizers if hasattr(config, "num_quantizers") else 16
 
     def forward(self, op: builder.OpBuilder, hidden):
         """Encode features to discrete codes.
@@ -471,13 +498,9 @@ class _EncoderSplitRVQ(nn.Module):
             codes: (B, num_valid_quantizers, T) int64.
         """
         # Semantic codes
-        sem_codes, sem_residual = self.semantic_residual_vector_quantizer(
-            op, hidden
-        )
+        sem_codes, sem_residual = self.semantic_residual_vector_quantizer(op, hidden)
         # Acoustic codes (from residual)
-        acou_codes, _ = self.acoustic_residual_vector_quantizer(
-            op, sem_residual
-        )
+        acou_codes, _ = self.acoustic_residual_vector_quantizer(op, sem_residual)
         # Concatenate: (B, 1, T) + (B, N-1, T) → (B, N, T)
         codes = op.Concat(sem_codes, acou_codes, axis=1)
         # Only return first num_valid quantizers
@@ -508,10 +531,9 @@ class _EncoderRVQ(nn.Module):
         # Use _Conv1dProjParams to get .weight suffix matching HF
         self.input_proj = _Conv1dProjParams(input_dim, dim)
         self.output_proj = _Conv1dProjParams(dim, output_dim)
-        self.layers = nn.ModuleList([
-            _EncoderVQ(codebook_size, dim)
-            for _ in range(num_quantizers)
-        ])
+        self.layers = nn.ModuleList(
+            [_EncoderVQ(codebook_size, dim) for _ in range(num_quantizers)]
+        )
 
     def forward(self, op: builder.OpBuilder, hidden):
         """Encode to codes with residual quantization.
@@ -680,9 +702,7 @@ class Qwen3TTSTokenizerV2Model(nn.Module):
                 if usage_key in state_dict:
                     usage = state_dict[usage_key]
                     embedding = value / usage.clamp(min=1e-7).unsqueeze(-1)
-                    emb_key = key.replace(
-                        "codebook.embed_sum", "codebook.embedding"
-                    )
+                    emb_key = key.replace("codebook.embed_sum", "codebook.embedding")
                     cleaned[emb_key] = embedding
                 continue
 

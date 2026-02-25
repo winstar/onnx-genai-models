@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
-
 import numpy as np
 import onnx_ir as ir
 import pytest
@@ -17,6 +15,9 @@ from onnx_genai_models._exporter import build_from_module
 from onnx_genai_models._testing.ort_inference import OnnxModelSession
 from onnx_genai_models.models.qwen_vl import Qwen3VLCausalLMModel
 from onnx_genai_models.rewrite_rules import packed_attention_rules
+from onnx_genai_models.rewrite_rules._testing_utils import (
+    count_ops,
+)
 
 
 def _make_tiny_qwen3_vl_config() -> ArchitectureConfig:
@@ -52,10 +53,6 @@ def _make_tiny_qwen3_vl_config() -> ArchitectureConfig:
     )
 
 
-def _count_ops(model) -> Counter:
-    return Counter(node.op_type for node in model.graph)
-
-
 class TestPackedAttentionRules:
     """Test packed attention rewrite rules on a tiny Qwen3-VL model."""
 
@@ -70,13 +67,13 @@ class TestPackedAttentionRules:
         )
         onnx_model = onnx_pkg["model"]
 
-        counts_before = _count_ops(onnx_model)
+        counts_before = count_ops(onnx_model)
         assert counts_before["Attention"] == 4  # 2 vision + 2 text decoder
 
         rules = packed_attention_rules()
         rewrite(onnx_model, pattern_rewrite_rules=rules)
 
-        counts_after = _count_ops(onnx_model)
+        counts_after = count_ops(onnx_model)
         # Vision encoder attention replaced
         assert counts_after["PackedMultiHeadAttention"] == 2
         # Text decoder attention untouched
@@ -106,14 +103,14 @@ class TestPackedAttentionRules:
         onnx_pkg = build_from_module(model, config, task="text-generation")
         onnx_model = onnx_pkg["model"]
 
-        counts_before = _count_ops(onnx_model)
+        counts_before = count_ops(onnx_model)
         attention_before = counts_before["Attention"]
         assert attention_before > 0
 
         rules = packed_attention_rules()
         rewrite(onnx_model, pattern_rewrite_rules=rules)
 
-        counts_after = _count_ops(onnx_model)
+        counts_after = count_ops(onnx_model)
         # No attention ops replaced
         assert counts_after["Attention"] == attention_before
         assert counts_after.get("PackedMultiHeadAttention", 0) == 0
@@ -148,7 +145,7 @@ class TestPackedAttentionRules:
                 )
 
         rewrite(onnx_model, pattern_rewrite_rules=packed_attention_rules())
-        assert _count_ops(onnx_model)["PackedMultiHeadAttention"] == 2
+        assert count_ops(onnx_model)["PackedMultiHeadAttention"] == 2
 
         import tempfile
         from pathlib import Path
@@ -162,6 +159,4 @@ class TestPackedAttentionRules:
                 session.close()
             except Exception:
                 # PackedMHA may not be available in all ORT builds
-                pytest.skip(
-                    "PackedMultiHeadAttention not available in ORT"
-                )
+                pytest.skip("PackedMultiHeadAttention not available in ORT")

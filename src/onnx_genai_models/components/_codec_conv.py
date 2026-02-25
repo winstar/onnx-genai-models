@@ -54,7 +54,10 @@ class CausalConv1d(nn.Module):
         self._dilation = dilation
         # Named 'conv' to match HF MimiConv1d.conv weight names
         self.conv = _Conv1dParams(
-            in_channels, out_channels, kernel_size, bias,
+            in_channels,
+            out_channels,
+            kernel_size,
+            bias,
             dilation=dilation,
         )
 
@@ -104,9 +107,7 @@ class CausalTransConv1d(nn.Module):
         self._stride = stride
         self._trim_right = kernel_size - stride
         # Named 'conv' to match HF MimiConvTranspose1d.conv weight names
-        self.conv = _TransConv1dParams(
-            in_channels, out_channels, kernel_size, stride, bias
-        )
+        self.conv = _TransConv1dParams(in_channels, out_channels, kernel_size, stride, bias)
 
     def forward(self, op: builder.OpBuilder, x):
         """Upsample input.
@@ -142,8 +143,15 @@ class _Conv1dParams(nn.Module):
     """
 
     def __init__(
-        self, in_ch: int, out_ch: int, kernel: int, bias: bool = True,
-        *, dilation: int = 1, stride: int = 1, group: int = 1,
+        self,
+        in_ch: int,
+        out_ch: int,
+        kernel: int,
+        bias: bool = True,
+        *,
+        dilation: int = 1,
+        stride: int = 1,
+        group: int = 1,
     ):
         super().__init__()
         self._kernel = kernel
@@ -156,7 +164,9 @@ class _Conv1dParams(nn.Module):
     def forward(self, op: builder.OpBuilder, x):
         if self.bias is not None:
             return op.Conv(
-                x, self.weight, self.bias,
+                x,
+                self.weight,
+                self.bias,
                 kernel_shape=[self._kernel],
                 strides=[self._stride],
                 dilations=[self._dilation],
@@ -164,7 +174,8 @@ class _Conv1dParams(nn.Module):
                 group=self._group,
             )
         return op.Conv(
-            x, self.weight,
+            x,
+            self.weight,
             kernel_shape=[self._kernel],
             strides=[self._stride],
             dilations=[self._dilation],
@@ -180,7 +191,11 @@ class _TransConv1dParams(nn.Module):
     """
 
     def __init__(
-        self, in_ch: int, out_ch: int, kernel: int, stride: int,
+        self,
+        in_ch: int,
+        out_ch: int,
+        kernel: int,
+        stride: int,
         bias: bool = True,
     ):
         super().__init__()
@@ -193,12 +208,15 @@ class _TransConv1dParams(nn.Module):
     def forward(self, op: builder.OpBuilder, x):
         if self.bias is not None:
             return op.ConvTranspose(
-                x, self.weight, self.bias,
+                x,
+                self.weight,
+                self.bias,
                 kernel_shape=[self._kernel_size],
                 strides=[self._stride],
             )
         return op.ConvTranspose(
-            x, self.weight,
+            x,
+            self.weight,
             kernel_shape=[self._kernel_size],
             strides=[self._stride],
         )
@@ -245,9 +263,7 @@ class SnakeBeta(nn.Module):
 
         # x + (1 / (β + ε)) * sin²(α * x)
         eps = op.Constant(value_float=1e-9)
-        inv_beta = op.Div(
-            op.Constant(value_float=1.0), op.Add(beta, eps)
-        )
+        inv_beta = op.Div(op.Constant(value_float=1.0), op.Add(beta, eps))
         return op.Add(x, op.Mul(inv_beta, sin_sq))
 
 
@@ -301,9 +317,7 @@ class ConvNeXtBlock(nn.Module):
         expansion: MLP expansion factor (default 4).
     """
 
-    def __init__(
-        self, dim: int, kernel_size: int = 7, expansion: int = 4
-    ):
+    def __init__(self, dim: int, kernel_size: int = 7, expansion: int = 4):
         super().__init__()
         self._kernel_size = kernel_size
         # Depthwise causal convolution (groups=dim)
@@ -360,7 +374,11 @@ class _DepthwiseConv1dParams(nn.Module):
         self._dim = dim
         # Depthwise: weight shape (dim, 1, kernel_size), group=dim
         self.conv = _Conv1dParams(
-            1, dim, kernel_size, bias=True, group=dim,
+            1,
+            dim,
+            kernel_size,
+            bias=True,
+            group=dim,
         )
 
     def forward(self, op: builder.OpBuilder, x):
@@ -430,17 +448,20 @@ class DecoderBlock(nn.Module):
         # block.0: SnakeBeta
         # block.1: CausalTransConv (upsample)
         # block.2,3,4: ResidualUnits with dilation 1, 3, 9
-        self.block = nn.Sequential([
-            SnakeBeta(in_dim),
-            CausalTransConv1d(
-                in_dim, out_dim,
-                kernel_size=2 * upsample_rate,
-                stride=upsample_rate,
-            ),
-            DecoderResidualUnit(out_dim, dilation=1),
-            DecoderResidualUnit(out_dim, dilation=3),
-            DecoderResidualUnit(out_dim, dilation=9),
-        ])
+        self.block = nn.Sequential(
+            [
+                SnakeBeta(in_dim),
+                CausalTransConv1d(
+                    in_dim,
+                    out_dim,
+                    kernel_size=2 * upsample_rate,
+                    stride=upsample_rate,
+                ),
+                DecoderResidualUnit(out_dim, dilation=1),
+                DecoderResidualUnit(out_dim, dilation=3),
+                DecoderResidualUnit(out_dim, dilation=9),
+            ]
+        )
 
     def forward(self, op: builder.OpBuilder, x):
         """Upsample and refine.

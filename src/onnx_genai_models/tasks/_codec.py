@@ -39,12 +39,8 @@ class CodecTask(ModelTask):
         opset_version: int = 23,
     ) -> ModelPackage:
         models: dict[str, ir.Model] = {}
-        models["decoder"] = self._build_decoder(
-            module.decoder, config, opset_version
-        )
-        models["encoder"] = self._build_encoder(
-            module.encoder, config, opset_version
-        )
+        models["decoder"] = self._build_decoder(module.decoder, config, opset_version)
+        models["encoder"] = self._build_encoder(module.encoder, config, opset_version)
         return ModelPackage(models, config=config)
 
     def _build_decoder(
@@ -70,9 +66,7 @@ class CodecTask(ModelTask):
             type=ir.TensorType(ir.DataType.INT64),
         )
 
-        graph, builder = _make_graph(
-            [codes], opset_version, name="decoder"
-        )
+        graph, builder = _make_graph([codes], opset_version, name="decoder")
         waveform = decoder(builder.op, codes)
 
         waveform.name = "waveform"
@@ -101,9 +95,7 @@ class CodecTask(ModelTask):
             type=ir.TensorType(ir.DataType.FLOAT),
         )
 
-        graph, builder = _make_graph(
-            [waveform], opset_version, name="encoder"
-        )
+        graph, builder = _make_graph([waveform], opset_version, name="encoder")
         codes = encoder(builder.op, waveform)
 
         codes.name = "codes"

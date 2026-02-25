@@ -71,24 +71,33 @@ class RotaryAttentionToGQA(RewriteRuleClassBase):
 
     # ------------------------------------------------------------------ pattern
 
-    def pattern(self, op, q_pre, k_pre, v, attention_bias,
-                past_key, past_value, cos, sin):
+    def pattern(self, op, q_pre, k_pre, v, attention_bias, past_key, past_value, cos, sin):
         q_rot = op.RotaryEmbedding(
-            q_pre, cos, sin, _allow_other_attributes=True,
+            q_pre,
+            cos,
+            sin,
+            _allow_other_attributes=True,
         )
         k_rot = op.RotaryEmbedding(
-            k_pre, cos, sin, _allow_other_attributes=True,
+            k_pre,
+            cos,
+            sin,
+            _allow_other_attributes=True,
         )
         return op.Attention(
-            q_rot, k_rot, v, attention_bias, past_key, past_value,
+            q_rot,
+            k_rot,
+            v,
+            attention_bias,
+            past_key,
+            past_value,
             _allow_other_attributes=True,
             _outputs=["attn_out", "present_key", "present_value"],
         )
 
     # ------------------------------------------------------------------ check
 
-    def check(self, context, attn_out, cos, sin,
-              past_key, past_value, **_):
+    def check(self, context, attn_out, cos, sin, past_key, past_value, **_):
         result = MatchResult()
 
         attn = attn_out.producer()
@@ -120,9 +129,22 @@ class RotaryAttentionToGQA(RewriteRuleClassBase):
 
     # ------------------------------------------------------------------ rewrite
 
-    def rewrite(self, op, q_pre, k_pre, v, attention_bias,
-                past_key, past_value, cos, sin,
-                attn_out, present_key, present_value, **_):
+    def rewrite(
+        self,
+        op,
+        q_pre,
+        k_pre,
+        v,
+        attention_bias,
+        past_key,
+        past_value,
+        cos,
+        sin,
+        attn_out,
+        present_key,
+        present_value,
+        **_,
+    ):
         attn = attn_out.producer()
         scale = attn.attributes.get_float("scale")
         q_num_heads = attn.attributes.get_int("q_num_heads")
@@ -147,24 +169,31 @@ class RotaryAttentionToGQA(RewriteRuleClassBase):
             reduce_sum = op.ReduceSum(attention_mask, axis)
             one = op.Constant(value_ints=[1])
             self._seqlens_k = op.Cast(
-                op.Sub(reduce_sum, one), to=6,
+                op.Sub(reduce_sum, one),
+                to=6,
             )
 
             # total_seq_len = Cast(Gather(Shape(attention_mask), 1), INT32)
             mask_shape = op.Shape(attention_mask)
             idx_1 = op.Constant(value_int=1)
             self._total_seq_len = op.Cast(
-                op.Gather(mask_shape, idx_1), to=6,
+                op.Gather(mask_shape, idx_1),
+                to=6,
             )
 
         # Create GroupQueryAttention (3 outputs match Attention's 3)
         outputs = op.op_multi_out(
             "GroupQueryAttention",
             inputs=[
-                q_pre, k_pre, v,
-                past_key, past_value,
-                self._seqlens_k, self._total_seq_len,
-                self._cos_cache, self._sin_cache,
+                q_pre,
+                k_pre,
+                v,
+                past_key,
+                past_value,
+                self._seqlens_k,
+                self._total_seq_len,
+                self._cos_cache,
+                self._sin_cache,
             ],
             domain="com.microsoft",
             attributes={

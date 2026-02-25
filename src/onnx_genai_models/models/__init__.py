@@ -69,7 +69,11 @@ __all__ = [
     "VideoAutoencoderModel",
     "ViTModel",
     "Wav2Vec2Model",
-    "WhisperForConditionalGeneration", "Qwen3TTSCodePredictorModel", "Qwen3TTSEmbeddingModel", "Qwen3TTSSpeakerEncoderModel", "Qwen3TTSTalkerDecoderModel",
+    "WhisperForConditionalGeneration",
+    "Qwen3TTSCodePredictorModel",
+    "Qwen3TTSEmbeddingModel",
+    "Qwen3TTSSpeakerEncoderModel",
+    "Qwen3TTSTalkerDecoderModel",
 ]
 
 from onnx_genai_models.models.adapters import IPAdapterModel, T2IAdapterModel

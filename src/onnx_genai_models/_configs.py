@@ -243,12 +243,8 @@ class CodecDecoderConfig:
     max_position_embeddings: int = 8000
     decoder_dim: int = 1536
     num_quantizers: int = 16
-    upsample_rates: list[int] = dataclasses.field(
-        default_factory=lambda: [8, 5, 4, 3]
-    )
-    upsampling_ratios: list[int] = dataclasses.field(
-        default_factory=lambda: [2, 2]
-    )
+    upsample_rates: list[int] = dataclasses.field(default_factory=lambda: [8, 5, 4, 3])
+    upsampling_ratios: list[int] = dataclasses.field(default_factory=lambda: [2, 2])
 
 
 @dataclasses.dataclass
@@ -957,9 +953,7 @@ class ArchitectureConfig(BaseModelConfig):
                 head_dim=getattr(dc, "head_dim", 64),
                 rms_norm_eps=getattr(dc, "rms_norm_eps", 1e-5),
                 rope_theta=getattr(dc, "rope_theta", 10000.0),
-                max_position_embeddings=getattr(
-                    dc, "max_position_embeddings", 8000
-                ),
+                max_position_embeddings=getattr(dc, "max_position_embeddings", 8000),
                 decoder_dim=getattr(dc, "decoder_dim", 1536),
                 num_quantizers=getattr(dc, "num_quantizers", 16),
                 upsample_rates=getattr(dc, "upsample_rates", [8, 5, 4, 3]),
@@ -981,13 +975,9 @@ class ArchitectureConfig(BaseModelConfig):
                 num_key_value_heads=getattr(ec, "num_key_value_heads", 8),
                 head_dim=getattr(ec, "head_dim", 64),
                 rope_theta=getattr(ec, "rope_theta", 10000.0),
-                max_position_embeddings=getattr(
-                    ec, "max_position_embeddings", 8000
-                ),
+                max_position_embeddings=getattr(ec, "max_position_embeddings", 8000),
                 num_quantizers=getattr(ec, "num_quantizers", 32),
-                num_semantic_quantizers=getattr(
-                    ec, "num_semantic_quantizers", 1
-                ),
+                num_semantic_quantizers=getattr(ec, "num_semantic_quantizers", 1),
             )
 
         # Model dtype

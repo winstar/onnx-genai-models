@@ -147,9 +147,7 @@ class Qwen3TTSCodePredictorModel(nn.Module):
         cp_hidden = cp.hidden_size if cp else 1024
         self._needs_projection = talker_hidden != cp_hidden
         if self._needs_projection:
-            self.small_to_mtp_projection = Linear(
-                talker_hidden, cp_hidden, bias=True
-            )
+            self.small_to_mtp_projection = Linear(talker_hidden, cp_hidden, bias=True)
 
         # Build a sub-config for the code predictor decoder layers
         cp_config = self._make_cp_config(config)

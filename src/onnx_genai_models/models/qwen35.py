@@ -161,12 +161,15 @@ class Qwen35TextModel(nn.Module):
         past_key_values: list | None = None,
         inputs_embeds=None,
     ):
+        # Embed tokens: (batch, seq_len) → (batch, seq_len, hidden_size)
         if inputs_embeds is not None:
             hidden_states = inputs_embeds
         else:
             hidden_states = self.embed_tokens(op, input_ids)
+        # Compute (cos, sin) for RoPE: each (batch, seq_len, rotary_dim)
         position_embeddings = self.rotary_emb(op, position_ids)
 
+        # Causal attention mask: (batch, 1, seq_len, total_seq_len)
         attention_bias = create_attention_bias(
             op,
             input_ids=hidden_states if input_ids is None else input_ids,
@@ -413,7 +416,14 @@ class Qwen35MoEDecoderLayer(nn.Module):
 
 
 class Qwen35MoETextModel(nn.Module):
-    """Qwen3.5-MoE text model with hybrid attention and MoE layers."""
+    """Qwen3.5-MoE text backbone (no LM head).
+
+    Same hybrid DeltaNet/full-attention layer structure as
+    :class:`Qwen35TextModel`, but each layer uses MoE FFN
+    (:class:`Qwen35MoEBlock`) instead of dense MLP.
+
+    HuggingFace class: ``Qwen3_5MoeModel``
+    """
 
     def __init__(self, config: ArchitectureConfig):
         super().__init__()

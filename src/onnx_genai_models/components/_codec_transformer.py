@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import numpy as np
 from onnxscript import nn
-
 from onnxscript._internal import builder
+
 from onnx_genai_models.components._codec_conv import LayerScale
 from onnx_genai_models.components._common import (
     LayerNorm,
@@ -27,9 +27,7 @@ from onnx_genai_models.components._rotary_embedding import (
     BaseRope,
     _get_cos_sin_cache,
     apply_rotary_pos_emb,
-    get_rotary_pos_emb,
 )
-
 
 # ---------------------------------------------------------------------------
 # Decoder Transformer (RMSNorm + SwiGLU + LayerScale + RoPE)
@@ -69,14 +67,10 @@ class CodecDecoderTransformerLayer(nn.Module):
         self._head_dim = head_dim
 
         self.input_layernorm = RMSNorm(hidden_size, eps=rms_norm_eps)
-        self.self_attn = _CodecDecoderAttention(
-            hidden_size, num_heads, num_kv_heads, head_dim
-        )
+        self.self_attn = _CodecDecoderAttention(hidden_size, num_heads, num_kv_heads, head_dim)
         self.self_attn_layer_scale = LayerScale(hidden_size)
 
-        self.post_attention_layernorm = RMSNorm(
-            hidden_size, eps=rms_norm_eps
-        )
+        self.post_attention_layernorm = RMSNorm(hidden_size, eps=rms_norm_eps)
         self.mlp = _SwiGLUMLP(hidden_size, intermediate_size)
         self.mlp_layer_scale = LayerScale(hidden_size)
 
@@ -100,9 +94,7 @@ class CodecDecoderTransformerLayer(nn.Module):
         # Self-attention sublayer
         residual = hidden_states
         hidden_states = self.input_layernorm(op, hidden_states)
-        hidden_states = self.self_attn(
-            op, hidden_states, position_embeddings, attention_mask
-        )
+        hidden_states = self.self_attn(op, hidden_states, position_embeddings, attention_mask)
         hidden_states = self.self_attn_layer_scale(op, hidden_states)
         hidden_states = op.Add(residual, hidden_states)
 
@@ -171,19 +163,25 @@ class _CodecDecoderAttention(nn.Module):
 
         # Apply RoPE via RotaryEmbedding op
         q = apply_rotary_pos_emb(
-            op, x=q, position_embeddings=position_embeddings,
+            op,
+            x=q,
+            position_embeddings=position_embeddings,
             num_heads=self._num_heads,
         )
         k = apply_rotary_pos_emb(
-            op, x=k, position_embeddings=position_embeddings,
+            op,
+            x=k,
+            position_embeddings=position_embeddings,
             num_heads=self._num_kv_heads,
         )
 
-        scale = float(self._head_dim ** -0.5)
+        scale = float(self._head_dim**-0.5)
 
         # ONNX Attention op — RoPE already applied
         attn_out = op.Attention(
-            q, k, v,
+            q,
+            k,
+            v,
             attention_mask,
             q_num_heads=self._num_heads,
             kv_num_heads=self._num_kv_heads,
@@ -246,29 +244,27 @@ class CodecDecoderTransformerModel(nn.Module):
     ):
         super().__init__()
         self.input_proj = Linear(latent_dim, hidden_size, bias=True)
-        self.layers = nn.ModuleList([
-            CodecDecoderTransformerLayer(
-                hidden_size=hidden_size,
-                num_heads=num_attention_heads,
-                num_kv_heads=num_key_value_heads,
-                head_dim=head_dim,
-                intermediate_size=intermediate_size,
-                rms_norm_eps=rms_norm_eps,
-            )
-            for _ in range(num_hidden_layers)
-        ])
+        self.layers = nn.ModuleList(
+            [
+                CodecDecoderTransformerLayer(
+                    hidden_size=hidden_size,
+                    num_heads=num_attention_heads,
+                    num_kv_heads=num_key_value_heads,
+                    head_dim=head_dim,
+                    intermediate_size=intermediate_size,
+                    rms_norm_eps=rms_norm_eps,
+                )
+                for _ in range(num_hidden_layers)
+            ]
+        )
         self.norm = RMSNorm(hidden_size, eps=rms_norm_eps)
         self.output_proj = Linear(hidden_size, latent_dim, bias=True)
 
-        # RoPE cos/sin cache
-        rotary_dim = head_dim // 2
+        # RoPE cos/sin cache — inv_freq spans head_dim/2 frequencies
         inv_freq = 1.0 / (
-            rope_theta
-            ** (np.arange(0, head_dim, 2, dtype=np.float32) / head_dim)
+            rope_theta ** (np.arange(0, head_dim, 2, dtype=np.float32) / head_dim)
         )
-        cos_cache, sin_cache = _get_cos_sin_cache(
-            max_position_embeddings, inv_freq
-        )
+        cos_cache, sin_cache = _get_cos_sin_cache(max_position_embeddings, inv_freq)
         self.rotary_emb = BaseRope(cos_cache, sin_cache)
 
     def forward(
@@ -295,9 +291,7 @@ class CodecDecoderTransformerModel(nn.Module):
         position_embeddings = self.rotary_emb(op, position_ids)
 
         for layer in self.layers:
-            hidden_states = layer(
-                op, hidden_states, position_embeddings, attention_mask
-            )
+            hidden_states = layer(op, hidden_states, position_embeddings, attention_mask)
 
         hidden_states = self.norm(op, hidden_states)
         hidden_states = self.output_proj(op, hidden_states)
@@ -338,9 +332,7 @@ class CodecEncoderTransformerLayer(nn.Module):
     ):
         super().__init__()
         self.input_layernorm = LayerNorm(hidden_size)
-        self.self_attn = _CodecDecoderAttention(
-            hidden_size, num_heads, num_kv_heads, head_dim
-        )
+        self.self_attn = _CodecDecoderAttention(hidden_size, num_heads, num_kv_heads, head_dim)
         self.self_attn_layer_scale = LayerScale(hidden_size)
 
         self.post_attention_layernorm = LayerNorm(hidden_size)
@@ -366,9 +358,7 @@ class CodecEncoderTransformerLayer(nn.Module):
         """
         residual = hidden_states
         hidden_states = self.input_layernorm(op, hidden_states)
-        hidden_states = self.self_attn(
-            op, hidden_states, position_embeddings, attention_mask
-        )
+        hidden_states = self.self_attn(op, hidden_states, position_embeddings, attention_mask)
         hidden_states = self.self_attn_layer_scale(op, hidden_states)
         hidden_states = op.Add(residual, hidden_states)
 
@@ -425,25 +415,24 @@ class CodecEncoderTransformerModel(nn.Module):
         max_position_embeddings: int = 4096,
     ):
         super().__init__()
-        self.layers = nn.ModuleList([
-            CodecEncoderTransformerLayer(
-                hidden_size=hidden_size,
-                num_heads=num_attention_heads,
-                num_kv_heads=num_key_value_heads,
-                head_dim=head_dim,
-                intermediate_size=intermediate_size,
-            )
-            for _ in range(num_hidden_layers)
-        ])
+        self.layers = nn.ModuleList(
+            [
+                CodecEncoderTransformerLayer(
+                    hidden_size=hidden_size,
+                    num_heads=num_attention_heads,
+                    num_kv_heads=num_key_value_heads,
+                    head_dim=head_dim,
+                    intermediate_size=intermediate_size,
+                )
+                for _ in range(num_hidden_layers)
+            ]
+        )
 
         # RoPE cos/sin cache
         inv_freq = 1.0 / (
-            rope_theta
-            ** (np.arange(0, head_dim, 2, dtype=np.float32) / head_dim)
+            rope_theta ** (np.arange(0, head_dim, 2, dtype=np.float32) / head_dim)
         )
-        cos_cache, sin_cache = _get_cos_sin_cache(
-            max_position_embeddings, inv_freq
-        )
+        cos_cache, sin_cache = _get_cos_sin_cache(max_position_embeddings, inv_freq)
         self.rotary_emb = BaseRope(cos_cache, sin_cache)
 
     def forward(
@@ -467,7 +456,5 @@ class CodecEncoderTransformerModel(nn.Module):
         position_embeddings = self.rotary_emb(op, position_ids)
 
         for layer in self.layers:
-            hidden_states = layer(
-                op, hidden_states, position_embeddings, attention_mask
-            )
+            hidden_states = layer(op, hidden_states, position_embeddings, attention_mask)
         return hidden_states

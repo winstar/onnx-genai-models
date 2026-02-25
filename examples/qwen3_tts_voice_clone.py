@@ -242,9 +242,7 @@ def main():
     codec_pkg = build(args.codec, dtype="f32", load_weights=True)
     codec_session = OnnxModelSession(codec_pkg["decoder"])
 
-    tokenizer = transformers.AutoTokenizer.from_pretrained(
-        args.model, trust_remote_code=True
-    )
+    tokenizer = transformers.AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
 
     # --- Get reference audio ---
     if args.audio_file:
@@ -258,9 +256,7 @@ def main():
 
     # --- Extract speaker embedding ---
     print("Extracting speaker embedding ...")
-    speaker_embedding = extract_speaker_embedding(
-        sessions["speaker_encoder"], audio
-    )
+    speaker_embedding = extract_speaker_embedding(sessions["speaker_encoder"], audio)
 
     # --- Playback reference for verification ---
     try:
@@ -352,9 +348,7 @@ def main():
             import soundfile as sf
 
             utterance_count += 1
-            path = os.path.join(
-                args.save_dir, f"clone_{utterance_count:03d}.wav"
-            )
+            path = os.path.join(args.save_dir, f"clone_{utterance_count:03d}.wav")
             sf.write(path, audio_out, sr)
             print(f"  📁 Saved to {path}")
 

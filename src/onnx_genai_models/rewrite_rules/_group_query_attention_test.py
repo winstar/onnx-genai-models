@@ -3,10 +3,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
-
-import numpy as np
-import onnx_ir as ir
 from onnxscript.rewriter import rewrite
 from onnxscript.rewriter._rewrite_rule import RewriteRuleSet
 
@@ -15,36 +11,11 @@ from onnx_genai_models._configs import ArchitectureConfig
 from onnx_genai_models._exporter import build_from_module, registry
 from onnx_genai_models._testing.ort_inference import OnnxModelSession
 from onnx_genai_models.rewrite_rules import group_query_attention_rules
-
-
-def _count_ops(model) -> Counter:
-    return Counter(n.op_type for n in model.graph)
-
-
-def _fill_random_weights(model: ir.Model) -> None:
-    """Fill all uninitialised parameters with random float32 values."""
-    for init in model.graph.initializers.values():
-        if init.const_value is None:
-            shape = list(init.shape)
-            init.const_value = ir.Tensor(
-                np.random.randn(*shape).astype(np.float32)
-            )
-
-
-def _make_prefill_feeds(session: OnnxModelSession, seq_len: int = 3):
-    """Create dummy prefill feeds (past_seq_len=0)."""
-    feeds: dict[str, np.ndarray] = {
-        "input_ids": np.array([list(range(1, seq_len + 1))], dtype=np.int64),
-        "attention_mask": np.ones((1, seq_len), dtype=np.int64),
-        "position_ids": np.arange(seq_len, dtype=np.int64).reshape(1, -1),
-    }
-    for inp in session._session.get_inputs():
-        if inp.name not in feeds:
-            shape = [d if isinstance(d, int) else 1 for d in inp.shape]
-            if "past_key" in inp.name or "past_value" in inp.name:
-                shape[2] = 0  # no past for prefill
-            feeds[inp.name] = np.zeros(shape, dtype=np.float32)
-    return feeds
+from onnx_genai_models.rewrite_rules._testing_utils import (
+    count_ops,
+    fill_random_weights,
+    make_prefill_feeds,
+)
 
 
 class TestGroupQueryAttentionRules:
@@ -55,12 +26,12 @@ class TestGroupQueryAttentionRules:
     def test_replaces_attention_with_gqa(self):
         pkg = build("Qwen/Qwen3-0.6B", load_weights=False)
         model = pkg["model"]
-        counts_before = _count_ops(model)
+        counts_before = count_ops(model)
         assert counts_before["Attention"] == 28
 
         rewrite(model, pattern_rewrite_rules=group_query_attention_rules())
 
-        counts_after = _count_ops(model)
+        counts_after = count_ops(model)
         assert counts_after.get("Attention", 0) == 0
         assert counts_after["GroupQueryAttention"] == 28
 
@@ -68,12 +39,12 @@ class TestGroupQueryAttentionRules:
         """RotaryEmbedding ops are absorbed into GQA with do_rotary=1."""
         pkg = build("Qwen/Qwen3-0.6B", load_weights=False)
         model = pkg["model"]
-        counts_before = _count_ops(model)
+        counts_before = count_ops(model)
         assert counts_before["RotaryEmbedding"] == 56
 
         rewrite(model, pattern_rewrite_rules=group_query_attention_rules())
 
-        counts_after = _count_ops(model)
+        counts_after = count_ops(model)
         assert counts_after.get("RotaryEmbedding", 0) == 0
         assert counts_after["GroupQueryAttention"] == 28
 
@@ -81,12 +52,12 @@ class TestGroupQueryAttentionRules:
         """Models without QK norm also get rotary absorbed."""
         pkg = build("HuggingFaceTB/SmolLM2-135M-Instruct", load_weights=False)
         model = pkg["model"]
-        counts_before = _count_ops(model)
+        counts_before = count_ops(model)
         assert counts_before["RotaryEmbedding"] == 60
 
         rewrite(model, pattern_rewrite_rules=group_query_attention_rules())
 
-        counts_after = _count_ops(model)
+        counts_after = count_ops(model)
         assert counts_after.get("RotaryEmbedding", 0) == 0
         assert counts_after["GroupQueryAttention"] == 30
 
@@ -98,14 +69,14 @@ class TestGroupQueryAttentionRules:
         )
         # Vision model: no KV cache, Attention should remain untouched
         vision = pkg["vision"]
-        vision_attn_before = _count_ops(vision).get("Attention", 0)
+        vision_attn_before = count_ops(vision).get("Attention", 0)
         assert vision_attn_before == 24
 
         rewrite(
             vision,
             pattern_rewrite_rules=group_query_attention_rules(),
         )
-        vision_counts = _count_ops(vision)
+        vision_counts = count_ops(vision)
         assert vision_counts.get("Attention", 0) == vision_attn_before
         assert vision_counts.get("GroupQueryAttention", 0) == 0
 
@@ -130,13 +101,13 @@ class TestGroupQueryAttentionRules:
         model = registry.get("qwen3")(config)
         pkg = build_from_module(model, config)
         m = pkg["model"]
-        _fill_random_weights(m)
+        fill_random_weights(m)
 
         rewrite(m, pattern_rewrite_rules=group_query_attention_rules())
-        assert _count_ops(m)["GroupQueryAttention"] == 2
+        assert count_ops(m)["GroupQueryAttention"] == 2
 
         session = OnnxModelSession(m)
-        feeds = _make_prefill_feeds(session)
+        feeds = make_prefill_feeds(session)
         result = session.run(feeds)
         assert "logits" in result
         assert result["logits"].shape == (1, 3, 256)
@@ -165,18 +136,18 @@ class TestGroupQueryAttentionRules:
         model = registry.get("qwen3")(config)
         pkg = build_from_module(model, config)
         m = pkg["model"]
-        _fill_random_weights(m)
+        fill_random_weights(m)
 
         rewrite(m, pattern_rewrite_rules=group_query_attention_rules())
         rewrite(m, pattern_rewrite_rules=skip_norm_rules())
 
-        counts = _count_ops(m)
+        counts = count_ops(m)
         assert counts["GroupQueryAttention"] == 2
         assert counts["SkipSimplifiedLayerNormalization"] > 0
         assert counts.get("Attention", 0) == 0
 
         session = OnnxModelSession(m)
-        feeds = _make_prefill_feeds(session)
+        feeds = make_prefill_feeds(session)
         result = session.run(feeds)
         assert "logits" in result
         assert result["logits"].shape == (1, 3, 256)

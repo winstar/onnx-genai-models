@@ -90,15 +90,10 @@ class ResidualVectorQuantization(nn.Module):
         dim: Per-layer codebook dimension.
     """
 
-    def __init__(
-        self, num_layers: int, codebook_size: int, dim: int
-    ):
+    def __init__(self, num_layers: int, codebook_size: int, dim: int):
         super().__init__()
         self.layers = nn.ModuleList(
-            [
-                VectorQuantization(codebook_size, dim)
-                for _ in range(num_layers)
-            ]
+            [VectorQuantization(codebook_size, dim) for _ in range(num_layers)]
         )
 
     def forward(self, op: builder.OpBuilder, codes):
@@ -152,9 +147,7 @@ class ResidualVectorQuantizer(nn.Module):
         # matching HF names: rvq_first.input_proj.weight
         self.input_proj = _Conv1dProjParams(input_dim, dim)
         self.output_proj = _Conv1dProjParams(dim, output_dim)
-        self.vq = ResidualVectorQuantization(
-            num_quantizers, codebook_size, dim
-        )
+        self.vq = ResidualVectorQuantization(num_quantizers, codebook_size, dim)
 
     def forward(self, op: builder.OpBuilder, codes):
         """Decode codes through projected RVQ.
@@ -185,8 +178,11 @@ class _Conv1dProjParams(nn.Module):
 
     def forward(self, op: builder.OpBuilder, x):
         return op.Conv(
-            x, self.weight,
-            kernel_shape=[1], strides=[1], pads=[0, 0],
+            x,
+            self.weight,
+            kernel_shape=[1],
+            strides=[1],
+            pads=[0, 0],
         )
 
 
@@ -246,6 +242,7 @@ class SplitResidualVectorQuantizer(nn.Module):
             op.Constant(value_ints=[1]),
         )
         # codes[:, 1:, :] → (B, num_quantizers-1, T)
+        # 2147483647 = INT32_MAX, used as "end" in ONNX Slice to mean "all"
         rest_codes = op.Slice(
             codes,
             op.Constant(value_ints=[1]),
