@@ -437,7 +437,7 @@ matching HF `nn.Sequential`), use `nn.Sequential`. It subclasses
 from onnx_genai_models.components import Linear, SiLU
 
 # nn.Sequential chains forward calls: SiLU → Linear
-self.img_mod = nn.Sequential([SiLU(), Linear(dim, 6 * dim)])
+self.img_mod = nn.Sequential(SiLU(), Linear(dim, 6 * dim))
 
 # Clean call — output chains through each child
 result = self.img_mod(op, temb)  # equivalent to Linear(SiLU(temb))
@@ -466,11 +466,11 @@ class _NoOpModule(nn.Module):
         return x
 
 # Matches HF net.0.proj.weight, net.2.weight (Dropout at index 1)
-self.net = nn.Sequential([
+self.net = nn.Sequential(
     _GELUGate(dim, inner_dim * 2),  # index 0
     _NoOpModule(),                   # index 1 (Dropout placeholder)
     Linear(inner_dim, dim),          # index 2
-])
+)
 result = self.net(op, x)  # chains: GELUGate → NoOp → Linear
 ```
 

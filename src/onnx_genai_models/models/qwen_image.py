@@ -136,7 +136,7 @@ class _GeluApproxFFN(nn.Module):
     Matches diffusers ``FeedForward(activation_fn="gelu-approximate")``
     naming: ``net.0.proj.weight``, ``net.2.weight``.
 
-    HF structure: ``nn.Sequential([GEGLU(Linear), Dropout, Linear])``.
+    HF structure: ``nn.Sequential(GEGLU(Linear), Dropout, Linear)``.
     """
 
     def __init__(self, dim: int, dim_out: int | None = None):
@@ -281,7 +281,7 @@ class _QwenImageTransformerBlock(nn.Module):
 
     def __init__(self, dim: int, num_heads: int, head_dim: int, eps: float = 1e-6):
         super().__init__()
-        # Image stream modulation: nn.Sequential([SiLU, Linear(dim, 6*dim)])
+        # Image stream modulation: nn.Sequential(SiLU, Linear(dim, 6*dim))
         # Matches HF nn.Sequential(nn.SiLU(), nn.Linear(...)) → img_mod.1.weight
         self.img_mod = nn.Sequential(_SiLU(), _Linear(dim, 6 * dim))
         self.img_norm1 = _LayerNormNoAffine(dim, eps=eps)

@@ -64,7 +64,7 @@ This gives both correct naming and clean call sites:
 from onnx_genai_models.components import Linear, SiLU
 
 # Produces "img_mod.1.weight" — matching HF
-self.img_mod = nn.Sequential([SiLU(), Linear(dim, 6 * dim)])
+self.img_mod = nn.Sequential(SiLU(), Linear(dim, 6 * dim))
 
 # Forward: output chains through each child automatically
 result = self.img_mod(op, temb)
