@@ -384,7 +384,7 @@ class _Encoder3d(nn.Module):
 
         self.conv_in = _CausalConv3d(3, dims[0], 3, padding=1)
 
-        self.down_blocks = nn.Sequential([])
+        self.down_blocks = nn.Sequential()
         for i, (in_dim, out_dim) in enumerate(itertools.pairwise(dims)):
             for _ in range(num_res_blocks):
                 self.down_blocks.append(_ResidualBlock(in_dim, out_dim))
@@ -422,7 +422,7 @@ class _UpBlock(nn.Module):
         upsample_mode: str | None = None,
     ):
         super().__init__()
-        self.resnets = nn.Sequential([])
+        self.resnets = nn.Sequential()
         current_dim = in_dim
         for _ in range(num_res_blocks + 1):
             self.resnets.append(_ResidualBlock(current_dim, out_dim))
@@ -458,7 +458,7 @@ class _Decoder3d(nn.Module):
         self.conv_in = _CausalConv3d(z_dim, dims[0], 3, padding=1)
         self.mid_block = _MidBlock(dims[0], num_layers=1)
 
-        self.up_blocks = nn.Sequential([])
+        self.up_blocks = nn.Sequential()
         for i, (in_dim, out_dim) in enumerate(itertools.pairwise(dims)):
             if i > 0:
                 in_dim = in_dim // 2

@@ -447,18 +447,16 @@ class DecoderBlock(nn.Module):
         # block.1: CausalTransConv (upsample)
         # block.2,3,4: ResidualUnits with dilation 1, 3, 9
         self.block = nn.Sequential(
-            [
-                SnakeBeta(in_dim),
-                CausalTransConv1d(
-                    in_dim,
-                    out_dim,
-                    kernel_size=2 * upsample_rate,
-                    stride=upsample_rate,
-                ),
-                DecoderResidualUnit(out_dim, dilation=1),
-                DecoderResidualUnit(out_dim, dilation=3),
-                DecoderResidualUnit(out_dim, dilation=9),
-            ]
+            SnakeBeta(in_dim),
+            CausalTransConv1d(
+                in_dim,
+                out_dim,
+                kernel_size=2 * upsample_rate,
+                stride=upsample_rate,
+            ),
+            DecoderResidualUnit(out_dim, dilation=1),
+            DecoderResidualUnit(out_dim, dilation=3),
+            DecoderResidualUnit(out_dim, dilation=9),
         )
 
     def forward(self, op: builder.OpBuilder, x):

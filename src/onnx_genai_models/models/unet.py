@@ -177,7 +177,7 @@ class _BasicAttention(nn.Module):
         self.to_q = _Linear(query_dim, query_dim)
         self.to_k = _Linear(context_dim, query_dim)
         self.to_v = _Linear(context_dim, query_dim)
-        self.to_out = nn.Sequential([_Linear(query_dim, query_dim)])
+        self.to_out = nn.Sequential(_Linear(query_dim, query_dim))
         self._num_heads = num_heads
         self._head_dim = query_dim // num_heads
 

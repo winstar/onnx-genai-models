@@ -76,7 +76,7 @@ class _AttentionBlock(nn.Module):
         self.to_q = _Linear(channels, channels)
         self.to_k = _Linear(channels, channels)
         self.to_v = _Linear(channels, channels)
-        self.to_out = nn.Sequential([_Linear(channels, channels)])
+        self.to_out = nn.Sequential(_Linear(channels, channels))
         self._channels = channels
         self._num_heads = max(1, channels // num_head_channels) if num_head_channels > 0 else 1
 

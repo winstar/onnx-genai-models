@@ -144,11 +144,9 @@ class _GeluApproxFFN(nn.Module):
         dim_out = dim_out or dim
         inner_dim = dim * 4
         self.net = nn.Sequential(
-            [
-                _GELUGate(dim, inner_dim),
-                _NoOpModule(),
-                _Linear(inner_dim, dim_out),
-            ]
+            _GELUGate(dim, inner_dim),
+            _NoOpModule(),
+            _Linear(inner_dim, dim_out),
         )
 
     def forward(self, op, x):
@@ -173,7 +171,7 @@ class _QwenImageJointAttention(nn.Module):
         self.to_q = _Linear(dim, inner_dim)
         self.to_k = _Linear(dim, inner_dim)
         self.to_v = _Linear(dim, inner_dim)
-        self.to_out = nn.Sequential([_Linear(inner_dim, dim)])
+        self.to_out = nn.Sequential(_Linear(inner_dim, dim))
 
         # Text stream projections (added_kv)
         self.add_q_proj = _Linear(dim, inner_dim)
@@ -285,14 +283,14 @@ class _QwenImageTransformerBlock(nn.Module):
         super().__init__()
         # Image stream modulation: nn.Sequential([SiLU, Linear(dim, 6*dim)])
         # Matches HF nn.Sequential(nn.SiLU(), nn.Linear(...)) → img_mod.1.weight
-        self.img_mod = nn.Sequential([_SiLU(), _Linear(dim, 6 * dim)])
+        self.img_mod = nn.Sequential(_SiLU(), _Linear(dim, 6 * dim))
         self.img_norm1 = _LayerNormNoAffine(dim, eps=eps)
         self.attn = _QwenImageJointAttention(dim, num_heads, head_dim, eps=eps)
         self.img_norm2 = _LayerNormNoAffine(dim, eps=eps)
         self.img_mlp = _GeluApproxFFN(dim)
 
         # Text stream modulation
-        self.txt_mod = nn.Sequential([_SiLU(), _Linear(dim, 6 * dim)])
+        self.txt_mod = nn.Sequential(_SiLU(), _Linear(dim, 6 * dim))
         self.txt_norm1 = _LayerNormNoAffine(dim, eps=eps)
         self.txt_norm2 = _LayerNormNoAffine(dim, eps=eps)
         self.txt_mlp = _GeluApproxFFN(dim)

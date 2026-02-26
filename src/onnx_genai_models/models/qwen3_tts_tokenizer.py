@@ -113,15 +113,13 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
         self.upsample = nn.ModuleList(
             [
                 nn.Sequential(
-                    [
-                        CausalTransConv1d(
-                            latent_dim,
-                            latent_dim,
-                            kernel_size=ratio,
-                            stride=ratio,
-                        ),
-                        ConvNeXtBlock(latent_dim),
-                    ]
+                    CausalTransConv1d(
+                        latent_dim,
+                        latent_dim,
+                        kernel_size=ratio,
+                        stride=ratio,
+                    ),
+                    ConvNeXtBlock(latent_dim),
                 )
                 for ratio in upsampling_ratios
             ]
@@ -144,7 +142,7 @@ class Qwen3TTSCodecDecoderModel(nn.Module):
         decoder_modules.append(
             CausalConv1d(final_dim, 1, kernel_size=7),
         )
-        self.decoder = nn.Sequential(decoder_modules)
+        self.decoder = nn.Sequential(*decoder_modules)
 
     def forward(self, op: builder.OpBuilder, codes):
         """Decode audio codes to waveform.
@@ -317,23 +315,21 @@ class _MimiConvEncoder(nn.Module):
         super().__init__()
         # Non-sequential layer indices to match HF weight names
         self.layers = nn.Sequential(
-            [
-                _EncoderConvLayer(1, 64, 7, 1),  # 0
-                _EncoderResBlock(64),  # 1
-                _ELUModule(),  # 2: ELU before downsample
-                _EncoderConvLayer(64, 128, 8, 4),  # 3
-                _EncoderResBlock(128),  # 4
-                _ELUModule(),  # 5
-                _EncoderConvLayer(128, 256, 10, 5),  # 6
-                _EncoderResBlock(256),  # 7
-                _ELUModule(),  # 8
-                _EncoderConvLayer(256, 512, 12, 6),  # 9
-                _EncoderResBlock(512),  # 10
-                _ELUModule(),  # 11
-                _EncoderConvLayer(512, 1024, 16, 8),  # 12
-                _ELUModule(),  # 13
-                _EncoderConvLayer(1024, 512, 3, 1),  # 14
-            ]
+            _EncoderConvLayer(1, 64, 7, 1),  # 0
+            _EncoderResBlock(64),  # 1
+            _ELUModule(),  # 2: ELU before downsample
+            _EncoderConvLayer(64, 128, 8, 4),  # 3
+            _EncoderResBlock(128),  # 4
+            _ELUModule(),  # 5
+            _EncoderConvLayer(128, 256, 10, 5),  # 6
+            _EncoderResBlock(256),  # 7
+            _ELUModule(),  # 8
+            _EncoderConvLayer(256, 512, 12, 6),  # 9
+            _EncoderResBlock(512),  # 10
+            _ELUModule(),  # 11
+            _EncoderConvLayer(512, 1024, 16, 8),  # 12
+            _ELUModule(),  # 13
+            _EncoderConvLayer(1024, 512, 3, 1),  # 14
         )
 
     def forward(self, op: builder.OpBuilder, x):
@@ -407,12 +403,10 @@ class _EncoderResBlock(nn.Module):
         super().__init__()
         half = dim // 2
         self.block = nn.Sequential(
-            [
-                _ELUModule(),  # 0: ELU
-                _EncoderConvLayer(dim, half, 3, 1),  # 1: dilated conv
-                _ELUModule(),  # 2: ELU
-                _EncoderConvLayer(half, dim, 1, 1),  # 3: pointwise conv
-            ]
+            _ELUModule(),  # 0: ELU
+            _EncoderConvLayer(dim, half, 3, 1),  # 1: dilated conv
+            _ELUModule(),  # 2: ELU
+            _EncoderConvLayer(half, dim, 1, 1),  # 3: pointwise conv
         )
 
     def forward(self, op: builder.OpBuilder, x):

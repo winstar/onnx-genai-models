@@ -116,7 +116,7 @@ class _DiTSelfAttention(nn.Module):
         self.to_q = _Linear(hidden_size, hidden_size)
         self.to_k = _Linear(hidden_size, hidden_size)
         self.to_v = _Linear(hidden_size, hidden_size)
-        self.to_out = nn.Sequential([_Linear(hidden_size, hidden_size)])
+        self.to_out = nn.Sequential(_Linear(hidden_size, hidden_size))
         self._num_heads = num_heads
         self._head_dim = hidden_size // num_heads
 
@@ -144,7 +144,7 @@ class _DiTCrossAttention(nn.Module):
         self.to_q = _Linear(hidden_size, hidden_size)
         self.to_k = _Linear(cross_attention_dim, hidden_size)
         self.to_v = _Linear(cross_attention_dim, hidden_size)
-        self.to_out = nn.Sequential([_Linear(hidden_size, hidden_size)])
+        self.to_out = nn.Sequential(_Linear(hidden_size, hidden_size))
         self.norm = _LayerNorm(hidden_size)
         self._num_heads = num_heads
         self._head_dim = hidden_size // num_heads
